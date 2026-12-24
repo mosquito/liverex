@@ -107,13 +107,19 @@ async function connect(password) {
     button.disabled = false;
   }
   $('login').close();
+  openSocket(true);
+}
+function openSocket(firstAttempt) {
   $('status').textContent = 'Opening WebSocket';
   const client = new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws');
   socket = client;
   let stage = 'WebSocket failed';
-  const timeout = setTimeout(disconnect, 4000);
+  // WebKit can stall on the first connection to a local IP address.
+  let timeout = setTimeout(disconnect, firstAttempt ? 500 : 4000);
   client.binaryType = 'arraybuffer';
   client.onopen = () => {
+    clearTimeout(timeout);
+    timeout = setTimeout(disconnect, 4000);
     stage = 'No recorder state';
     $('status').textContent = 'Loading projects';
     rpc('state.get');
@@ -123,6 +129,10 @@ async function connect(password) {
     client.onopen = client.onclose = client.onmessage = null;
     socket = undefined;
     client.close();
+    if (firstAttempt && stage === 'WebSocket failed') {
+      openSocket(false);
+      return;
+    }
     cancelHold();
     finishAuto();
     document.body.classList.remove('online');
