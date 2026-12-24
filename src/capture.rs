@@ -1,0 +1,243 @@
+use anyhow::{Result, bail, ensure};
+use cpal::{
+    Device, FromSample, SampleFormat, SizedSample, Stream, SupportedStreamConfig,
+    traits::{DeviceTrait, StreamTrait},
+};
+use liverex::project::Project;
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::{
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering::Relaxed},
+        mpsc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+const LOST: u8 = 1;
+const FULL: u8 = 2;
+const CONTROL: u8 = 3;
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Input {
+    queue: Producer<f32>,
+    channels: usize,
+    fault: Arc<AtomicU8>,
+}
+
+impl Input {
+    fn push<T: SizedSample>(&mut self, data: &[T])
+    where
+        f32: FromSample<T>,
+    {
+        if self.fault.load(Relaxed) != 0 {
+            return;
+        }
+        if !data.len().is_multiple_of(self.channels) {
+            self.fault.store(LOST, Relaxed);
+            return;
+        }
+        match self.queue.write_chunk_uninit(data.len()) {
+            Ok(chunk) => {
+                chunk.fill_from_iter(data.iter().map(|s| s.to_sample::<f32>()));
+            }
+            Err(_) => self.fault.store(FULL, Relaxed),
+        }
+    }
+
+    fn stream<T: SizedSample>(
+        mut self,
+        device: &Device,
+        config: &SupportedStreamConfig,
+    ) -> Result<Stream>
+    where
+        f32: FromSample<T>,
+    {
+        let fault = self.fault.clone();
+        Ok(device.build_input_stream(
+            config.config(),
+            move |data: &[T], _| self.push(data),
+            move |_| fault.store(LOST, Relaxed),
+            None,
+        )?)
+    }
+}
+
+fn drain(queue: &mut Consumer<f32>, project: &mut Project) -> Result<bool> {
+    let n = queue.slots();
+    if n == 0 {
+        return Ok(false);
+    }
+    let block = queue.read_chunk(n)?;
+    let (head, tail) = block.as_slices();
+    project.write(head)?;
+    project.write(tail)?;
+    block.commit_all();
+    Ok(true)
+}
+
+fn finish(mut queue: Consumer<f32>, mut project: Project, fault: u8) -> Result<()> {
+    drain(&mut queue, &mut project)?;
+    let reason = match fault {
+        0 => None,
+        FULL => Some("Input queue full"),
+        CONTROL => Some("Cannot read commands"),
+        _ => Some("Input lost"),
+    };
+    let frames = project.frame();
+    project.finish(reason)?;
+    println!("Project frames: {frames}");
+    if let Some(error) = reason {
+        bail!(error);
+    }
+    Ok(())
+}
+
+pub fn run(
+    device: Device,
+    config: SupportedStreamConfig,
+    open: impl FnOnce() -> Result<Project>,
+) -> Result<()> {
+    let channels = usize::from(config.channels());
+    // Limit the five-second queue to 256 MiB. Keep complete frames at the wrap point.
+    let frames = (config.sample_rate() as usize * 5).min(64 * 1024 * 1024 / channels);
+    let (queue, mut reader) = RingBuffer::new(frames * channels);
+    let fault = Arc::new(AtomicU8::new(0));
+    let input = Input {
+        queue,
+        channels,
+        fault: fault.clone(),
+    };
+    let stream = match config.sample_format() {
+        SampleFormat::F32 => input.stream::<f32>(&device, &config),
+        SampleFormat::I16 => input.stream::<i16>(&device, &config),
+        SampleFormat::I24 => input.stream::<cpal::I24>(&device, &config),
+        SampleFormat::I32 => input.stream::<i32>(&device, &config),
+        other => bail!("Unsupported input format {other}"),
+    }?;
+    stream.play()?;
+    let mut last = Instant::now();
+    while reader.is_empty() {
+        ensure!(
+            last.elapsed() < TIMEOUT && fault.load(Relaxed) == 0,
+            "No input frames"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    let mut project = open()?;
+    println!(
+        "Project: {}\nCommands: rec, stop, finish",
+        project.path().display()
+    );
+    let (tx, rx) = mpsc::sync_channel(16);
+    thread::spawn(move || {
+        for line in io::stdin().lines() {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut recording = false;
+    while fault.load(Relaxed) == 0 {
+        let cmd = rx.try_recv();
+        if drain(&mut reader, &mut project)? {
+            last = Instant::now();
+        } else if last.elapsed() >= TIMEOUT {
+            fault.store(LOST, Relaxed);
+            break;
+        }
+        match cmd {
+            Ok(Err(_)) => {
+                fault.store(CONTROL, Relaxed);
+                break;
+            }
+            Ok(Ok(line)) => match line.trim().to_ascii_lowercase().as_str() {
+                "rec" if !recording => {
+                    project.rec()?;
+                    recording = true;
+                    println!("REC {}", project.frame());
+                }
+                "stop" if recording => {
+                    project.stop()?;
+                    recording = false;
+                    println!("STOP {}", project.frame());
+                }
+                "finish" => break,
+                _ => eprintln!("Use {} or finish", if recording { "stop" } else { "rec" }),
+            },
+            Err(mpsc::TryRecvError::Disconnected) => break,
+            Err(mpsc::TryRecvError::Empty) => thread::sleep(Duration::from_millis(2)),
+        }
+    }
+    drop(stream);
+    finish(reader, project, fault.load(Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use liverex::{audio::Format, project::Settings};
+    use rusqlite::Connection;
+    use wavpack::WavpackReader;
+
+    #[test]
+    fn drain_wrapped_frames_and_close_take_on_exit() -> Result<()> {
+        for failure in [0, FULL, LOST] {
+            let root = tempfile::tempdir()?;
+            let mut project = Project::create(
+                root.path(),
+                &Settings {
+                    device: "test".into(),
+                    format: Format {
+                        channels: 2,
+                        rate: 48000,
+                        bits: 32,
+                    },
+                },
+            )?;
+            let path = project.path().to_owned();
+            let (queue, mut reader) = RingBuffer::new(6);
+            let mut input = Input {
+                queue,
+                channels: 2,
+                fault: Arc::default(),
+            };
+            input.push(&[1i16, 2, 3, 4]);
+            assert!(drain(&mut reader, &mut project)?);
+            assert_eq!(project.frame(), 2);
+            project.rec()?;
+            input.push(&[5i16, 6, 7, 8]);
+            match failure {
+                FULL => input.push(&[9i16, 10, 11, 12]),
+                LOST => input.fault.store(LOST, Relaxed),
+                _ => (),
+            }
+            if failure != 0 {
+                input.push(&[13i16, 14]);
+            }
+            assert_eq!(input.fault.load(Relaxed), failure);
+            assert_eq!(finish(reader, project, failure).is_err(), failure != 0);
+            let db = Connection::open(path.join("project.sqlite3"))?;
+            let (file,status):(String,String)=db.query_row(
+                "SELECT path,status FROM segments,project,takes WHERE frames=4 AND frame_count=4 AND takes.start_frame=2 AND end_frame=4",
+                [],|r|Ok((r.get(0)?,r.get(1)?)))?;
+            assert_eq!(
+                status,
+                if failure == 0 {
+                    "finished"
+                } else {
+                    "incomplete"
+                }
+            );
+            let mut data = [0; 10];
+            let mut decoder = WavpackReader::open(path.join(file))?.build()?;
+            assert_eq!(decoder.unpack_samples(&mut data)?, 4);
+            for (i, sample) in data[..8].iter().enumerate() {
+                assert_eq!(f32::from_bits(*sample as u32), (i + 1) as f32 / 32768.);
+            }
+        }
+        Ok(())
+    }
+}
