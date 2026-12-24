@@ -55,8 +55,15 @@ export function writeRpp(out, raw, midi, deviceNames = []) {
   }
   mkdirSync(join(out, 'icons'));
   const icons = new Map();
-  for (const [index, part] of (raw.plans ?? [raw]).entries()) {
-    const device = deviceNames[index] ?? part.device;
+  const plans = raw.plans ?? [raw];
+  const labels = plans.map((part, index) => {
+    const name = deviceNames[index] ?? part.device ?? '';
+    const model = name.split(', USB Audio', 1)[0].trim() || name;
+    return ['X18/XR18', 'BEHRINGER X18/XR18'].includes(model) ? 'XR18' : model;
+  });
+  for (const [index, part] of plans.entries()) {
+    const label = labels[index];
+    const device = label && labels.indexOf(label) !== labels.lastIndexOf(label) ? label + ' #' + (index + 1) : label;
     const edited = timeline(part, false);
     for (const t of part.tracks) {
       const preset = t.label.preset;

@@ -4,6 +4,17 @@ use std::fmt::Write;
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace(['"', '\n', '\r'], "'"))
 }
+fn device_label(name: &str) -> &str {
+    let model = name
+        .split_once(", USB Audio")
+        .map_or(name, |(model, _)| model.trim());
+    match model {
+        "X18/XR18" | "BEHRINGER X18/XR18" => "XR18",
+        "" => name,
+        _ => model,
+    }
+}
+
 fn item(
     out: &mut String,
     rate: f64,
@@ -75,7 +86,17 @@ pub(super) fn write(w: &Work, plan: &Plan, midi: Vec<(String, String)>) -> Resul
     }
     fs::create_dir(w.out.join("icons"))?;
     let mut images = std::collections::HashMap::new();
-    for bank in array(&w.project["banks"]) {
+    let banks = array(&w.project["banks"]);
+    for (index, bank) in banks.iter().enumerate() {
+        let label = device_label(string(&bank["name"])?);
+        let duplicate = banks.iter().enumerate().any(|(i, other)| {
+            i != index && other["name"].as_str().map(device_label) == Some(label)
+        });
+        let device = if duplicate {
+            format!("{label} #{}", index + 1)
+        } else {
+            label.to_owned()
+        };
         for track in tracks(&w.project, bank)? {
             w.check()?;
             let preset = &track.preset;
@@ -100,7 +121,7 @@ pub(super) fn write(w: &Work, plan: &Plan, midi: Vec<(String, String)>) -> Resul
             writeln!(
                 out,
                 "  <TRACK\n    NAME {}\n    TRACKIMGFN {}\n    PEAKCOL {}",
-                quote(&format!("{} {}", string(&bank["name"])?, track.name)),
+                quote(&format!("{device} {}", track.name)),
                 quote(&images[&svg]),
                 u32::from_le_bytes([rgb[0], rgb[1], rgb[2], 1])
             )?;
@@ -141,4 +162,12 @@ pub(super) fn write(w: &Work, plan: &Plan, midi: Vec<(String, String)>) -> Resul
     }
     out.push_str(">\n");
     w.write("session.rpp", out.as_bytes())
+}
+
+#[test]
+fn short_device_labels() {
+    assert_eq!(device_label("X18/XR18, USB Audio 6"), "XR18");
+    assert_eq!(device_label("BEHRINGER X18/XR18"), "XR18");
+    assert_eq!(device_label("Zoom R16, USB Audio"), "Zoom R16");
+    assert_eq!(device_label("MacBook Microphone"), "MacBook Microphone");
 }

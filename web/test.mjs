@@ -626,7 +626,11 @@ test(
         job = (await request(c, 'state.get')).result.job;
       } while (job.status === 'Running');
       assert.equal(job.status, format === 'cancel' ? 'Canceled' : 'Completed', job.error);
-      if (format === 'RPP') assert.ok(readFileSync(join(job.path, 'session.rpp'), 'utf8').includes('Bass'));
+      if (format === 'RPP') {
+        const rpp = readFileSync(join(job.path, 'session.rpp'), 'utf8');
+        assert.ok(rpp.includes('Bass'));
+        if (process.env.LIVEREX_TEST_INPUT.includes('X18XR18')) assert.match(rpp, /NAME "XR18 Bass/);
+      }
       if (format === 'STEMS') {
         assert.ok(readFileSync(join(job.path, 'markers.mid')).length > 22);
         const saved = (await request(c, 'state.get')).result.archive.find((a) => a.id === project.id);
@@ -938,7 +942,7 @@ test('select local mono and stereo channels in each WavPack file', (t) => {
       true,
     ),
   );
-  writeRpp(dir, { ...project, plans }, [], ['XR18', 'MacBook Microphone']);
+  writeRpp(dir, { ...project, plans }, [], ['X18/XR18, USB Audio 6', 'MacBook Microphone']);
   const text = readFileSync(join(dir, 'session.rpp'), 'utf8');
   assert.deepEqual(readdirSync(join(dir, 'icons')), ['Bass.png']);
   assert.equal(text.match(/TRACKIMGFN "icons\/Bass\.png"/g).length, 3);
