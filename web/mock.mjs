@@ -56,6 +56,7 @@ const state = {
   channels: names.map((name, i) => ({ name, arm: i % 8 !== 3, gate: -54 })),
   bpm: 120,
   click: false,
+  stopLocked: false,
   markers: [],
   takes: [],
 };
@@ -69,7 +70,12 @@ function command(method, p) {
       if (state.takes.at(-1)?.end === null) throw invalid;
       state.takes.push({ start: elapsed(), end: null });
       break;
+    case 'stop.lock':
+      if (typeof p.locked !== 'boolean') throw invalid;
+      state.stopLocked = p.locked;
+      break;
     case 'take.stop':
+      if (state.stopLocked) throw { code: -32001, message: 'Stop is locked' };
       if (state.takes.at(-1)?.end !== null) throw invalid;
       state.takes.at(-1).end = elapsed();
       break;

@@ -28,12 +28,16 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
     return response;
   }
 
+  assert.equal((await request(0, 'stop.lock', { locked: true })).result.stopLocked, true);
   const { result } = await request(1, 'take.start');
   assert.equal(result.channels.length, 26);
   assert.equal(result.takes[0].end, null);
   assert.equal((await receive(true)).length, 26);
   assert.equal((await request(2, 'channel.set', { index: 0, arm: false })).result.channels[0].arm, false);
   assert.equal((await request(3, 'marker.add')).result.markers.length, 1);
+  assert.equal((await request(6, 'take.stop')).error.code, -32001);
+  const unlocked = await request(7, 'stop.lock', { locked: false });
+  assert.equal(unlocked.result.takes[0].end, null);
   assert.ok((await request(4, 'take.stop')).result.takes[0].end > 0);
   assert.equal((await receive(true)).length, 26);
   assert.equal((await request(5, 'channel.set', { index: 26, arm: true })).error.code, -32602);

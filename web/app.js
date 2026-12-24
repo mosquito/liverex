@@ -9,6 +9,8 @@ const paths = {
   expand: 'M14 4h6v6m0-6-7 7M4 14v6h6m-6 0 7-7',
   rec: 'M12 4a8 8 0 1 1 0 16a8 8 0 1 1 0-16',
   stop: 'M5 5h14v14H5z',
+  locked: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+  unlocked: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0M12 14v3',
   play: 'M6 4l13 8-13 8z',
   drum: 'M2 9a10 3 0 1 0 20 0a10 3 0 1 0-20 0M2 9v8a10 3 0 0 0 20 0V9M5 2l6 7M19 1l-5 8M6 12v7m6-7v8m6-9v8',
   cymbal: 'M12 3v15M3 9Q12 2 21 9Q12 12 3 9M6 21l6-4 6 4M3 13h18',
@@ -61,8 +63,8 @@ let cancelHold = () => {};
 window.addEventListener('blur', () => cancelHold());
 document.addEventListener('visibilitychange', () => cancelHold());
 
-function bindArm(button, index) {
-  const toggle = () => rpc('channel.set', { index, arm: !state.channels[index].arm });
+function bindHold(button, read, commit) {
+  button.classList.add('hold');
   let pointer, frame;
   function cancel() {
     cancelAnimationFrame(frame);
@@ -73,14 +75,15 @@ function bindArm(button, index) {
     cancelHold();
     cancelHold = cancel;
     pointer = input;
-    const initial = state.channels[index].arm;
+    if (!state || button.disabled || !connected()) return;
+    const initial = read();
     const startTime = performance.now();
     function tick() {
-      if (!button.isConnected || state.channels[index].arm !== initial) return cancel();
+      if (!button.isConnected || button.disabled || read() !== initial) return cancel();
       const progress = (performance.now() - startTime) / 800;
       if (progress >= 1) {
         cancel();
-        toggle();
+        commit(initial);
         return;
       }
       button.style.setProperty('--progress', progress * 360 + 'deg');
@@ -88,7 +91,6 @@ function bindArm(button, index) {
     }
     tick();
   }
-  button.title = 'Hold to change ARM';
   button.oncontextmenu = (e) => e.preventDefault();
   button.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0) return;
@@ -153,7 +155,12 @@ function layout() {
     el.querySelector('b').textContent = ch.name;
     const arm = el.querySelector('.arm');
     arm.setAttribute('aria-label', 'Hold to toggle ARM for ' + ch.name);
-    bindArm(arm, index);
+    arm.title = 'Hold to change ARM';
+    bindHold(
+      arm,
+      () => state.channels[index].arm,
+      (armed) => rpc('channel.set', { index, arm: !armed }),
+    );
     const gate = el.querySelector('.gate');
     gate.onclick = el.querySelector('.channel').onclick = () => settings(index);
     $('strips').append(el);
@@ -210,7 +217,10 @@ function render() {
   }
   const active = state.takes.at(-1)?.end === null;
   $('rec').disabled = active;
-  $('stop').disabled = !active;
+  $('stop').disabled = !active || state.stopLocked;
+  $('lock').setAttribute('aria-pressed', state.stopLocked);
+  $('lock').innerHTML = icon(state.stopLocked ? 'locked' : 'unlocked');
+  $('lock').title = state.stopLocked ? 'Hold to unlock Stop' : 'Hold to lock Stop';
   $('take').textContent = active ? 'TAKE ' + pad(state.takes.length) : 'SESSION';
   $('take').classList.toggle('live', active);
   $('bpm').textContent = state.bpm;
@@ -279,7 +289,16 @@ window.onresize = () => {
   }
 };
 $('rec').onclick = () => rpc('take.start');
-$('stop').onclick = () => rpc('take.stop');
+bindHold(
+  $('stop'),
+  () => state.takes.length,
+  () => rpc('take.stop'),
+);
+bindHold(
+  $('lock'),
+  () => state.stopLocked,
+  (locked) => rpc('stop.lock', { locked: !locked }),
+);
 $('mark').onclick = () => rpc('marker.add');
 $('play').onclick = () => rpc('tempo.set', { click: !state.click });
 const tempo = (bpm) => rpc('tempo.set', { bpm: Math.max(40, Math.min(240, bpm)) });

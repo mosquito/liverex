@@ -301,7 +301,7 @@ article output {
   font-size: 13px;
   gap: 0;
 }
-.arm {
+.hold {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -309,20 +309,22 @@ article output {
   position: relative;
   isolation: isolate;
   overflow: hidden;
+}
+.arm {
   width: 80%;
   max-width: 96px;
   font-size: 13px;
   letter-spacing: 1px;
   color: #afb5c1;
 }
-.arm::before {
+.hold::before {
   content: '';
   position: absolute;
   inset: 0;
   z-index: -1;
   background: conic-gradient(from 0deg, #ff575b99 var(--progress, 0deg), transparent 0deg);
 }
-.arm:active {
+.hold:active {
   color: white;
   filter: none;
 }
@@ -441,6 +443,28 @@ footer button {
   background: var(--red);
   border: none;
   color: white;
+}
+#lock {
+  flex: none;
+  width: auto;
+  aspect-ratio: 1;
+}
+#lock svg {
+  width: 23px;
+  height: 23px;
+  fill: none;
+}
+#lock[aria-pressed='true'] {
+  color: #ffbf78;
+  background: #433123;
+  border-color: #a56d36;
+}
+@media (max-width: 700px) {
+  #stop svg,
+  #rec svg,
+  #mark svg {
+    display: none;
+  }
 }
 #mark {
   margin-left: 8px;
