@@ -6,6 +6,7 @@
     "live": "node live.mjs"
   },
   "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "ws": "^8.23.4"
   }
 }

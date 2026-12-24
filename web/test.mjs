@@ -580,3 +580,42 @@ test('map markers at take boundaries and retain the prior tempo', () => {
   assert.ok(buf.includes('Marker 8'));
   assert.ok(!buf.includes('Marker 6'));
 });
+
+import { writeRpp } from './rpp.mjs';
+import { readFileSync } from 'node:fs';
+test('reference full source positions for disarmed stereo sides', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'rpp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const data = [
+    { partner: 1, arm: false, pairLabel: { preset: 'Bass', suffix: '$NUM' } },
+    { partner: 0, arm: true },
+  ];
+  const raw = timeline(
+    {
+      channels: 2,
+      frames: 40,
+      rate: 10,
+      takes: [{ start: 10, end: 30 }],
+      segments: [{ path: 'a', start_frame: 0, frame_count: 40 }],
+      events: [
+        { kind: 'channel.set', data, frame: 0 },
+        { kind: 'marker.add', frame: 12 },
+      ],
+    },
+    true,
+  );
+  raw.tracks[0].file = '01 Bass.wav';
+  writeRpp(dir, raw, []);
+  const text = readFileSync(join(dir, 'session.rpp'), 'utf8');
+  for (const line of [
+    'POSITION 1.0',
+    'SOFFS 1.0',
+    'LENGTH 2.0',
+    'CHANMODE 4',
+    'MARKER 2 1.2',
+    'FILE "01 Bass.wav"',
+    'ICON "icons/1.png"',
+  ])
+    assert.ok(text.includes(line), line);
+  assert.ok(readFileSync(join(dir, 'icons/1.png')).length > 80);
+});

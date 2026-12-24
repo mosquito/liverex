@@ -1,0 +1,93 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Resvg } from '@resvg/resvg-js';
+import { instruments } from './instruments.mjs';
+import { color } from './palette.mjs';
+import { timeline } from './timeline.mjs';
+
+const quote = (text) => '"' + text.replace(/["\r\n]/g, "'") + '"';
+
+export function writeRpp(out, raw, midi) {
+  const edited = timeline(raw, false);
+  const seconds = (frame) => (frame / raw.rate).toFixed(10);
+  const lines = [
+    '<REAPER_PROJECT 0.1 "7.0" 0',
+    '  TIMELOCKMODE 0',
+    '  TEMPO 120 4 4',
+    '  SAMPLERATE ' + raw.rate + ' 1 0',
+  ];
+  let id = 0;
+  for (const { start, end } of raw.takes) {
+    lines.push(
+      '  MARKER ' + ++id + ' ' + seconds(start) + ' "Take ' + id + '" 1 0 1',
+      '  MARKER ' + id + ' ' + seconds(end) + ' "" 1 0 1',
+    );
+  }
+  for (const e of raw.events.filter((e) => e.kind === 'marker.add'))
+    lines.push(
+      '  MARKER ' + ++id + ' ' + seconds(e.frame) + ' "Marker ' + (id - raw.takes.length) + '" 0 0 1',
+    );
+  const changes = raw.events.filter((e) => e.kind === 'metro');
+  if (changes.length) {
+    lines.push('  <TEMPOENVEX', '    ACT 1 -1');
+    if (changes[0].frame) lines.push('    PT 0 120 1 262148');
+    for (const { frame, data } of changes) {
+      const [n, d] = data.metro.signature.split('/').map(Number);
+      lines.push('    PT ' + seconds(frame) + ' ' + data.bpm + ' 1 ' + (65536 * d + n));
+    }
+    lines.push('  >');
+  }
+  function item(file, start, count, mode, pan, type) {
+    lines.push(
+      '    <ITEM',
+      '      POSITION ' + seconds(start),
+      '      LENGTH ' + seconds(count),
+      '      LOOP 0',
+      '      BEATATTACHMODE 0',
+      '      SOFFS ' + seconds(start),
+      '      PLAYRATE 1 1 0 -1 0 0.0025',
+      '      VOLPAN 1 ' + pan + ' 1 -1',
+      '      CHANMODE ' + mode,
+      '      <SOURCE ' + type,
+      '        FILE ' + quote(file),
+      '      >',
+      '    >',
+    );
+  }
+  mkdirSync(join(out, 'icons'));
+  for (const [i, t] of raw.tracks.entries()) {
+    const preset = t.label.preset;
+    const hex = color(preset).replace('var(--mint)', '#82edbf');
+    const icon = 'icons/' + (i + 1) + '.png';
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24"><path d="' +
+      instruments[preset] +
+      '" fill="none" stroke="' +
+      hex +
+      '" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    writeFileSync(join(out, icon), new Resvg(svg).render().asPng(), { flag: 'wx' });
+    lines.push(
+      '  <TRACK',
+      '    NAME ' + quote(t.name),
+      '    ICON ' + quote(icon),
+      '    PEAKCOL ' + (0x1000000 + Buffer.from(hex.slice(1), 'hex').readUIntLE(0, 3)),
+    );
+    const [left, right] = t.indices;
+    for (const b of edited.blocks) {
+      if (!b.path) continue;
+      const l = b.armed[left],
+        r = b.armed[right];
+      if (!l && !r) continue;
+      const side = right === undefined || l === r ? 0 : l ? -1 : 1;
+      item(t.file, b.start, b.count, side === 0 ? 0 : side < 0 ? 3 : 4, side, 'WAVE');
+    }
+    lines.push('  >');
+  }
+  for (const { file, port } of midi) {
+    lines.push('  <TRACK', '    NAME ' + quote('MIDI ' + port));
+    item(file, 0, raw.frames, 0, 0, 'MIDI');
+    lines.push('  >');
+  }
+  lines.push('>');
+  writeFileSync(join(out, 'session.rpp'), lines.join('\n') + '\n', { flag: 'wx' });
+}
