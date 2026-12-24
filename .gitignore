@@ -2,5 +2,7 @@
 /web/node_modules/
 /web/recordings/
 /recordings/
-/samples/
+/samples/*
+!/samples/*.flac
+!/samples/*.wav
 /exports/
