@@ -1571,12 +1571,13 @@ $('meterConfig').onclick = () => {
 function showBeat(now) {
   const { metro: m, bpm, click, beatOrigin } = state;
   const count = parseInt(m.signature);
-  const position = ((now - beatOrigin) * bpm) / 60000;
+  const beatMs = (60000 / bpm) * (4 / Number(m.signature.split('/')[1]));
+  const position = (now - beatOrigin) / beatMs;
   const beat = Math.floor(position);
   const lead = m.countIn * count - beat;
   $('meterValue').textContent = click && lead > 0 ? 'In ' + lead : m.signature;
   const step = position * m.division;
-  const stepMs = 60000 / bpm / m.division;
+  const stepMs = beatMs / m.division;
   const sub = Math.floor(step) % m.division !== 0;
   const trim = sub ? m.subLevel : m.accents.includes(beat % count) ? m.accentLevel : m.beatLevel;
   const brightness = 0.4 + 0.6 * 10 ** ((m.level + trim) / 40);

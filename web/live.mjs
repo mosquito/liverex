@@ -288,6 +288,7 @@ function start(project) {
     env: {
       ...process.env,
       LIVEREX_METERS: '1',
+      LIVEREX_METRO: JSON.stringify({ ...(project?.savedTempo ?? tempo), click: false }),
       LIVEREX_INPUTS: JSON.stringify(project?.secondary ?? extra),
       LIVEREX_SAMPLES: samples,
       LIVEREX_MIDI: JSON.stringify(midi),

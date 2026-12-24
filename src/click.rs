@@ -71,20 +71,20 @@ pub fn start(
                 .collect::<Result<Vec<_>, _>>()?,
         );
     }
-    let beats = m["signature"]
+    let (beats, unit) = m["signature"]
         .as_str()
-        .context("Missing meter")?
-        .split('/')
-        .next()
-        .unwrap_or_default()
-        .parse::<usize>()?;
+        .and_then(|s| s.split_once('/'))
+        .context("Missing meter")?;
+    let beats = beats.parse::<usize>()?;
+    let unit = unit.parse::<u32>()?;
+    ensure!(unit.is_power_of_two() && unit <= 32, "Invalid beat unit");
     let division = m["division"].as_u64().context("Missing division")? as usize;
     let bpm = v["bpm"].as_f64().context("Missing tempo")?;
     ensure!(
         (1..=32).contains(&beats) && (1..=4).contains(&division) && (40.0..=240.0).contains(&bpm),
         "Invalid tempo"
     );
-    let period = rate as f64 * 60. / bpm / division as f64;
+    let period = step_frames(rate, bpm, unit, division);
     let pattern: Vec<usize> = (0..beats * division)
         .map(|i| {
             if i % division != 0 {
@@ -134,4 +134,14 @@ pub fn start(
     )?;
     stream.play()?;
     Ok(Some(stream))
+}
+
+fn step_frames(rate: u32, bpm: f64, unit: u32, division: usize) -> f64 {
+    rate as f64 * 60. / bpm * 4. / unit as f64 / division as f64
+}
+
+#[test]
+fn quarter_note_tempo_matches_the_export_clock() {
+    assert_eq!(step_frames(48000, 120., 4, 1), 24000.);
+    assert_eq!(step_frames(48000, 120., 16, 2), 3000.);
 }

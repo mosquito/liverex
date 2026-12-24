@@ -451,6 +451,17 @@ test(
     const start = await request(a, 'project.start');
     const project = { id: start.result.projectId };
     assert.ok(project.id);
+    const initial = new DatabaseSync(join(root, project.id, 'project.sqlite3'), { readOnly: true });
+    try {
+      const first = initial
+        .prepare("SELECT frame,data FROM events WHERE kind='metro' ORDER BY id LIMIT 1")
+        .get();
+      assert.equal(first.frame, 0);
+      assert.equal(JSON.parse(first.data).click, false);
+      assert.deepEqual(JSON.parse(first.data).metro, start.result.metro);
+    } finally {
+      initial.close();
+    }
     const metro = { ...start.result.metro, signature: '11/16', accents: [0, 3, 7], bpm: 145 };
     assert.equal((await request(a, 'metro.set', metro)).result.bpm, 145);
     assert.equal((await request(a, 'tempo.set', { click: false })).result.click, false);

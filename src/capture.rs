@@ -231,6 +231,10 @@ pub fn run(
     if std::env::var_os("LIVEREX_MIDI").is_some() {
         project.event("midi.ports", &serde_json::to_string(&ids)?)?;
     }
+    if let Ok(data) = std::env::var("LIVEREX_METRO") {
+        let _: serde_json::Value = serde_json::from_str(&data)?;
+        project.event("metro", &data)?;
+    }
     let start_frame = project.frame();
     let mut others = vec![];
     if let Ok(data) = std::env::var("LIVEREX_INPUTS") {
