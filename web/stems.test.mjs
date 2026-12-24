@@ -63,3 +63,103 @@ test('preserve PCM frames, cuts, gaps and per-channel silence', async (t) => {
     assert.deepEqual(read(1), [36, 54, 0, 162, 180]);
   }
 });
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { timeline } from './timeline.mjs';
+import { writeRpp } from './rpp.mjs';
+test(
+  'render the right input from the take offset in REAPER',
+  { skip: !process.env.LIVEREX_TEST_REAPER },
+  (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'lr-reaper-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const frames = 48000;
+    const pcm = Buffer.alloc(frames * 6);
+    for (let i = 0; i < frames; i++) {
+      pcm.writeIntLE(-i * 32, 6 * i, 3);
+      pcm.writeIntLE(i * 64, 6 * i + 3, 3);
+    }
+    execFileSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-f',
+        's24le',
+        '-ac',
+        '2',
+        '-ar',
+        '48000',
+        '-i',
+        'pipe:0',
+        '-c:a',
+        'pcm_s24le',
+        join(dir, 'input.wav'),
+      ],
+      { input: pcm },
+    );
+    const data = [
+      { partner: 1, arm: false, pairLabel: { preset: 'Bass', suffix: '$NUM' } },
+      { partner: 0, arm: true },
+    ];
+    const raw = timeline(
+      {
+        channels: 2,
+        frames,
+        rate: 48000,
+        takes: [{ start: 12000, end: 36000 }],
+        segments: [{ path: 'a', start_frame: 0, frame_count: frames }],
+        events: [
+          { kind: 'channel.set', data, frame: 0 },
+          { kind: 'marker.add', frame: 12500 },
+          { kind: 'metro', frame: 18000, data: { bpm: 145, metro: { signature: '11/16' } } },
+        ],
+      },
+      true,
+    );
+    raw.tracks[0].file = 'input.wav';
+    writeRpp(dir, raw, []);
+    const path = join(dir, 'session.rpp'),
+      ini = join(dir, 'reaper.ini');
+    writeFileSync(ini, `[REAPER]\nvstpath=${dir}\nvstpath64=${dir}\nclappath=${dir}\n`);
+    const rpp = readFileSync(path, 'utf8');
+    for (const [name, text] of [
+      ['take', rpp],
+      [
+        'extended',
+        rpp
+          .replace('POSITION 0.2500000000', 'POSITION 0')
+          .replace('SOFFS 0.2500000000', 'SOFFS 0')
+          .replace('LENGTH 0.5000000000', 'LENGTH 0.7500000000'),
+      ],
+    ]) {
+      writeFileSync(
+        path,
+        text.replace(
+          '  TIMELOCKMODE',
+          `  RENDER_FILE "${dir}"\n  RENDER_PATTERN "${name}"\n  RENDER_RANGE 0 0 1 0 1000\n  RENDER_SRATE 48000\n  TIMELOCKMODE`,
+        ),
+      );
+      execFileSync(
+        process.env.LIVEREX_TEST_REAPER,
+        ['-newinst', '-nosplash', '-ignoreerrors', '-cfgfile', ini, '-renderproject', path],
+        { cwd: dir, timeout: 120000, maxBuffer: 1048576 },
+      );
+      const result = execFileSync('ffmpeg', [
+        '-v',
+        'error',
+        '-i',
+        join(dir, name + '.wav'),
+        '-f',
+        's24le',
+        'pipe:1',
+      ]);
+      for (const frame of [6000, 15000, 24000, 30000]) {
+        const expected = frame < 12000 && name === 'take' ? 0 : frame * 64;
+        assert(Math.abs(result.readIntLE(frame * 6, 3)) < 512);
+        const right = result.readIntLE(frame * 6 + 3, 3);
+        assert(Math.abs(right - expected) < 512, `${name} frame ${frame}: ${right}, expected ${expected}`);
+      }
+    }
+  },
+);
