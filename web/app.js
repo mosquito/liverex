@@ -1142,7 +1142,7 @@ function exportDialog(project, copy) {
     $('exportForm').querySelector('small').textContent = 'Each export creates a new folder.';
   }
   const saved = project.exportOptions ?? {};
-  let format = copy ? 'Copy' : (saved.format ?? 'STEMS');
+  let format = copy ? 'Copy' : (saved.format ?? 'RPP');
   if (!copy && saved.codec) {
     if (project.bits !== 32) $('codec').value = saved.codec;
     $('raw').checked = saved.raw;
