@@ -782,10 +782,55 @@ dialog::backdrop {
   font-variant-numeric: tabular-nums;
 }
 
-#gateResult:not(:empty),
+#cancelAll,
 #gateSummary {
-  text-align: center;
+  position: fixed;
+  z-index: 5;
+  top: 15px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 308px;
+  min-height: 44px;
   font-size: 14px;
-  padding: 10px 4px;
+}
+#gateSummary {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  pointer-events: none;
+  border-radius: 10px;
+  background: #203b35;
+  border: 1px solid #37775e;
   color: var(--mint);
+}
+#gateSummary[hidden] {
+  display: none;
+}
+@media (max-width: 1019px) {
+  #cancelAll,
+  #gateSummary {
+    left: 3vw;
+    transform: none;
+  }
+}
+@media (max-width: 599px) {
+  #cancelAll,
+  #gateSummary {
+    top: 7px;
+    width: calc(94vw - 52px);
+    font-size: 13px;
+  }
+}
+.gate-message {
+  display: grid;
+  align-items: center;
+}
+.gate-message > * {
+  grid-area: 1 / 1;
+}
+#gateResult {
+  color: var(--mint);
+}
+#gateResult:not(:empty) + p {
+  visibility: hidden;
 }

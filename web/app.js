@@ -259,7 +259,7 @@ function finishAuto(apply = false) {
       if (changed) rpc('gates.set', { gates: result.gates });
       const summary = $('gateSummary');
       summary.textContent =
-        'Auto Gate · ' + changed + ' inputs adjusted · ' + (state.channels.length - changed) + ' unchanged';
+        'Auto Gate · ' + changed + ' adjusted · ' + (state.channels.length - changed) + ' unchanged';
       summary.hidden = false;
       clearTimeout(summaryTimer);
       summaryTimer = setTimeout(() => (summary.hidden = true), 5000);
@@ -482,8 +482,10 @@ function settings(index) {
     <button id="autoGate">Hold for Auto · 5 s</button>
     <button id="cancelGate" hidden></button>
     <button id="autoAll">Hold for Auto Gate · All channels · 8 s</button>
-    <div id="gateResult" role="status"></div>
-    <p>Gray bars show levels below the threshold. When the gate closes, the recorder writes silence.</p>
+    <div class="gate-message">
+      <div id="gateResult" role="status"></div>
+      <p>Gray bars show levels below the threshold. When the gate closes, the recorder writes silence.</p>
+    </div>
     <h3>Stereo Link</h3><div id="links"></div>`,
   );
   const links = $('links');
