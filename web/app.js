@@ -1196,6 +1196,9 @@ $('meterConfig').onclick = () => {
     ${clickControls.map(([key, label, min, max, , unit]) => slider(key === 'level' ? 'clickLevel' : key, label, min, max, m[key], unit)).join('')}
     <small>Beat levels are relative to the master level.</small>
     <label>USB interface<select id="output">${options(Object.keys(outputs), m.output)}</select></label>
+    <div id="outputMode" role="group" aria-label="USB output mode">
+      <button id="monoOut">Mono</button><button id="stereoOut">Stereo</button>
+    </div>
     <label>USB output<select id="outPair"></select></label>
    </div>
   </div>
@@ -1238,22 +1241,28 @@ $('meterConfig').onclick = () => {
       };
     syncLevels();
   }
-  function pairs() {
+  let pair = m.pair;
+  const channels = { [m.output]: m.first };
+  const output = $('outPair');
+  function drawOutputs(stereo) {
+    pair = stereo;
+    $('monoOut').setAttribute('aria-pressed', !pair);
+    $('stereoOut').setAttribute('aria-pressed', pair);
     const device = $('output').value;
-    $('outPair').replaceChildren();
-    for (const pair of [false, true]) {
-      for (let i = 1; i <= outputs[device]; i += pair ? 2 : 1) {
-        const label = pair ? i + '–' + (i + 1) : String(i);
-        $('outPair').add(
-          new Option(label, label, false, device === m.output && i === m.first && m.pair === pair),
-        );
-      }
+    const channel = channels[device] ?? 1;
+    const first = pair && channel % 2 === 0 ? channel - 1 : channel;
+    output.replaceChildren();
+    for (let i = 1; i <= outputs[device]; i += pair ? 2 : 1) {
+      output.add(new Option(pair ? i + '–' + (i + 1) : String(i), i, false, i === first));
     }
   }
+  $('monoOut').onclick = () => drawOutputs(false);
+  $('stereoOut').onclick = () => drawOutputs(true);
+  output.onchange = () => (channels[$('output').value] = +output.value);
   $('signature').onchange = beats;
-  $('output').onchange = pairs;
+  $('output').onchange = () => drawOutputs(pair);
   beats();
-  pairs();
+  drawOutputs(pair);
   $('applyMetro').onclick = () => {
     if (!bpm.reportValidity()) return;
     if (+bpm.value !== initialBpm) taps.length = 0;
@@ -1269,8 +1278,8 @@ $('meterConfig').onclick = () => {
       ),
       division: +$('division').value,
       output: $('output').value,
-      first: parseInt($('outPair').value),
-      pair: $('outPair').value.includes('–'),
+      first: +output.value,
+      pair,
     });
     $('panel').close();
   };

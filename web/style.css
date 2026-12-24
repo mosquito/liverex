@@ -1103,6 +1103,7 @@ progress {
 }
 .projectActions,
 #formatsOut,
+#outputMode,
 #transfer {
   display: flex;
   align-items: center;
@@ -1113,7 +1114,8 @@ progress {
   flex-wrap: wrap;
 }
 .projectActions button,
-#formatsOut button {
+#formatsOut button,
+#outputMode button {
   flex: 1;
   padding: 0 10px;
   white-space: nowrap;
@@ -1204,7 +1206,8 @@ progress {
   height: 23px;
   accent-color: var(--mint);
 }
-#formatsOut [aria-pressed='true'] {
+#formatsOut [aria-pressed='true'],
+#outputMode [aria-pressed='true'] {
   border-color: var(--mint);
   color: var(--mint);
   background: #203b35;
