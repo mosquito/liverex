@@ -543,3 +543,40 @@ test('apply the final stereo layout to earlier takes without changing arm histor
   assert.equal(raw.length, 18);
   assert.ok(raw.blocks.every((b) => b.armed.every(Boolean)));
 });
+
+import { mapEvents, midiFile } from './midi-export.mjs';
+test('map markers at take boundaries and retain the prior tempo', () => {
+  const plan = {
+    spans: [
+      { start: 2, end: 6, offset: 0 },
+      { start: 8, end: 12, offset: 4 },
+    ],
+    length: 8,
+    rate: 48000,
+  };
+  const points = mapEvents(
+    plan,
+    [2, 6, 8, 11, 12].map((frame) => ({ frame, kind: 'marker.add', number: frame })),
+  );
+  assert.deepEqual(
+    points.map((e) => e.frame),
+    [0, 4, 7],
+  );
+  const tempo = mapEvents(
+    plan,
+    [{ kind: 'metro', frame: 1, data: { bpm: 144, metro: { signature: '11/16' } } }],
+    true,
+  );
+  assert.deepEqual(
+    tempo.map((e) => e.frame),
+    [0, 4],
+  );
+  const buf = midiFile(
+    plan,
+    [...points, ...tempo].sort((a, b) => a.frame - b.frame),
+  );
+  assert.equal(buf.readUInt32BE(18), buf.length - 22);
+  assert.ok(buf.includes(Buffer.from([255, 88, 4, 11, 4])));
+  assert.ok(buf.includes('Marker 8'));
+  assert.ok(!buf.includes('Marker 6'));
+});
