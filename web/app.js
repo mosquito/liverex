@@ -1851,6 +1851,10 @@ let driveId,
   draftFolder;
 const currentDrive = (id = driveId) => state.drives.find((d) => d.id === id) ?? state.drives[0];
 $('usb').onclick = browse;
+$('refreshDrives').onclick = () => {
+  if (state.live) rpc('usb.list', { drive: draftDrive, folder: draftFolder });
+  else rpc('state.get');
+};
 $('cancelDir').onclick = () => $('usbPicker').close();
 $('selectDir').onclick = () => {
   driveId = draftDrive;
@@ -1860,7 +1864,7 @@ $('selectDir').onclick = () => {
 };
 function browse() {
   draftDrive = currentDrive()?.id;
-  openFolder(folder);
+  openFolder(draftDrive === driveId ? folder : '');
   $('usbPicker').showModal();
 }
 function openFolder(path) {
@@ -1873,12 +1877,18 @@ function openFolder(path) {
 function refreshDrive() {
   const drive = currentDrive(draftDrive);
   if (!drive) {
+    draftDrive = undefined;
+    draftFolder = '';
     $('drives').textContent = 'No USB drives';
     $('entries').textContent = '';
-    $('usbPath').textContent = 'Connect a drive and reopen this window.';
+    $('usbPath').textContent = 'Connect a drive and tap Refresh.';
     $('mount').hidden = true;
     for (const id of ['selectDir', 'createDir', 'newFolder', 'upDir']) $(id).disabled = true;
     return;
+  }
+  if (draftDrive && draftDrive !== drive.id) {
+    draftDrive = drive.id;
+    return openFolder('');
   }
   draftDrive = drive.id;
   const mounted = drive.status === 'Mounted';
