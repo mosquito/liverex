@@ -1,0 +1,278 @@
+use crate::audio::{Format, Segment};
+use anyhow::{Result, ensure};
+use chrono::Local;
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+const SCHEMA: &str = "
+PRAGMA user_version=1;
+CREATE TABLE project (
+    id INTEGER PRIMARY KEY CHECK(id=1), device TEXT NOT NULL, channels INTEGER NOT NULL,
+    rate INTEGER NOT NULL, bits INTEGER NOT NULL, frames INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL, error TEXT
+);
+CREATE TABLE segments (
+    id INTEGER PRIMARY KEY, started TEXT NOT NULL, device TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE, start_frame INTEGER NOT NULL, frame_count INTEGER
+);
+CREATE TABLE takes (
+    id INTEGER PRIMARY KEY, segment INTEGER NOT NULL REFERENCES segments(id),
+    start_frame INTEGER NOT NULL, end_frame INTEGER CHECK(end_frame>=start_frame)
+);";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub device: String,
+    pub format: Format,
+}
+
+fn open(path: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(
+        path.join("project.sqlite3"),
+        OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    ensure!(version == 1, "Unsupported project format");
+    Ok(db)
+}
+
+pub fn settings(path: &Path) -> Result<Settings> {
+    let db = open(path)?;
+    let config = db.query_row(
+        "SELECT device,channels,rate,bits FROM project WHERE id=1",
+        [],
+        |r| {
+            Ok(Settings {
+                device: r.get(0)?,
+                format: Format {
+                    channels: r.get(1)?,
+                    rate: r.get(2)?,
+                    bits: r.get(3)?,
+                },
+            })
+        },
+    )?;
+    config.format.validate()?;
+    Ok(config)
+}
+
+fn stamp() -> String {
+    Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()
+}
+
+pub struct Project {
+    db: Connection,
+    path: PathBuf,
+    segment: Segment,
+    id: i64,
+    start: u64,
+    take: Option<i64>,
+}
+
+impl Project {
+    pub fn create(root: &Path, config: &Settings) -> Result<Self> {
+        let now = stamp();
+        config.format.validate()?;
+        ensure!(!config.device.is_empty(), "Missing device ID");
+        fs::create_dir_all(root)?;
+        let path = root.join(&now);
+        fs::create_dir(&path)?;
+        let db = Connection::open(path.join("project.sqlite3"))?;
+        db.execute_batch(SCHEMA)?;
+        let f = config.format;
+        db.execute(
+            "INSERT INTO project (id,device,channels,rate,bits,status) VALUES(1,?1,?2,?3,?4,'new')",
+            params![config.device, f.channels, f.rate, f.bits],
+        )?;
+        Self::begin(path, db, config, &now, "new")
+    }
+
+    pub fn resume(path: &Path) -> Result<Self> {
+        let config = settings(path)?;
+        Self::begin(path.to_owned(), open(path)?, &config, &stamp(), "finished")
+    }
+
+    fn begin(
+        path: PathBuf,
+        mut db: Connection,
+        config: &Settings,
+        now: &str,
+        status: &str,
+    ) -> Result<Self> {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure!(
+            tx.execute(
+                "UPDATE project SET status='active' WHERE id=1 AND status=?1",
+                [status]
+            )? == 1,
+            "The project is open or incomplete"
+        );
+        let start: i64 = tx.query_row("SELECT frames FROM project WHERE id=1", [], |r| r.get(0))?;
+        let start = u64::try_from(start)?;
+        // Use a local slot. USB names can contain path separators.
+        fs::create_dir_all(path.join("media/input-1"))?;
+        let mut suffix = String::new();
+        let mut index = 0;
+        let (segment, relative) = loop {
+            let relative = format!("media/input-1/multitrack-{now}{suffix}.wv");
+            match Segment::create(&path.join(&relative), config.format) {
+                Ok(s) => break (s, relative),
+                Err(e)
+                    if e.downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == ErrorKind::AlreadyExists) =>
+                {
+                    index += 1;
+                    suffix = format!("_{index}");
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        tx.execute(
+            "INSERT INTO segments(started,device,path,start_frame) VALUES(?1,?2,?3,?4)",
+            params![now, config.device, relative, i64::try_from(start)?],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok(Self {
+            db,
+            path,
+            segment,
+            id,
+            start,
+            take: None,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn frame(&self) -> u64 {
+        self.start + self.segment.frames()
+    }
+    pub fn write(&mut self, samples: &[f32]) -> Result<()> {
+        self.segment.write(samples)
+    }
+
+    pub fn rec(&mut self) -> Result<()> {
+        ensure!(self.take.is_none(), "A take is already open");
+        self.db.execute(
+            "INSERT INTO takes(segment,start_frame) VALUES(?1,?2)",
+            params![self.id, i64::try_from(self.frame())?],
+        )?;
+        self.take = Some(self.db.last_insert_rowid());
+        Ok(())
+    }
+
+    pub fn stop(&mut self) -> Result<()> {
+        let take = self.take.ok_or_else(|| anyhow::anyhow!("No open take"))?;
+        self.db.execute(
+            "UPDATE takes SET end_frame=?1 WHERE id=?2",
+            params![i64::try_from(self.frame())?, take],
+        )?;
+        self.take = None;
+        Ok(())
+    }
+
+    pub fn finish(mut self, failure: Option<&str>) -> Result<()> {
+        if self.take.is_some() {
+            self.stop()?;
+        }
+        let frames = self.segment.finish()?;
+        let tx = self.db.transaction()?;
+        tx.execute(
+            "UPDATE segments SET frame_count=?1 WHERE id=?2",
+            params![i64::try_from(frames)?, self.id],
+        )?;
+        let status = if failure.is_some() {
+            "incomplete"
+        } else {
+            "finished"
+        };
+        tx.execute(
+            "UPDATE project SET frames=?1,status=?2,error=?3 WHERE id=1",
+            params![i64::try_from(self.start + frames)?, status, failure],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wavpack::WavpackReader;
+    fn config() -> Settings {
+        Settings {
+            device: "usb:test/../../name".into(),
+            format: Format {
+                channels: 2,
+                rate: 48000,
+                bits: 32,
+            },
+        }
+    }
+    #[test]
+    fn continuous_takes_and_resume() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut p = Project::create(dir.path(), &config())?;
+        let path = p.path().to_owned();
+        assert!(Project::resume(&path).is_err());
+        assert!(p.stop().is_err());
+        let samples: Vec<_> = (1..=14).map(|i| i as f32 / 16.).collect();
+        p.write(&samples[..2])?;
+        p.rec()?;
+        assert!(p.rec().is_err());
+        p.write(&samples[2..6])?;
+        p.stop()?;
+        p.write(&samples[6..8])?;
+        p.rec()?;
+        p.write(&samples[8..12])?;
+        p.stop()?;
+        p.write(&samples[12..])?;
+        p.finish(None)?;
+        assert_eq!(settings(&path)?, config());
+        let db = open(&path)?;
+        let (now, file): (String, String) =
+            db.query_row("SELECT started,path FROM segments", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        let mut p = Project::begin(path.clone(), open(&path)?, &config(), &now, "finished")?;
+        assert_eq!(p.frame(), 7);
+        p.rec()?;
+        p.write(&samples[..4])?;
+        p.stop()?;
+        p.finish(None)?;
+        let takes = db
+            .prepare("SELECT start_frame,end_frame FROM takes ORDER BY id")?
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(takes, [(1, 3), (4, 6), (7, 9)]);
+        let second: String = db.query_row(
+            "SELECT path FROM segments WHERE start_frame=7 AND frame_count=2",
+            [],
+            |r| r.get(0),
+        )?;
+        assert!(second.ends_with("_1.wv"));
+        for (f, n) in [(file, 7), (second, 2)] {
+            let mut reader = WavpackReader::open(path.join(f))?.build()?;
+            let mut buf = [0; 14];
+            assert_eq!(reader.unpack_samples(&mut buf)?, n);
+            for (s, v) in samples.iter().zip(buf).take(n as usize * 2) {
+                assert_eq!(s.to_bits(), v as u32);
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn failed_capture_is_not_resumable() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut p = Project::create(dir.path(), &config())?;
+        let path = p.path().to_owned();
+        p.write(&[0.1, 0.2])?;
+        p.finish(Some("Input lost"))?;
+        assert!(Project::resume(&path).is_err());
+        Ok(())
+    }
+}
