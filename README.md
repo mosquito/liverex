@@ -187,7 +187,9 @@ Use a dedicated `liverex` account with access to the audio devices.
 Check the Node path in `deploy/liverex.service`. Install the unit in
 `/etc/systemd/system`. Use `/etc/liverex.env` for local settings.
 Run `systemctl daemon-reload` and `systemctl enable --now liverex`.
-The unit starts the control server. An operator must start capture.
+The unit runs the Node.js control server. It serves the web interface,
+handles WebSocket commands and manages exports. When an operator starts
+a project, the server starts the Rust recorder as a separate process.
 On macOS and Windows, run `node web/live.mjs` as the user with access
 to the audio devices. Use Finish before you stop the process.
 
@@ -204,8 +206,11 @@ units forward port 80 on all IPv4 and IPv6 interfaces to the local recorder.
 Leave `LIVEREX_ORIGIN` unset for same-origin HTTP. Set `LIVEREX_PASSWORD` in
 `/etc/liverex.env`. Use a unique password. Only root must have access
 to this file (mode 0600). Enter the password in the sign-in dialog.
-The server checks an HMAC-signed cookie on each WebSocket connection. Sign in again after 24 hours or a
-server restart. HTTP does not encrypt the password or cookie. Limit access to trusted networks.
+The browser saves the password as plain text in localStorage after sign-in.
+The server checks an HMAC-signed cookie on each WebSocket connection.
+After 24 hours or a server restart, the browser uses the saved password
+to sign in again. Clear the site data to remove the password and cookie.
+HTTP does not encrypt credentials. Use only trusted devices and networks.
 Install both units in `/etc/systemd/system`, reload systemd,
 and enable and start `liverex-wifi.socket` after the recorder is ready.
 

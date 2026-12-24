@@ -51,21 +51,42 @@ $('loginForm').onsubmit = (event) => {
   connect($('password').value);
   $('password').value = '';
 };
+function storedPassword(value) {
+  const key = 'liverex.password';
+  try {
+    if (value === undefined) return localStorage.getItem(key);
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    // Permit manual sign-in when the browser blocks storage.
+    return null;
+  }
+}
+function session(password) {
+  return fetch('/session', {
+    signal: AbortSignal.timeout(8000),
+    redirect: 'error',
+    ...(password ? { method: 'POST', body: password } : {}),
+  });
+}
 async function connect(password) {
   const button = $('loginForm').querySelector('button');
   button.disabled = true;
   try {
-    const response = await fetch('/session', {
-      signal: AbortSignal.timeout(8000),
-      ...(password ? { method: 'POST', body: password } : {}),
-    });
+    let response = await session(password);
+    if (response.status === 401 && !password) {
+      password = storedPassword();
+      if (password) response = await session(password);
+    }
     if (response.status === 401) {
+      if (password) storedPassword(null);
       $('loginError').textContent = password ? 'Incorrect password' : '';
       if (!$('login').open) $('login').showModal();
       $('password').focus();
       return;
     }
-    if (!response.ok) throw new Error('Connection failed');
+    if (response.status !== 204) throw new Error('Connection failed');
+    if (password) storedPassword(password);
   } catch {
     $('status').textContent = 'Offline';
     if ($('login').open) $('loginError').textContent = 'Connection failed. Try again.';
