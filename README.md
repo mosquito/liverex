@@ -100,6 +100,11 @@ Use the local address. The server has no user authentication.
 Run `npm --prefix web start` for the separate demo at http://127.0.0.1:8787.
 Run `npm --prefix web test` for the web tests. Set `LIVEREX_TEST_INPUT`
 to an exact device ID to include a short capture in a temporary directory.
+Set `LIVEREX_TEST_SECONDARY` to a second input ID to record both devices
+through Finish and Resume. The first device supplies the clock. This test
+requires FFmpeg and ffprobe. It checks segment lengths and export timing.
+For a mono secondary input, it also compares the exported samples and gaps
+with the recorded data. Use a common pulse to measure physical alignment.
 
 ### WebSocket
 

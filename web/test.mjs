@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { exportPlan } from './projects.mjs';
@@ -8,7 +8,7 @@ import { presets, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 
@@ -403,7 +403,7 @@ test(
   'live capture continues without clients and enforces the STOP lock',
   {
     skip: !process.env.LIVEREX_TEST_INPUT,
-    timeout: 20000,
+    timeout: 30000,
   },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'liverex-live-'));
@@ -448,7 +448,8 @@ test(
     assert.ok((await request(a, 'usb.eject', {})).error);
     const device = process.env.LIVEREX_TEST_INPUT;
     const midi = process.env.LIVEREX_TEST_MIDI ? [process.env.LIVEREX_TEST_MIDI] : [];
-    const settings = await request(a, 'recording.set', { device, bits: 24, midi });
+    const secondary = process.env.LIVEREX_TEST_SECONDARY ? [process.env.LIVEREX_TEST_SECONDARY] : [];
+    const settings = await request(a, 'recording.set', { device, secondary, bits: 24, midi });
     assert.equal(settings.result.recording.bits, 24);
     const start = await request(a, 'project.start');
     const project = { id: start.result.projectId };
@@ -498,14 +499,15 @@ test(
         break;
       }
     }
+    if (secondary.length) await new Promise((resolve) => setTimeout(resolve, 3000));
     await request(c, 'stop.lock', { locked: false });
     assert.ok((await request(c, 'take.stop')).result.takes[0].end > 0);
     const archive = (await request(c, 'project.finish', project)).result.archive;
-    assert.equal(archive[0].periods.length, 1);
+    assert.equal(archive[0].periods.length, 1 + secondary.length);
     const shared = join(root, '.smb', 'recordings', project.id);
     for (let i = 0; i < 100 && !existsSync(shared); i++) await new Promise((r) => setTimeout(r, 10));
     assert(existsSync(shared));
-    if (state.channels.length > 1) {
+    if (state.banks[0].count > 1) {
       const pair = await request(c, 'layout.set', { ...project, index: 0, partner: 1 });
       assert.equal(pair.result.archive[0].channels[1].arm, true);
     }
@@ -517,10 +519,47 @@ test(
     assert.equal(restored.channels[0].gate, -68);
     assert.equal(restored.channels[0].arm, false);
     assert.deepEqual(restored.markers, state.markers);
-    if (state.channels.length > 1) assert.equal(restored.channels[0].partner, 1);
+    if (state.banks[0].count > 1) assert.equal(restored.channels[0].partner, 1);
     assert.ok((await request(c, 'project.resume', project)).error);
+    if (secondary.length) await new Promise((resolve) => setTimeout(resolve, 1500));
     const finished = (await request(c, 'project.finish', project)).result.archive[0];
-    assert.equal(finished.periods.length, 2);
+    assert.equal(finished.periods.length, 2 * (1 + secondary.length));
+    if (secondary.length) {
+      assert.deepEqual(
+        restored.banks.map((b) => b.id),
+        [device, ...secondary],
+      );
+      const dir = join(root, project.id);
+      const { plans } = loadTimeline(dir, true);
+      assert.equal(plans.length, 2);
+      for (const [index, plan] of plans.entries()) {
+        assert.equal(plan.segments.length, 2);
+        for (const [period, segment] of plan.segments.entries()) {
+          const info = JSON.parse(
+            execFileSync('ffprobe', [
+              '-v',
+              'error',
+              '-show_entries',
+              'stream=sample_rate,channels:frame=nb_samples',
+              '-of',
+              'json',
+              join(dir, segment.path),
+            ]),
+          );
+          const frames = info.frames.reduce((n, f) => n + f.nb_samples, 0);
+          const clock = plans[0].segments[period];
+          const offset = segment.start_frame - clock.start_frame;
+          const tail = offset + frames - clock.frame_count;
+          t.diagnostic(
+            `Period ${period + 1}, ${info.streams[0].channels} channels, ${frames} frames, start ${offset}, end ${tail} relative to clock`,
+          );
+          assert.equal(info.streams[0].channels, restored.banks[index].count);
+          assert.equal(Number(info.streams[0].sample_rate), plan.rate);
+          assert.equal(segment.frame_count, Math.min(frames, clock.frame_count - offset));
+          assert.ok(frames > plan.rate);
+        }
+      }
+    }
     assert.equal(finished.resumed, true);
     assert.equal(archive[0].resumed, false);
     assert.match((await request(c, 'state.get')).result.journal[0].message, /^Finished /);
@@ -542,6 +581,48 @@ test(
       assert.equal(job.status, format === 'cancel' ? 'Canceled' : 'Completed', job.error);
       if (format === 'RPP') assert.ok(readFileSync(join(job.path, 'session.rpp'), 'utf8').includes('Bass'));
       if (format === 'STEMS') assert.ok(readFileSync(join(job.path, 'markers.mid')).length > 22);
+      if (secondary.length && format !== 'cancel') {
+        const dir = join(root, project.id);
+        const { plans, length } = loadTimeline(dir, format === 'RPP');
+        const ext = format === 'RPP' ? '.wav' : '.flac';
+        const files = readdirSync(job.path).filter((name) => name.endsWith(ext));
+        assert.equal(files.length, plans[0].tracks.length + plans[1].tracks.length);
+        for (const name of files) {
+          const duration = execFileSync('ffprobe', [
+            '-v',
+            'error',
+            '-show_entries',
+            'stream=duration_ts',
+            '-of',
+            'csv=p=0',
+            join(job.path, name),
+          ]);
+          assert.equal(Number(duration), length, name);
+        }
+        t.diagnostic(`${files.length} ${ext} tracks, ${length} frames each`);
+        if (plans[1].channels === 1) {
+          const decode = (path) =>
+            execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-f', 's24le', 'pipe:1'], {
+              maxBuffer: 8 * 1024 * 1024,
+            });
+          const prefix = String(plans[1].offset + 1).padStart(2, '0') + ' ';
+          const audio = decode(
+            join(
+              job.path,
+              files.find((f) => f.startsWith(prefix)),
+            ),
+          );
+          for (const b of plans[1].blocks) {
+            const expected = b.path
+              ? decode(join(dir, b.path)).subarray(3 * b.skip, 3 * (b.skip + b.count))
+              : Buffer.alloc(3 * b.count);
+            assert.ok(
+              audio.subarray(b.offset * 3, (b.offset + b.count) * 3).equals(expected),
+              'Incorrect secondary audio or gap',
+            );
+          }
+        }
+      }
     }
     if (process.platform !== 'win32') {
       assert.ok((await request(c, 'project.resume', project)).result.projectId);

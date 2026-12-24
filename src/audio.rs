@@ -45,7 +45,11 @@ impl Segment {
         let encoder = WavpackWriter::with_writer(writer)
             .add_sample_rate(format.rate.try_into()?)
             .add_num_channels(format.channels.into())
-            .add_channel_mask(0)
+            .add_channel_mask(match format.channels {
+                1 => 4, // Front center
+                2 => 3, // Front left and front right
+                _ => 0,
+            })
             .add_bits_per_sample(if float { 32 } else { 24 })
             .add_bytes_per_sample(if float { 4 } else { 3 })
             .add_float_norm_exp(if float { 127 } else { 0 })
@@ -112,7 +116,7 @@ mod tests {
     #[test]
     fn round_trip() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        for channels in [8, 18, 64] {
+        for channels in [1, 2, 8, 18, 64] {
             for bits in [18, 24, 32] {
                 let path = dir.path().join(format!("{channels}-{bits}.wv"));
                 let mut out = Segment::create(
@@ -127,7 +131,9 @@ mod tests {
                 let samples: Vec<_> = (0..n * 4103)
                     .map(|i| ((i % 8192) as f32 - 4096.) / 4096.)
                     .collect();
-                assert!(out.write(&samples[..n - 1]).is_err());
+                if n > 1 {
+                    assert!(out.write(&samples[..n - 1]).is_err());
+                }
                 for block in samples.chunks(n * 389) {
                     out.write(block)?;
                 }
