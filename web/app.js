@@ -800,7 +800,7 @@ function drawMidi() {
       .join('') || '<p>No MIDI inputs selected. Tap Sources to select a port.</p>';
   ports.forEach((port, i) => ($('midiMonitor').children[i].dataset.port = port.id));
 }
-const sizeLabel = (size) => (size < 0.1 ? Math.ceil(size * 1000) + ' MB' : size.toFixed(1) + ' GB');
+const sizeLabel = (size) => (size < 1 ? Math.ceil(size * 1000) + ' MB' : Math.round(size) + ' GB');
 function escapeText(value) {
   const span = document.createElement('span');
   span.textContent = value;
@@ -846,8 +846,8 @@ function drawStorage(ms) {
       ' h ' +
       Math.floor((hours % 1) * 60) +
       ' min left · ' +
-      storage.total +
-      ' GB total';
+      sizeLabel(storage.total) +
+      ' total';
   $('liveStats').textContent = projectId
     ? time(ms) + ' · ' + sizeLabel(used + added)
     : state.live
