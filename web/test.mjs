@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { deviceFolder, exportPlan } from './projects.mjs';
 import { tapTempo, zeroLevel } from './recording.mjs';
-import { GateHistory } from './gate.mjs';
+import { autoGate } from './gate.mjs';
 import { presets, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
 import test from 'node:test';
@@ -13,39 +13,30 @@ import { once } from 'node:events';
 import WebSocket from 'ws';
 
 const channels = [1, 0, null].map((partner) => ({ partner, gate: -54 }));
-function feed(history, frames, levels) {
-  let time = history.frames.at(-1)?.time ?? 0;
-  for (let i = 0; i < frames; i++) history.add(levels, (time += 1000 / 30));
-}
-test('require separate quiet intervals and use the louder stereo input', () => {
-  const h = new GateHistory();
-  feed(h, 16, [1, 64, 200]);
-  assert.deepEqual(h.measure(channels, 0).estimates[0], { confidence: 'medium', db: -73 });
-  feed(h, 32, [1, 64, 200]);
-  assert.deepEqual(h.measure(channels).gates, [-54, -54, -54]);
-  feed(h, 8, [230, 64, 200]);
-  feed(h, 16, [1, 64, 200]);
-  assert.deepEqual(h.measure(channels).gates, [-73, -73, -54]);
-  assert.equal(h.measure(channels, 0).estimates[0].confidence, 'high');
-  assert.equal(h.measure(channels, 2).estimates[2].confidence, 'low');
-  assert.deepEqual(h.measure(channels, 2).gates, [-54, -54, -54]);
-  feed(h, 1800, [0, 0, 0]);
-  assert.ok(h.frames.length <= 1800);
-  assert.equal(h.measure(channels, 0).estimates[0].confidence, 'low');
+const banks = [{ offset: 0, count: 3 }];
+test('set one gate per pair and skip digital silence', () => {
+  const run = autoGate(channels, banks);
+  run.add([1, 64, 200]);
+  run.add([0, 0, 0]);
+  run.add([64, 1, 200]);
+  assert.deepEqual(run.gates, [-72, -72, -62]);
+  assert.deepEqual(channels.map((c) => c.gate), [-54, -54, -54]);
 });
-test('use the quiet P95 and reject a short dip or an interrupted stream', () => {
-  const h = new GateHistory();
-  feed(h, 8, [0, 0, 60]);
-  feed(h, 24, [0, 0, 200]);
-  assert.equal(h.measure(channels, 2).estimates[2].confidence, 'low');
-  for (let i = 0; i < 2; i++) {
-    feed(h, 14, [0, 0, 60]);
-    feed(h, 2, [0, 0, 68]);
-    feed(h, 8, [0, 0, 200]);
-  }
-  assert.deepEqual(h.measure(channels, 2).estimates[2], { confidence: 'high', db: -72 });
-  h.add([0, 0, 60], 5000);
-  assert.equal(h.frames.length, 1);
+test('use the mean in dBFS for this measurement only', () => {
+  const run = autoGate(channels, banks, 2);
+  run.add([255, 255, 103]);
+  run.add([255, 255, 128]);
+  assert.deepEqual(run.gates, [-54, -54, -52]);
+  const next = autoGate(channels, banks, 2);
+  next.add([255, 255, 0]);
+  assert.deepEqual(next.gates, [-54, -54, -54]);
+  next.add([255, 255, 154]);
+  assert.equal(next.gates[2], -80);
+});
+test('ignore inputs outside the active banks', () => {
+  const run = autoGate(channels, [{ offset: 2, count: 1 }]);
+  run.add([200, 200, 1]);
+  assert.deepEqual(run.gates, [-54, -54, -97]);
 });
 
 test('calculate the half-step threshold for signed PCM', () => {

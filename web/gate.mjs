@@ -1,69 +1,27 @@
 export const levelDb = (v) => (v ? ((v - 255) * 100) / 254 : -Infinity);
 
-export class GateHistory {
-  frames = [];
-
-  add(bytes, now) {
-    const frames = this.frames;
-    if (now - frames.at(-1)?.time > 500) frames.length = 0;
-    frames.push({ bytes, time: now });
-    while (frames.length > 1800 || now - frames[0].time >= 60000) frames.shift();
-  }
-
-  measure(channels, index) {
-    const gates = channels.map((ch) => ch.gate);
-    const estimates = [];
-    channels.forEach(({ partner }, i) => {
-      if (index != null && i !== index) return;
-      if (partner != null && partner < i) return;
-      const result = estimate(this.frames, i, partner ?? i);
-      estimates[i] = result;
-      if (result.confidence !== 'high') return;
-      gates[i] = gates[partner ?? i] = result.db;
-    });
-    return { gates, estimates };
-  }
-}
-
-function estimate(frames, left, right) {
-  const windows = [];
-  let floor = Infinity;
-  for (let i = 0; i + 8 <= frames.length; i += 8) {
-    const levels = [];
-    for (let j = i; j < i + 8; j++) {
-      const { bytes } = frames[j];
-      levels.push(levelDb(Math.max(bytes[left], bytes[right])));
+export function autoGate(channels, banks, index) {
+  const inputs = [];
+  for (const { offset, count } of banks) {
+    for (let i = offset; i < offset + count; i++) {
+      const right = channels[i].partner ?? i;
+      if (right < i || (index != null && index !== i && index !== right)) continue;
+      inputs.push({ left: i, right, sum: 0, samples: 0 });
     }
-    levels.sort((a, b) => a - b);
-    const median = (levels[3] + levels[4]) / 2;
-    const quiet = median <= -60 && levels[7] - levels[0] <= 4;
-    const prev = windows.at(-1);
-    if (quiet && prev?.quiet && Math.abs(prev.median - median) <= 3)
-      floor = Math.min(floor, median, prev.median);
-    windows.push({ levels, median, quiet });
   }
-  if (!Number.isFinite(floor)) return { confidence: 'low' };
-
-  // Count a new pause only after a louder interval.
-  const noise = [];
-  let run = 0,
-    pauses = 0,
-    separated = true;
-  for (const [i, w] of windows.entries()) {
-    if (!w.quiet || Math.abs(w.median - floor) > 3) {
-      run = 0;
-      if (w.median >= floor + 10) separated = true;
-      continue;
-    }
-    run++;
-    if (run === 2) {
-      if (separated) pauses++;
-      separated = false;
-      noise.push(...windows[i - 1].levels);
-    }
-    if (run >= 2) noise.push(...w.levels);
-  }
-  noise.sort((a, b) => a - b);
-  const p95 = noise[Math.ceil(noise.length * 0.95) - 1];
-  return { confidence: pauses >= 2 ? 'high' : 'medium', db: Math.round(p95 + 2) };
+  const gates = channels.map((ch) => ch.gate);
+  return {
+    gates,
+    inputs,
+    add(bytes) {
+      for (const input of inputs) {
+        const { left, right } = input;
+        const peak = Math.max(bytes[left], bytes[right]);
+        if (!peak) continue;
+        input.sum += levelDb(peak);
+        const mean = input.sum / ++input.samples;
+        gates[left] = gates[right] = Math.round(mean < -40 ? mean + 3 : mean - 40);
+      }
+    },
+  };
 }
