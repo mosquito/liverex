@@ -1,4 +1,4 @@
-import { fork, execFileSync, spawn } from 'node:child_process';
+import { fork, execFile, execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, mkdirSync, readdirSync, statfsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -11,6 +11,8 @@ const schema = readFileSync(new URL('../src/events.sql', import.meta.url), 'utf8
 
 import { metroSettings } from './recording.mjs';
 import { exportPlan } from './projects.mjs';
+import { promisify } from 'node:util';
+const execute = promisify(execFile);
 let job, worker;
 const exportsDir = resolve(process.env.EXPORTS || join(import.meta.dirname, '../exports'));
 import { drives as scanDrives, browse, directory, mount } from './usb.mjs';
@@ -134,6 +136,7 @@ function readProject(id) {
       ),
       periods,
       duration: ms(p.frames),
+      reason: p.error,
       incomplete: p.status !== 'finished',
       available: device?.rate === p.rate && device.count === p.channels,
       takes: takes.map((t) => ({ start: ms(t.start), end: t.end === null ? null : ms(t.end) })),
@@ -301,6 +304,17 @@ async function control(method, p) {
   const active = current?.takes.at(-1)?.end === null;
   if (['layout.set', 'project.resume'].includes(method)) check(!worker || p.id !== job.id, 'Wait for export');
   switch (method) {
+    case 'project.recover': {
+      const project = archive.find((a) => a.id === p.id);
+      check(project?.incomplete, 'Select an incomplete project');
+      try {
+        await execute(exe, ['recover', join(root, p.id)]);
+      } catch {
+        check(false, 'Recovery failed. Check free space and complete audio blocks.');
+      }
+      archive[archive.indexOf(project)] = readProject(p.id);
+      return;
+    }
     case 'usb.list':
     case 'usb.mkdir':
     case 'usb.mount':
@@ -443,7 +457,7 @@ async function control(method, p) {
     }
     case 'project.start':
     case 'project.resume': {
-      check(!child && source && disk().disk > 0, 'Check the active project, input and disk');
+      check(!child && source && disk().disk > 0.3, 'Check the active project, input and disk');
       if (method === 'project.start') return start();
       const project = archive.find((a) => a.id === p.id);
       check(project?.available && !project.incomplete, 'Cannot resume this project');

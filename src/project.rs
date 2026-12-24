@@ -28,7 +28,7 @@ pub struct Settings {
     pub format: Format,
 }
 
-fn open(path: &Path) -> Result<Connection> {
+pub(crate) fn open(path: &Path) -> Result<Connection> {
     let db = Connection::open_with_flags(
         path.join("project.sqlite3"),
         OpenFlags::SQLITE_OPEN_READ_WRITE,
@@ -70,6 +70,9 @@ pub struct Project {
     id: i64,
     start: u64,
     take: Option<i64>,
+    _lock: fs::File,
+    prefix: crate::recovery::Prefix,
+    reader: fs::File,
 }
 
 impl Project {
@@ -102,6 +105,7 @@ impl Project {
         now: &str,
         status: &str,
     ) -> Result<Self> {
+        let lock = crate::recovery::lock(&path)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure!(
             tx.execute(
@@ -139,6 +143,7 @@ impl Project {
             "INSERT INTO segments(started,device,path,start_frame) VALUES(?1,?2,?3,?4)",
             params![now, config.device, relative, i64::try_from(start)?],
         )?;
+        let reader = fs::File::open(path.join(&relative))?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
         Ok(Self {
@@ -149,6 +154,9 @@ impl Project {
             id,
             start,
             take: None,
+            _lock: lock,
+            prefix: Default::default(),
+            reader,
         })
     }
 
@@ -190,6 +198,19 @@ impl Project {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn checkpoint(&mut self) -> Result<u64> {
+        self.prefix.scan(&mut self.reader)?;
+        let frame = i64::try_from(self.frame())?;
+        let tx = self.db.transaction()?;
+        tx.execute("UPDATE project SET frames=?1", [frame])?;
+        tx.execute(
+            "UPDATE segments SET frame_count=?1 WHERE id=?2",
+            params![i64::try_from(self.prefix.frames)?, self.id],
+        )?;
+        tx.commit()?;
+        Ok(fs2::available_space(&self.path)?)
     }
 
     pub fn rec(&mut self) -> Result<()> {

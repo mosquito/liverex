@@ -22,6 +22,7 @@ fn main() -> Result<()> {
     let host = cpal::default_host();
     let args: Vec<_> = std::env::args().skip(1).collect();
     let (path, id, bits, saved) = match args.as_slice() {
+        [cmd, path] if cmd == "recover" => return liverex::recovery::recover(Path::new(path)),
         [cmd] if cmd == "outputs" => return click::list(),
         [cmd] if cmd == "midi" => {
             midi::list();

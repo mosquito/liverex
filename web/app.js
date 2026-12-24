@@ -845,6 +845,8 @@ function drawProjects() {
     <p>${escapeText(project.inputs[0])} · ${project.rate / 1000} kHz · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
     <button id="resumeProject"></button><p id="resumeHint"></p>
     <div class="projectActions"><button id="exportProject">Export</button><button id="copyProject">Copy to USB</button></div>
+    <p>${escapeText(project.reason ?? '')}</p>
+    ${project.incomplete ? '<button id="recover">Recover complete audio blocks</button>' : ''}
     <h3>Markers · ${project.markers?.length ?? 0}</h3>
     ${(project.markers ?? []).map((ms, i) => `<div class="row">Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('')}
     <h3>Export layout</h3><div id="archivePairs"></div>
@@ -894,7 +896,8 @@ function drawProjects() {
     ${project.takes.map((t, i) => `<div class="row">Take ${pad(i + 1)}<time>${time(t.start)} – ${time(t.end)}</time></div>`).join('') || '<p>No takes</p>'}
     <h3>Markers · ${project.markers.length}</h3>
     ${project.markers.map((ms, i) => `<div class="row">${icon('flag')} Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('') || '<p>No markers</p>'}`;
-  if ($('recover')) $('recover').onclick = () => rpc('demo.recover', { id: project.id });
+  if ($('recover'))
+    $('recover').onclick = () => rpc(state.live ? 'project.recover' : 'demo.recover', { id: project.id });
   const resume = $('resumeProject');
   const blocked = projectId
     ? 'Finish active project before resume'

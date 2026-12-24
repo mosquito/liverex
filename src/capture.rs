@@ -20,6 +20,7 @@ use std::{
 const LOST: u8 = 1;
 const FULL: u8 = 2;
 const CONTROL: u8 = 3;
+const DISK: u8 = 4;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 struct Input {
@@ -141,6 +142,7 @@ fn finish(mut queue: Consumer<f32>, mut project: Project, fault: u8) -> Result<(
     drain(&mut queue, &mut project, None)?;
     let reason = match fault {
         0 => None,
+        DISK => Some("Low disk space"),
         FULL => Some("Input queue full"),
         CONTROL => Some("Cannot read commands"),
         _ => Some("Input lost"),
@@ -216,6 +218,8 @@ pub fn run(
             }
         }
     });
+    let reserve = (frames as u64 * channels as u64 * 5 + 64 * 1024 * 1024).max(256 * 1024 * 1024);
+    let mut checked = Instant::now();
     let mut recording = false;
     while fault.load(Relaxed) == 0 {
         let cmd = rx.try_recv();
@@ -224,6 +228,17 @@ pub fn run(
         } else if last.elapsed() >= TIMEOUT {
             fault.store(LOST, Relaxed);
             break;
+        }
+        if checked.elapsed() >= Duration::from_secs(1) {
+            let space = project.checkpoint()?;
+            if space < reserve {
+                fault.store(DISK, Relaxed);
+                break;
+            }
+            if space < 5_000_000_000 {
+                eprintln!("Low disk space");
+            }
+            checked = Instant::now();
         }
         midi.flush(&mut project, false)?;
         match cmd {
