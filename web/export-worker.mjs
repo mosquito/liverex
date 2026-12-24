@@ -1,0 +1,72 @@
+import {
+  createReadStream,
+  createWriteStream,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  closeSync,
+  fsyncSync,
+  statSync,
+  readdirSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { stems } from './stems.mjs';
+import { loadTimeline } from './timeline.mjs';
+import { exportMidi } from './midi-export.mjs';
+import { writeRpp } from './rpp.mjs';
+
+const controller = new AbortController();
+const { signal } = controller;
+process.on('disconnect', () => controller.abort());
+let last = -1;
+function progress(fraction) {
+  const percent = Math.floor(fraction * 100);
+  if (percent > last && process.connected) process.send({ progress: (last = percent) });
+}
+async function run({ dir, dest, job }) {
+  const plan = loadTimeline(dir, job.format === 'RPP' || job.raw);
+  const out = mkdtempSync(join(dest, job.id + '-' + job.format + '-'));
+  if (job.format === 'Copy') {
+    const files = ['project.sqlite3', ...plan.segments.map((s) => s.path)];
+    const total = files.reduce((sum, f) => sum + statSync(join(dir, f)).size, 0);
+    let bytes = 0;
+    for (const file of files) {
+      const target = join(out, file);
+      mkdirSync(dirname(target), { recursive: true });
+      const src = createReadStream(join(dir, file));
+      src.on('data', (data) => progress((bytes += data.length) / total));
+      await pipeline(src, createWriteStream(target, { flags: 'wx', flush: true }), { signal });
+    }
+  } else {
+    await stems(dir, out, plan, job.codec ?? 'WAV', signal, progress);
+    const ports = exportMidi(dir, out, plan, job);
+    if (job.format === 'RPP') writeRpp(out, plan, ports);
+    for (const file of readdirSync(out, { recursive: true, withFileTypes: true })) {
+      signal.throwIfAborted();
+      if (!file.isFile()) continue;
+      const fd = openSync(join(file.parentPath, file.name), 'r+');
+      try {
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+    }
+  }
+  return out;
+}
+process.on('message', async (msg) => {
+  if (msg.cancel) {
+    controller.abort();
+    return;
+  }
+  try {
+    const path = await run(msg);
+    process.send({ path, status: 'Completed' });
+  } catch (e) {
+    console.error(e.message);
+    if (process.connected) process.send({ status: signal.aborted ? 'Canceled' : 'Failed', error: e.message });
+  } finally {
+    if (process.connected) process.disconnect();
+  }
+});

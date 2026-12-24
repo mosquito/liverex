@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { fork, execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, mkdirSync, readdirSync, statfsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -10,6 +10,19 @@ import { color } from './palette.mjs';
 const schema = readFileSync(new URL('../src/events.sql', import.meta.url), 'utf8');
 
 import { metroSettings } from './recording.mjs';
+import { exportPlan } from './projects.mjs';
+let job, worker;
+const exportsDir = resolve(process.env.EXPORTS || join(import.meta.dirname, '../exports'));
+import { drives as scanDrives, browse, directory, mount } from './usb.mjs';
+let drives = [];
+function refreshDrives() {
+  drives = scanDrives();
+}
+try {
+  refreshDrives();
+} catch (e) {
+  console.error(e.message);
+}
 const root = resolve(process.env.RECORDINGS || join(import.meta.dirname, '../recordings'));
 const exe = join(
   import.meta.dirname,
@@ -116,6 +129,9 @@ function readProject(id) {
       inputs: [device?.name ?? p.device],
       bits: p.bits,
       rate: p.rate,
+      maxFile: Math.max(
+        ...periods.map((s) => statSync(join(dir, s.path), { throwIfNoEntry: false })?.size ?? 0),
+      ),
       periods,
       duration: ms(p.frames),
       incomplete: p.status !== 'finished',
@@ -152,6 +168,8 @@ function disk() {
 function snapshot() {
   return {
     live: true,
+    job,
+    drives,
     ...tempo,
     beatOrigin,
     serverTime: current?.duration ?? 0,
@@ -281,7 +299,68 @@ async function control(method, p) {
   if (method === 'state.get') return;
   check(!pending, 'Recorder busy', -32002);
   const active = current?.takes.at(-1)?.end === null;
+  if (['layout.set', 'project.resume'].includes(method)) check(!worker || p.id !== job.id, 'Wait for export');
   switch (method) {
+    case 'usb.list':
+    case 'usb.mkdir':
+    case 'usb.mount':
+    case 'usb.eject': {
+      refreshDrives();
+      const drive = drives.find((d) => d.id === p.drive) ?? (!p.drive ? drives[0] : null);
+      if (!drive && method === 'usb.list') return;
+      check(drive, 'Drive unavailable');
+      if (['usb.mount', 'usb.eject'].includes(method)) {
+        check(!worker || drive.device !== job.device, 'Wait for export');
+        check(!drive.path || !root.startsWith(drive.path), 'The recorder uses this drive');
+        mount(drive, method === 'usb.eject');
+        refreshDrives();
+      } else if (drive.path)
+        drive.entries = browse(drive, p.folder ?? '', method === 'usb.mkdir' ? p.name : undefined);
+      return;
+    }
+    case 'export.cancel':
+      check(worker && p.start === job.start, 'No matching export');
+      worker.send({ cancel: true });
+      return;
+    case 'export.start': {
+      const project = archive.find((a) => a.id === p.id);
+      check(!worker && project && !project.incomplete, 'Project unavailable or export busy');
+      const plan = exportPlan(project, p);
+      check(plan);
+      let dest = exportsDir;
+      if (plan.target === 'usb') {
+        refreshDrives();
+        const drive = drives.find((d) => d.id === p.drive);
+        check(drive?.path, 'Select a mounted USB drive');
+        dest = directory(drive, p.folder);
+        const maxFile =
+          plan.format === 'Copy'
+            ? project.maxFile
+            : (plan.size * 1e9 * (project.channels.some((c) => c.partner !== null) ? 2 : 1)) /
+                project.channels.length +
+              4096;
+        check(drive.fs !== 'FAT32' || maxFile < 2 ** 32, 'A file exceeds the FAT32 limit');
+        Object.assign(plan, { drive: drive.id, device: drive.device, folder: p.folder });
+      } else mkdirSync(dest, { recursive: true });
+      const space = statfsSync(dest);
+      check(plan.size * 1e9 + 1048576 < space.bavail * space.bsize, 'Not enough disk space');
+      job = { ...plan, id: p.id, start: Date.now(), status: 'Running', progress: 0 };
+      worker = fork(new URL('./export-worker.mjs', import.meta.url));
+      worker.on('error', (e) => {
+        job.error = e.message;
+      });
+      worker.on('message', (update) => {
+        Object.assign(job, update);
+        if (update.progress !== undefined) notify('export.progress', update);
+      });
+      worker.on('close', () => {
+        if (job.status === 'Running') job.status = 'Failed';
+        worker = null;
+        notify('state.changed', snapshot());
+      });
+      worker.send({ dir: join(root, p.id), dest, job });
+      return;
+    }
     case 'metro.set':
     case 'tempo.set': {
       check(current, 'Start a project first');

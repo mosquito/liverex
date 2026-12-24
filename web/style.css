@@ -1800,7 +1800,7 @@ progress {
 
 .legacy .tempo,
 .legacy nav [value='midi'],
-.recorder #usb {
+.legacy #usb {
   display: none;
 }
 

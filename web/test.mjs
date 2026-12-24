@@ -408,7 +408,7 @@ test(
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'liverex-live-'));
     const server = spawn(process.execPath, ['live.mjs'], {
-      env: { ...process.env, RECORDINGS: root, HOST: '127.0.0.1', PORT: '0' },
+      env: { ...process.env, EXPORTS: join(root, 'exports'), RECORDINGS: root, HOST: '127.0.0.1', PORT: '0' },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     const clients = [];
@@ -499,6 +499,23 @@ test(
     assert.equal(finished.periods.length, 2);
     assert.deepEqual(finished.takes, archive[0].takes);
     assert.ok(finished.duration > archive[0].duration);
+    for (const format of ['cancel', 'RPP', 'STEMS']) {
+      const opts =
+        format === 'RPP'
+          ? { format }
+          : { format: 'STEMS', codec: 'FLAC', raw: false, markers: true, metronome: true };
+      const started = await request(c, 'export.start', { ...opts, ...project, target: 'disk' });
+      assert.ok(started.result, JSON.stringify(started.error));
+      if (format === 'cancel') await request(c, 'export.cancel', { start: started.result.job.start });
+      let job;
+      do {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        job = (await request(c, 'state.get')).result.job;
+      } while (job.status === 'Running');
+      assert.equal(job.status, format === 'cancel' ? 'Canceled' : 'Completed', job.error);
+      if (format === 'RPP') assert.ok(readFileSync(join(job.path, 'session.rpp'), 'utf8').includes('Bass'));
+      if (format === 'STEMS') assert.ok(readFileSync(join(job.path, 'markers.mid')).length > 22);
+    }
   },
 );
 
@@ -618,4 +635,18 @@ test('reference full source positions for disarmed stereo sides', (t) => {
   ])
     assert.ok(text.includes(line), line);
   assert.ok(readFileSync(join(dir, 'icons/1.png')).length > 80);
+});
+
+import { directory, browse } from './usb.mjs';
+import { symlinkSync } from 'node:fs';
+test('limit USB folder selection to the selected volume', (t) => {
+  const path = mkdtempSync(join(tmpdir(), 'usb-'));
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  const drive = { path };
+  assert.deepEqual(browse(drive, '', 'Show'), [{ path: 'Show' }]);
+  assert.equal(directory(drive, 'Show'), join(path, 'Show'));
+  for (const name of ['..', '../other', 'a/b', 'a\\b', 'D:', '.', ''])
+    assert.throws(() => browse(drive, '', name));
+  symlinkSync(tmpdir(), join(path, 'outside'), 'junction');
+  assert.throws(() => directory(drive, 'outside'));
 });

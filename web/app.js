@@ -60,6 +60,10 @@ function connect() {
   socket.onmessage = ({ data }) => {
     if (typeof data !== 'string') return meters(new Uint8Array(data));
     const msg = JSON.parse(data);
+    if (msg.method === 'export.progress') {
+      $('jobProgress').value = msg.params.progress;
+      return;
+    }
     if (msg.method === 'midi.activity') {
       for (const row of $('midiMonitor').children) {
         const mask = msg.params[row.dataset.port] ?? 0;
@@ -796,7 +800,7 @@ function drawProjects() {
   $('transfer').hidden = !job;
   if (job) {
     $('jobTitle').textContent =
-      'Demo · ' +
+      (state.live ? '' : 'Demo · ') +
       job.format +
       (job.codec ? ' / ' + job.codec + (job.raw ? ' RAW' : '') : '') +
       ' · ' +
@@ -805,10 +809,14 @@ function drawProjects() {
       projectLabel(job.id) +
       ' · ' +
       (job.target === 'usb'
-        ? state.drives.find((d) => d.id === job.drive).name + ' / ' + (job.path ?? job.folder)
+        ? state.drives.find((d) => d.id === job.drive)?.name + ' / ' + (job.path ?? job.folder)
         : 'Disk') +
       ' · ' +
       sizeLabel(job.size);
+    if (state.live) {
+      $('jobProgress').value = job.progress;
+      $('jobInfo').textContent = job.error || job.path || projectLabel(job.id);
+    }
     $('cancelJob').hidden = !running;
     $('jobProgress').hidden = !running;
   }
@@ -836,6 +844,7 @@ function drawProjects() {
     <h2>${projectLabel(project.id)}</h2>
     <p>${escapeText(project.inputs[0])} · ${project.rate / 1000} kHz · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
     <button id="resumeProject"></button><p id="resumeHint"></p>
+    <div class="projectActions"><button id="exportProject">Export</button><button id="copyProject">Copy to USB</button></div>
     <h3>Markers · ${project.markers?.length ?? 0}</h3>
     ${(project.markers ?? []).map((ms, i) => `<div class="row">Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('')}
     <h3>Export layout</h3><div id="archivePairs"></div>
@@ -933,7 +942,7 @@ function drawProjects() {
       }
       $('archivePairs').append(row);
     }
-    return;
+    $('copyProject').hidden = !state.drives?.length;
   }
   $('exportProject').disabled = $('copyProject').disabled = running || project.incomplete;
   $('exportProject').onclick = () => exportDialog(project, false);
@@ -965,7 +974,12 @@ function exportDialog(project, copy) {
       <small>Demo only. No media files will be written.</small>
     </div>`,
   );
-  const saved = project.exportOptions;
+  if (state.live) {
+    $('sendJob').textContent = copy ? 'Copy' : 'Export';
+    $('exportForm').querySelector('small').textContent = 'Each export creates a new folder.';
+    if (!state.drives.length) $('target').querySelector('[value=usb]').disabled = true;
+  }
+  const saved = project.exportOptions ?? {};
   let format = copy ? 'Copy' : (saved.format ?? 'STEMS');
   if (!copy && saved.codec) {
     if (project.bits !== 32) $('codec').value = saved.codec;
@@ -997,10 +1011,25 @@ function exportDialog(project, copy) {
     const plan = exportPlan(project, options);
     const usb = options.target === 'usb';
     $('destination').hidden = !usb;
-    const drive = currentDrive();
+    const drive = currentDrive() ?? { name: 'No USB drive', free: 0, status: 'Disconnected' };
     $('destination').textContent = drive.name + ' /' + folder + '  ›';
     if (usb) Object.assign(options, { drive: drive.id, folder });
-    const warning = usb && plan && usbError(drive, usbFiles(project, plan));
+    const warning =
+      usb &&
+      plan &&
+      usbError(
+        drive,
+        state.live
+          ? [
+              {
+                size: copy
+                  ? project.maxFile / 1e9
+                  : (plan.size * (project.channels.some((c) => c.partner !== null) ? 2 : 1)) /
+                    project.channels.length,
+              },
+            ]
+          : usbFiles(project, plan),
+      );
     const free = usb ? drive.free : state.storage.disk;
     const fits = plan && plan.size <= free;
     $('capacity').textContent =
@@ -1536,7 +1565,7 @@ $('tap').onclick = (event) => {
 setInterval(() => {
   if (!state || !connected()) return;
   const ms = state.projectId ? state.ms + performance.now() - received : 0;
-  if (state.job?.status === 'Running')
+  if (!state.live && state.job?.status === 'Running')
     $('jobProgress').value = Math.min(
       99,
       (100 * (state.serverTime + performance.now() - received - state.job.start)) / state.job.length,
@@ -1612,18 +1641,28 @@ $('selectDir').onclick = () => {
   if ($('panel').open && $('exportForm')) $('exportForm').onchange();
 };
 function browse() {
-  draftDrive = currentDrive().id;
+  draftDrive = currentDrive()?.id;
   openFolder(folder);
   $('usbPicker').showModal();
 }
 function openFolder(path) {
   draftFolder = path;
+  if (state.live) rpc('usb.list', { drive: draftDrive, folder: path });
   $('newFolder').value = '';
   $('entries').scrollTop = 0;
   refreshDrive();
 }
 function refreshDrive() {
   const drive = currentDrive(draftDrive);
+  if (!drive) {
+    $('drives').textContent = 'No USB drives';
+    $('entries').textContent = '';
+    $('usbPath').textContent = 'Connect a drive and reopen this window.';
+    $('mount').hidden = true;
+    for (const id of ['selectDir', 'createDir', 'newFolder', 'upDir']) $(id).disabled = true;
+    return;
+  }
+  draftDrive = drive.id;
   const mounted = drive.status === 'Mounted';
   $('drives').replaceChildren();
   for (const d of state.drives) {

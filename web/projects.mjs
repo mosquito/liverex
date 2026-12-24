@@ -15,6 +15,28 @@ export function exportPlan(project, options) {
     (format !== 'STEMS' && (markers || metronome))
   )
     return null;
+  if (project?.channels && project.rate) {
+    if (!['disk', 'usb'].includes(target)) return null;
+    const count = project.channels.length;
+    const bytes = project.bits === 32 ? 4 : 3;
+    if (format === 'Copy' && target === 'usb')
+      return { format, target, size: project.size, duration: project.duration };
+    const duration =
+      raw || format === 'RPP' ? project.duration : project.takes.reduce((sum, t) => sum + t.end - t.start, 0);
+    if (!duration || !['RPP', 'STEMS'].includes(format)) return null;
+    if (
+      format === 'STEMS' &&
+      (typeof raw !== 'boolean' || !['WAV', 'FLAC'].includes(codec) || (codec === 'FLAC' && bytes === 4))
+    )
+      return null;
+    return {
+      duration,
+      size: ((duration / 1000) * project.rate * count * bytes) / 1e9,
+      format,
+      target,
+      ...(format === 'STEMS' ? { raw, codec, metronome, markers } : {}),
+    };
+  }
   if (!project || !['disk', 'usb'].includes(target)) return null;
   if (format === 'Copy' || format === 'RPP') {
     if ((format === 'Copy' && target !== 'usb') || raw !== undefined || codec !== undefined) return null;
