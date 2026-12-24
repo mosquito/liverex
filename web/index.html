@@ -12,31 +12,66 @@
       <strong class="brand"><i data-icon="wave"></i>LiveRex</strong>
       <span class="badge">DEMO</span>
       <nav aria-label="Recorder views">
-        <button value="audio" aria-controls="strips" aria-pressed="true">Audio</button>
+        <button value="projects" aria-controls="projectsView" aria-pressed="true">Projects</button>
+        <button value="audio" aria-controls="strips" aria-pressed="false">Audio</button>
         <button value="midi" aria-controls="midiMonitor" aria-pressed="false">MIDI</button>
         <button value="settings" aria-controls="settingsView" aria-pressed="false">Settings</button>
       </nav>
       <span class="spacer"></span>
+      <button id="disk" aria-label="Disk space and projects"></button>
       <span class="status" id="status">Connecting</span>
       <span class="rate" id="rate"></span>
     </header>
     <main>
       <section class="mixer">
         <div class="bar">
-          <h1 id="audioTitle">Inputs</h1>
-          <select id="device" aria-label="Audio device"></select>
+          <h2 id="projectsTitle">Projects</h2>
+          <button id="backList" hidden>‹ Projects</button>
+          <h1 id="audioTitle" hidden>Inputs</h1>
+          <select hidden id="device" aria-label="Audio device"></select>
           <h2 id="midiTitle" hidden>MIDI inputs</h2>
           <h2 id="settingsTitle" hidden>Recording settings</h2>
           <span class="spacer"></span>
           <button id="midiSetup" hidden>Sources</button>
           <button id="saveSettings" hidden>Apply</button>
-          <button id="prev" aria-label="Previous channels"><i data-icon="left"></i></button>
-          <b id="bank"></b>
-          <button id="next" aria-label="Next channels"><i data-icon="right"></i></button>
+          <select id="deviceFilter" aria-label="Filter projects by interface">
+            <option value="">All devices</option>
+          </select>
+          <button id="prev" hidden aria-label="Previous channels"><i data-icon="left"></i></button>
+          <b hidden id="bank"></b>
+          <button hidden id="next" aria-label="Next channels"><i data-icon="right"></i></button>
         </div>
         <div id="gateSummary" role="status" hidden></div>
         <button id="cancelAll" hidden></button>
-        <div id="strips"></div>
+        <div id="projectsView">
+          <div class="overview">
+            <div class="capture">
+              <strong id="captureState"></strong>
+              <h2 id="currentId"></h2>
+              <div id="currentInputs"></div>
+              <span id="liveStats"></span>
+              <div class="projectActions">
+                <button id="monitor">Open mixer</button>
+                <button id="finish">Hold to finish</button>
+                <button id="newProject">New project</button>
+              </div>
+            </div>
+            <div class="storage">
+              <strong>Recorder disk</strong>
+              <h2 id="available"></h2>
+              <progress id="diskUse" aria-label="Disk usage"></progress>
+              <div id="remaining"></div>
+            </div>
+          </div>
+          <div id="transfer" hidden>
+            <div><strong id="jobTitle" role="status"></strong><span id="jobInfo"></span></div>
+            <progress id="jobProgress" max="100" aria-label="Transfer progress"></progress>
+            <button id="cancelJob">Cancel</button>
+          </div>
+          <div id="projectList"></div>
+          <div id="projectDetail" hidden></div>
+        </div>
+        <div id="strips" hidden></div>
         <div id="midiMonitor" hidden></div>
         <div id="settingsView" hidden></div>
       </section>

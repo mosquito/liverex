@@ -1,3 +1,4 @@
+import { exportPlan, gigabytesPerHour } from './projects.mjs';
 import { devices, midiPorts } from './recording.mjs';
 import { presets, suffixes } from './palette.mjs';
 import { createServer } from 'node:http';
@@ -10,6 +11,7 @@ const files = new Map([
   ['/instruments.mjs', 'instruments.mjs'],
   ['/gate.mjs', 'gate.mjs'],
   ['/recording.mjs', 'recording.mjs'],
+  ['/projects.mjs', 'projects.mjs'],
   ['/app.js', 'app.js'],
   ['/style.css', 'style.css'],
 ]);
@@ -28,7 +30,7 @@ const ws = new WebSocketServer({
   maxPayload: 4096,
   verifyClient: ({ origin, req }) => origin === 'http://' + req.headers.host,
 });
-const started = performance.now();
+let started = performance.now();
 const elapsed = () => Math.floor(performance.now() - started);
 const names = [
   'Kick',
@@ -75,12 +77,126 @@ const state = {
   markers: [],
   takes: [],
 };
-const snapshot = () => ({ ...state, ms: elapsed() });
+function stamp(date) {
+  const local = new Date(date - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 19).replace('T', '_').replaceAll(':', '-');
+}
+function demoProject(days, hour, minutes, inputs) {
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  date.setHours(hour, 30, 0, 0);
+  const duration = minutes * 60000;
+  const recording = { inputs, bits: 18 };
+  return {
+    id: stamp(date),
+    ...recording,
+    duration,
+    size: (duration / 3600000) * gigabytesPerHour(recording),
+    takes: [
+      { start: 60000, end: 660000 },
+      { start: 720000, end: duration - 30000 },
+    ],
+    markers: [90000, 740000, duration - 90000],
+  };
+}
+const archive = [
+  demoProject(1, 19, 104, ['XR18', 'Zoom R16']),
+  demoProject(3, 14, 34, ['Zoom R16']),
+  demoProject(6, 18, 159, ['XR18']),
+  demoProject(10, 20, 76, ['XR18', 'Zoom R16']),
+];
+let projectId = stamp(new Date());
+let projectInputs = new Set(state.recording.inputs);
+let projectBits = state.recording.bits;
+let used = 0,
+  measuredAt = 0;
+const storage = { total: 256, disk: 138.2, usb: 16 };
+let job, jobTimer;
+function account() {
+  const ms = elapsed();
+  if (projectId) {
+    const size = ((ms - measuredAt) * gigabytesPerHour(state.recording)) / 3600000;
+    used += size;
+    storage.disk = Math.max(0, storage.disk - size);
+  }
+  measuredAt = ms;
+}
+function snapshot() {
+  account();
+  return {
+    ...state,
+    serverTime: Date.now(),
+    ms: projectId ? measuredAt : 0,
+    projectId,
+    used,
+    archive,
+    storage,
+    job,
+  };
+}
+function completeJob() {
+  account();
+  if (storage[job.target] < job.size) job.status = 'No space';
+  else {
+    storage[job.target] -= job.size;
+    job.status = 'Complete';
+  }
+  broadcast(JSON.stringify({ jsonrpc: '2.0', method: 'state.changed', params: snapshot() }));
+}
+
 const invalid = { code: -32602, message: 'Invalid parameters' };
 function command(method, p) {
+  if (!projectId && ['take.start', 'marker.add', 'stop.lock'].includes(method)) throw invalid;
   switch (method) {
     case 'state.get':
       return;
+    case 'project.finish': {
+      if (!projectId || p.id !== projectId || state.stopLocked || state.takes.at(-1)?.end === null)
+        throw invalid;
+      account();
+      archive.unshift({
+        id: projectId,
+        inputs: [...projectInputs],
+        bits: projectBits,
+        duration: measuredAt,
+        size: used,
+        takes: state.takes,
+        markers: state.markers,
+      });
+      projectId = null;
+      state.takes = [];
+      state.markers = [];
+      break;
+    }
+    case 'project.start': {
+      if (projectId || storage.disk <= 0) throw invalid;
+      const date = new Date();
+      while (archive.some((a) => a.id === stamp(date))) date.setSeconds(date.getSeconds() + 1);
+      projectId = stamp(date);
+      projectInputs = new Set(state.recording.inputs);
+      projectBits = state.recording.bits;
+      started = performance.now();
+      used = measuredAt = 0;
+      break;
+    }
+    case 'export.start': {
+      if (job?.status === 'Running') throw invalid;
+      const plan = exportPlan(
+        archive.find((a) => a.id === p.id),
+        p,
+      );
+      if (!plan) throw invalid;
+      account();
+      if (plan.size > storage[plan.target]) throw { code: -32002, message: 'Not enough free space.' };
+      job = { ...plan, id: p.id, status: 'Running', start: Date.now(), length: 6000 };
+      jobTimer = setTimeout(completeJob, job.length);
+      break;
+    }
+    case 'export.cancel':
+      if (job?.status !== 'Running' || job.start !== p.start) throw invalid;
+      clearTimeout(jobTimer);
+      job.status = 'Canceled';
+      break;
     case 'recording.set': {
       const { inputs, clock, bits, midi = state.recording.midi } = p;
       if (
@@ -94,6 +210,11 @@ function command(method, p) {
         !(bits === 32 || (Number.isInteger(bits) && bits >= 16 && bits <= 24))
       )
         throw invalid;
+      account();
+      if (projectId) {
+        for (const name of inputs) projectInputs.add(name);
+        projectBits = Math.max(projectBits, bits);
+      }
       state.recording = { inputs, clock, bits, midi };
       break;
     }
@@ -217,7 +338,7 @@ function* meterFrames() {
   const frame = new Uint8Array(names.length);
   const levels = names.map(() => 0);
   while (true) {
-    const t = elapsed() / 1000;
+    const t = performance.now() / 1000;
     for (let i = 0; i < frame.length; i++) {
       const pulse = (t * (i % 3 === 2 ? 3 : 1.5) + i * 0.43) % 1;
       const db =

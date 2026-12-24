@@ -1,3 +1,4 @@
+import { exportPlan } from './projects.mjs';
 import { zeroLevel } from './recording.mjs';
 import { GateHistory } from './gate.mjs';
 import { presets, title } from './palette.mjs';
@@ -48,6 +49,24 @@ test('calculate the half-step threshold for signed PCM', () => {
   assert.deepEqual([16, 17, 18, 24].map(zeroLevel), ['-96.3', '-102.4', '-108.4', '-144.5']);
 });
 
+test('plan full and joined exports without changing the source', () => {
+  const project = {
+    inputs: ['XR18'],
+    bits: 24,
+    duration: 10000,
+    takes: [
+      { start: 500, end: 1500 },
+      { start: 5000, end: 8000 },
+    ],
+  };
+  const options = { format: 'STEMS', target: 'disk', codec: 'WAV', raw: false };
+  assert.equal(exportPlan(project, options).duration, 4000);
+  assert.equal(exportPlan(project, { ...options, raw: true }).duration, 10000);
+  assert.equal(exportPlan({ ...project, takes: [] }, options), null);
+  assert.equal(exportPlan({ ...project, bits: 32 }, { ...options, codec: 'FLAC' }), null);
+  assert.equal(exportPlan(project, { format: 'RPP', target: 'disk', raw: true }), null);
+  assert.equal(exportPlan(project, { format: 'Copy', target: 'disk' }), null);
+});
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {
   const server = spawn(process.execPath, ['mock.mjs'], {
     env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
@@ -102,6 +121,20 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   assert.equal((await request(0, 'stop.lock', { locked: true })).result.stopLocked, true);
   const { result } = await request(1, 'take.start');
   assert.equal(result.channels.length, 26);
+  assert.equal((await request(21, 'project.finish', { id: result.projectId })).error.code, -32602);
+  const job = { id: result.archive[0].id, format: 'RPP', target: 'disk' };
+  assert.equal((await request(22, 'export.start', { ...job, id: result.projectId })).error.code, -32602);
+  assert.equal(
+    (await request(23, 'export.start', { ...job, format: 'STEMS', target: 'usb', raw: true, codec: 'WAV' }))
+      .error.code,
+    -32002,
+  );
+  const running = (await request(24, 'export.start', job)).result;
+  assert.equal(running.job.status, 'Running');
+  assert.equal((await request(25, 'export.start', job)).error.code, -32602);
+  const canceled = (await request(26, 'export.cancel', { start: running.job.start })).result;
+  assert.equal(canceled.job.status, 'Canceled');
+  assert.equal(canceled.takes[0].end, null);
   assert.equal(result.takes[0].end, null);
   assert.equal((await receive(true)).length, 26);
   assert.equal((await request(2, 'channel.set', { index: 0, arm: false })).result.channels[0].arm, false);
@@ -147,4 +180,16 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   assert.deepEqual(split[7].label, mono);
   assert.deepEqual(split[8].label, result.channels[8].label);
   assert.equal((await set(8, { arm: true })).result.channels[7].arm, false);
+
+  const closed = (await request(30, 'project.finish', { id: result.projectId })).result;
+  assert.equal(closed.projectId, null);
+  assert.equal(closed.archive[0].id, result.projectId);
+  assert.equal(closed.archive[0].markers.length, 1);
+  assert.equal(closed.archive[0].takes.length, 1);
+  assert.equal((await request(31, 'take.start')).error.code, -32602);
+  const opened = (await request(32, 'project.start')).result;
+  assert.notEqual(opened.projectId, result.projectId);
+  assert.equal(opened.takes.length, 0);
+  assert.equal(opened.markers.length, 0);
+  assert.equal((await request(33, 'project.start')).error.code, -32602);
 });

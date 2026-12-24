@@ -919,6 +919,7 @@ dialog::backdrop {
     min-height: 128px;
   }
 }
+#transfer[hidden],
 #strips[hidden],
 .mixer [hidden] {
   display: none;
@@ -1047,7 +1048,197 @@ nav [aria-pressed='true'] {
     display: none;
   }
 }
-@media (max-width: 699px) {
+#projectsView {
+  flex: 1;
+  min-height: 435px;
+  overflow: auto;
+  container-type: size;
+  padding: 0 16px;
+}
+#disk {
+  font-size: 14px;
+  color: var(--mint);
+  background: none;
+  border: none;
+  white-space: nowrap;
+}
+.overview {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 12px;
+  margin: 16px 0;
+}
+.overview > div,
+#transfer,
+#explain {
+  padding: 16px;
+  background: #22262e;
+  border: 1px solid #343943;
+  border-radius: 12px;
+  font-size: 14px;
+  color: #b6bcc6;
+}
+.overview .capture {
+  background: #1b302c;
+  border-color: #295247;
+}
+.overview strong {
+  color: #bfc7d2;
+}
+#captureState {
+  color: var(--mint);
+}
+.overview h2 {
+  margin: 10px 0 6px;
+  color: white;
+}
+#available {
+  font-size: 24px;
+}
+progress {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--mint);
+  margin: 6px 0 10px;
+}
+.projectActions,
+#formatsOut,
+#transfer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.projectActions {
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.projectActions button,
+#formatsOut button {
+  flex: 1;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+#monitor,
+#newProject,
+#exportProject,
+#sendJob {
+  background: var(--mint);
+  color: #10241d;
+}
+#projectList button {
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  background: none;
+  border: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 14px 6px;
+}
+#projectList button:hover {
+  background: #232831;
+}
+#projectList span:nth-child(2) {
+  text-align: right;
+  margin-left: auto;
+}
+#projectList small,
+#exportForm small {
+  display: block;
+  font-size: 13px;
+  letter-spacing: 0;
+  color: #aab1be;
+  margin-top: 5px;
+  font-weight: 400;
+}
+#projectList svg {
+  color: var(--soft);
+  width: 18px;
+  flex: none;
+}
+#projectDetail {
+  padding: 20px 0;
+}
+#projectDetail p {
+  text-align: left;
+}
+#transfer {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+#transfer > div {
+  flex: 1;
+  min-width: 180px;
+}
+#transfer strong {
+  color: var(--mint);
+}
+#transfer span {
+  display: block;
+  margin-top: 4px;
+}
+#transfer progress {
+  flex: 1;
+  min-width: 100px;
+}
+#exportForm {
+  display: grid;
+  gap: 14px;
+}
+#exportForm label:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#exportForm select {
+  margin-left: auto;
+  min-width: 45%;
+  padding: 0 8px;
+}
+#rawRow {
+  min-height: 44px;
+  cursor: pointer;
+}
+#raw {
+  width: 23px;
+  height: 23px;
+  accent-color: var(--mint);
+}
+#formatsOut [aria-pressed='true'] {
+  border-color: var(--mint);
+  color: var(--mint);
+  background: #203b35;
+}
+#estimate {
+  color: #ffbf78;
+}
+#exportForm small {
+  text-align: center;
+}
+@container (max-width:620px) {
+  .overview {
+    grid-template-columns: 1fr;
+  }
+  .overview > div {
+    padding: 12px;
+  }
+  #projectList button {
+    font-size: 14px;
+    gap: 4px;
+  }
+}
+@media (max-width: 1080px) {
+  #rate {
+    display: none;
+  }
+  nav button {
+    padding: 0 10px;
+  }
+  header .badge {
+    display: none;
+  }
+}
+@media (max-width: 810px) {
   header {
     height: 108px;
     flex-wrap: wrap;
@@ -1065,5 +1256,62 @@ nav [aria-pressed='true'] {
   #gateSummary {
     top: 7px;
     width: 94vw;
+  }
+}
+@media (max-width: 480px) {
+  nav button {
+    font-size: 14px;
+    padding: 0 4px;
+  }
+  #disk {
+    font-size: 12px;
+    padding: 0 2px;
+  }
+  #projectsView {
+    padding: 0 9px;
+  }
+  #deviceFilter {
+    font-size: 13px;
+    padding: 0 6px;
+  }
+  .brand {
+    font-size: 18px;
+    gap: 4px;
+  }
+  .brand svg {
+    width: 20px;
+  }
+  #exportForm {
+    font-size: 14px;
+  }
+}
+
+#disk:empty {
+  display: none;
+}
+#jobTitle {
+  font-size: 14px;
+}
+#exportForm [hidden] {
+  display: none;
+}
+#liveStats {
+  display: block;
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+#jobProgress {
+  height: 16px;
+}
+#jobInfo {
+  overflow-wrap: anywhere;
+}
+#projectsView .projectActions button {
+  font-size: 14px;
+}
+@media (max-width: 360px) {
+  #projectsView .projectActions button {
+    padding: 0 6px;
+    font-size: 13px;
   }
 }

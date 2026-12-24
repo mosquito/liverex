@@ -1,3 +1,4 @@
+import { exportPlan, gigabytesPerHour } from './projects.mjs';
 import { devices, midiPorts, zeroLevel } from './recording.mjs';
 import { levelDb, GateHistory } from './gate.mjs';
 import { categories, suffixes, number, title } from './palette.mjs';
@@ -81,7 +82,7 @@ function connect() {
     }
     received = performance.now();
     document.body.classList.add('online');
-    $('status').textContent = 'Connected';
+    $('status').textContent = state.projectId ? 'Demo capture' : 'Idle';
     render();
   };
 }
@@ -385,12 +386,14 @@ function render() {
     threshold(s, calibration?.gates?.[s.index] ?? state.channels[s.index].gate);
   }
   const active = state.takes.at(-1)?.end === null;
-  $('rec').disabled = active;
+  drawProjects();
+  $('rec').disabled = active || !state.projectId;
+  $('mark').disabled = $('lock').disabled = !state.projectId;
   $('stop').disabled = !active || state.stopLocked;
   $('lock').setAttribute('aria-pressed', state.stopLocked);
   $('lock').innerHTML = icon(state.stopLocked ? 'locked' : 'unlocked');
   $('lock').title = state.stopLocked ? 'Hold to unlock Stop' : 'Hold to lock Stop';
-  $('take').textContent = active ? 'TAKE ' + pad(state.takes.length) : 'SESSION';
+  $('take').textContent = active ? 'TAKE ' + pad(state.takes.length) : state.projectId ? 'SESSION' : 'IDLE';
   $('take').classList.toggle('live', active);
   $('bpm').textContent = state.bpm;
   $('play').innerHTML = icon(state.click ? 'stop' : 'play') + (state.click ? 'Stop' : 'Start');
@@ -561,7 +564,191 @@ function drawMidi() {
       )
       .join('') || '<p>No MIDI inputs selected. Tap Sources to select a port.</p>';
 }
-let lastMonitor = 'audio';
+const sizeLabel = (size) => (size < 0.1 ? Math.ceil(size * 1000) + ' MB' : size.toFixed(1) + ' GB');
+const projectLabel = (id) => id.replace('_', ' · ').replace(/-(\d\d)-(\d\d)$/, ':$1:$2');
+let selectedProject;
+for (const device of devices) $('deviceFilter').add(new Option(device.name, device.name));
+function openProject(id) {
+  selectedProject = id;
+  selectView('projects');
+  $('projectsView').scrollTop = 0;
+}
+$('deviceFilter').onchange = () => openProject();
+$('backList').onclick = () => openProject();
+$('disk').onclick = () => openProject();
+$('monitor').onclick = () => selectView('audio');
+$('newProject').onclick = () => rpc('project.start');
+bindHold(
+  $('finish'),
+  () => state.projectId,
+  (id) => rpc('project.finish', { id }),
+);
+$('cancelJob').onclick = () => rpc('export.cancel', { start: state.job.start });
+
+function drawStorage(ms) {
+  const { storage, recording, projectId, used } = state;
+  const rate = gigabytesPerHour(recording);
+  const added = (rate * (ms - state.ms)) / 3600000;
+  const free = Math.max(0, storage.disk - added);
+  $('disk').textContent = sizeLabel(free) + ' free';
+  $('disk').setAttribute('aria-label', 'Open projects · ' + sizeLabel(free) + ' free');
+  $('available').textContent = sizeLabel(free) + ' free';
+  $('diskUse').max = storage.total;
+  $('diskUse').value = storage.total - free;
+  const hours = free / rate;
+  $('remaining').textContent =
+    '≈ ' +
+    Math.floor(hours) +
+    ' h ' +
+    Math.floor((hours % 1) * 60) +
+    ' min left · ' +
+    storage.total +
+    ' GB total';
+  $('liveStats').textContent = projectId
+    ? time(ms) + ' · ' + sizeLabel(used + added)
+    : 'Start a new session to capture inputs.';
+}
+function drawProjects() {
+  const { projectId, archive, recording, job } = state;
+  const project = archive.find((p) => p.id === selectedProject);
+  const running = job?.status === 'Running';
+  drawStorage(state.ms);
+  if ($('projectsView').hidden) return;
+
+  $('projectsTitle').hidden = $('deviceFilter').hidden = !!project;
+  $('backList').hidden = !project;
+  $('projectList').hidden = !!project;
+  $('projectDetail').hidden = !project;
+  document.querySelector('.overview').hidden = !!project;
+  $('captureState').textContent = projectId ? 'Simulated capture' : 'Idle';
+  $('currentId').textContent = projectId ? projectLabel(projectId) : 'No active project';
+  $('currentInputs').textContent = recording.inputs.join(' + ') + ' · Clock ' + recording.clock;
+  $('newProject').hidden = !!projectId;
+  $('newProject').disabled = state.storage.disk <= 0;
+  $('monitor').hidden = $('finish').hidden = !projectId;
+  $('finish').disabled = state.stopLocked || state.takes.at(-1)?.end === null;
+  $('finish').textContent = state.stopLocked
+    ? 'STOP locked'
+    : $('finish').disabled
+      ? 'Take active'
+      : 'Hold to finish';
+  $('finish').title = $('finish').disabled
+    ? 'Unlock and stop the take before finishing the project'
+    : 'Finish the project and stop capture';
+  $('transfer').hidden = !job;
+  if (job) {
+    $('jobTitle').textContent =
+      'Demo · ' +
+      job.format +
+      (job.codec ? ' / ' + job.codec + (job.raw ? ' RAW' : '') : '') +
+      ' · ' +
+      job.status;
+    $('jobInfo').textContent =
+      projectLabel(job.id) +
+      ' · ' +
+      (job.target === 'usb' ? 'USB' : 'Disk') +
+      ' · ' +
+      sizeLabel(job.size) +
+      (job.target === 'usb' && job.status === 'Complete' ? ' · Safe to remove' : '');
+    $('cancelJob').hidden = !running;
+    $('jobProgress').hidden = !running;
+  }
+  if (!project) {
+    const projects = archive.filter(
+      (p) => !$('deviceFilter').value || p.inputs.includes($('deviceFilter').value),
+    );
+    $('projectList').innerHTML =
+      '<h3>Completed · ' +
+      projects.length +
+      '</h3>' +
+      projects
+        .map(
+          (p) => `
+      <button value="${p.id}"><span><strong>${projectLabel(p.id)}</strong><small>${p.inputs.join(' + ')}</small></span>
+      <span>${time(p.duration)}<small>${sizeLabel(p.size)}</small></span>${icon('right')}</button>`,
+        )
+        .join('');
+    for (const button of $('projectList').querySelectorAll('button'))
+      button.onclick = () => openProject(button.value);
+    return;
+  }
+  $('projectDetail').innerHTML = `
+    <h2>${projectLabel(project.id)}</h2>
+    <p>${project.inputs.join(' + ')} · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
+    <div class="projectActions"><button id="exportProject">Export</button><button id="copyProject">Copy to USB</button></div>
+    <h3>Takes · ${project.takes.length}</h3>
+    ${project.takes.map((t, i) => `<div class="row">Take ${pad(i + 1)}<time>${time(t.start)} – ${time(t.end)}</time></div>`).join('') || '<p>No takes</p>'}
+    <h3>Markers · ${project.markers.length}</h3>
+    ${project.markers.map((ms, i) => `<div class="row">${icon('flag')} Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('') || '<p>No markers</p>'}`;
+  $('exportProject').disabled = $('copyProject').disabled = running;
+  $('exportProject').onclick = () => exportDialog(project, false);
+  $('copyProject').onclick = () => exportDialog(project, true);
+}
+
+function exportDialog(project, copy) {
+  show(
+    copy ? 'Copy project' : 'Export project',
+    `
+    <div id="exportForm">
+      <strong>${projectLabel(project.id)}</strong>
+      ${
+        copy
+          ? ''
+          : `<div id="formatsOut"><button>STEMS</button><button>RPP</button></div>
+        <label id="codecRow">Audio format<select id="codec"><option>WAV</option>${project.bits === 32 ? '' : '<option>FLAC</option>'}</select></label>
+        <label id="rawRow"><input id="raw" type="checkbox" checked>RAW Export</label>`
+      }
+      <div id="explain"></div>
+      <label>Destination<select id="target">${copy ? '' : '<option value="disk">Local exports</option>'}<option value="usb">USB drive</option></select></label>
+      <div id="capacity"></div>
+      <strong id="estimate" role="status"></strong>
+      <button id="sendJob">${copy ? 'Copy' : 'Export'} · Demo</button>
+      <small>Simulation only. No files will be written.</small>
+    </div>`,
+  );
+  let format = copy ? 'Copy' : 'STEMS';
+  function preview() {
+    const stems = format === 'STEMS';
+    const options = { id: project.id, target: $('target').value, format };
+    if (!copy) {
+      $('rawRow').hidden = $('codecRow').hidden = !stems;
+      for (const b of $('formatsOut').children) b.setAttribute('aria-pressed', b.textContent === format);
+      if (stems) Object.assign(options, { raw: $('raw').checked, codec: $('codec').value });
+    }
+    $('explain').textContent = copy
+      ? 'Copy the full LiveRex project, including audio between takes.'
+      : !stems
+        ? 'REAPER project with complete source files, MIDI and icons. Includes audio between takes.'
+        : options.raw
+          ? 'Full session, including disarmed inputs and audio between takes.'
+          : 'Join takes without pauses. Use silence for disarmed inputs.';
+    const plan = exportPlan(project, options);
+    const free = state.storage[options.target];
+    const fits = plan && plan.size <= free;
+    $('capacity').textContent =
+      sizeLabel(free) + ' free · ' + (plan ? '≈ ' + sizeLabel(plan.size) + ' required' : 'No marked takes');
+    $('estimate').textContent = fits
+      ? time(plan.duration) + ' · ' + format
+      : plan
+        ? 'Not enough space'
+        : 'Select RAW Export to include the full session.';
+    $('sendJob').disabled = !fits || state.job?.status === 'Running';
+    $('sendJob').onclick = () => {
+      rpc('export.start', options);
+      $('panel').close();
+      $('projectsView').scrollTop = 0;
+    };
+  }
+  if (!copy)
+    for (const b of $('formatsOut').children)
+      b.onclick = () => {
+        format = b.textContent;
+        preview();
+      };
+  $('exportForm').onchange = preview;
+  preview();
+}
+let lastMonitor = 'projects';
 function selectView(view) {
   if (!state || !connected()) return;
   for (const button of document.querySelectorAll('nav button'))
@@ -570,6 +757,13 @@ function selectView(view) {
     $(id).hidden = view !== 'audio';
   for (const id of ['midiTitle', 'midiSetup', 'midiMonitor']) $(id).hidden = view !== 'midi';
   for (const id of ['settingsTitle', 'settingsView', 'saveSettings']) $(id).hidden = view !== 'settings';
+  for (const id of ['projectsTitle', 'deviceFilter', 'projectsView', 'backList'])
+    $(id).hidden = view !== 'projects';
+  if (view === 'projects') {
+    lastMonitor = view;
+    drawProjects();
+    return;
+  }
   if (view === 'settings') {
     if (!$('recording')) recordingSettings();
     return;
@@ -743,6 +937,9 @@ $('play').onclick = () => rpc('tempo.set', { click: !state.click });
 const tempo = (bpm) => rpc('tempo.set', { bpm: Math.max(40, Math.min(240, bpm)) });
 $('minus').onclick = () => tempo(state.bpm - 1);
 $('plus').onclick = () => tempo(state.bpm + 1);
+setInterval(() => {
+  if (connected() && state?.projectId) drawStorage(state.ms + performance.now() - received);
+}, 1000);
 let lastTap;
 $('tap').onclick = () => {
   const now = performance.now();
@@ -751,10 +948,19 @@ $('tap').onclick = () => {
 };
 setInterval(() => {
   if (!state || !connected()) return;
-  const ms = state.ms + performance.now() - received;
+  const ms = state.projectId ? state.ms + performance.now() - received : 0;
+  if (state.job?.status === 'Running')
+    $('jobProgress').value = Math.min(
+      99,
+      (100 * (state.serverTime + performance.now() - received - state.job.start)) / state.job.length,
+    );
   $('timer').textContent = time(ms);
   [...$('beats').children].forEach((el, i) =>
-    el.classList.toggle('on', state.click && Math.floor((ms * state.bpm) / 60000) % 4 === i),
+    el.classList.toggle(
+      'on',
+      state.click &&
+        Math.floor(((state.serverTime + performance.now() - received) * state.bpm) / 60000) % 4 === i,
+    ),
   );
 }, 60);
 connect();
