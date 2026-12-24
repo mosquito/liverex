@@ -80,7 +80,58 @@ pub fn recover(dir: &Path) -> Result<()> {
         [],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let path = dir.join(&relative);
+    let (saved, frames) = recover_file(dir, &relative)?;
+    ensure!(frames > 0 || start > 0, "No complete channel blocks");
+    let end = start + frames;
+    tx.execute(
+        "UPDATE segments SET path=?1,frame_count=?2 WHERE id=?3",
+        params![saved, frames, id],
+    )?;
+    let open = tx
+        .prepare("SELECT id,path,start_frame FROM segments WHERE id>?1 AND frame_count IS NULL")?
+        .query_map([id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (segment, path, offset) in open {
+        let (saved, count) = recover_file(dir, &path)?;
+        let count = count.min((end - offset).max(0));
+        tx.execute(
+            "UPDATE segments SET path=?1,frame_count=?2 WHERE id=?3",
+            params![saved, count, segment],
+        )?;
+    }
+    tx.execute("UPDATE takes SET start_frame=min(start_frame,?1),end_frame=min(coalesce(end_frame,?1),?1) WHERE segment=?2",params![end,id])?;
+    for table in ["events", "midi"] {
+        tx.execute(
+            &format!("UPDATE {table} SET frame=?1 WHERE segment=?2 AND frame>?1"),
+            params![end, id],
+        )?;
+    }
+    let mut note = format!(
+        "Recovered through frame {end}. Last known frame {}. Original file: {relative}",
+        known.max(end)
+    );
+    if known > end {
+        note.push_str(&format!(
+            ". Missing frames {end} to {} inclusive.",
+            known - 1
+        ));
+    }
+    tx.execute(
+        "UPDATE project SET status='finished',frames=?1,error=?2",
+        params![end, note],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn recover_file(dir: &Path, relative: &str) -> Result<(String, i64)> {
+    let path = dir.join(relative);
     ensure!(
         path.canonicalize()?.starts_with(dir.canonicalize()?) && relative.ends_with(".wv"),
         "Invalid file path"
@@ -88,8 +139,10 @@ pub fn recover(dir: &Path) -> Result<()> {
     let mut file = File::open(&path)?;
     let mut prefix = Prefix::default();
     prefix.scan(&mut file)?;
-    ensure!(prefix.frames > 0, "No complete channel blocks");
-    let mut saved = relative.clone();
+    if prefix.frames == 0 {
+        return Ok((relative.to_owned(), 0));
+    }
+    let mut saved = relative.to_owned();
     if prefix.bytes < file.metadata()?.len() {
         ensure!(
             fs2::available_space(dir)? > prefix.bytes + 1048576,
@@ -114,28 +167,7 @@ pub fn recover(dir: &Path) -> Result<()> {
         }
     }
     let frames = i64::try_from(prefix.frames)?;
-    let end = start + frames;
-    tx.execute(
-        "UPDATE segments SET path=?1,frame_count=?2 WHERE id=?3",
-        params![saved, frames, id],
-    )?;
-    tx.execute("UPDATE takes SET start_frame=min(start_frame,?1),end_frame=min(coalesce(end_frame,?1),?1) WHERE segment=?2",params![end,id])?;
-    for table in ["events", "midi"] {
-        tx.execute(
-            &format!("UPDATE {table} SET frame=?1 WHERE segment=?2 AND frame>?1"),
-            params![end, id],
-        )?;
-    }
-    let note = format!(
-        "Recovered through frame {end}. Last known frame {}. Original file: {relative}",
-        known.max(end)
-    );
-    tx.execute(
-        "UPDATE project SET status='finished',frames=?1,error=?2",
-        params![end, note],
-    )?;
-    tx.commit()?;
-    Ok(())
+    Ok((saved, frames))
 }
 
 #[cfg(test)]
@@ -163,21 +195,42 @@ mod tests {
         assert!(recover(&path).is_err());
         project.rec()?;
         project.write(&vec![0.125; 8 * 144000])?;
+        let format = Format {
+            channels: 2,
+            rate: 48000,
+            bits: 24,
+        };
+        let (aux, mut file) = project.add_input(2, "secondary", format, 20)?;
+        file.write(&vec![0.125; 2 * 144000])?;
+        file.finish()?;
+        let (short, file) = project.add_input(3, "short", format, 100)?;
+        drop(file);
         project.checkpoint()?;
         drop(project);
         let db = crate::project::open(&path)?;
-        let file: String = db.query_row("SELECT path FROM segments", [], |r| r.get(0))?;
+        let file: String =
+            db.query_row("SELECT path FROM segments WHERE device='test'", [], |r| {
+                r.get(0)
+            })?;
         let file = path.join(file);
         let damaged = file.metadata()?.len() - 1;
         File::options().write(true).open(&file)?.set_len(damaged)?;
         recover(&path)?;
         recover(&path)?;
         let (saved, frames, end): (String, i64, i64) = db.query_row(
-            "SELECT path,frame_count,end_frame FROM segments,takes",
+            "SELECT path,frame_count,end_frame FROM segments,takes WHERE device='test'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         assert_eq!(frames, end);
+        for (id, count) in [(aux, end - 20), (short, 0)] {
+            assert_eq!(
+                db.query_row("SELECT frame_count FROM segments WHERE id=?1", [id], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+                count
+            );
+        }
         assert!(frames > 0 && frames < 144000);
         assert_ne!(file, path.join(&saved));
         assert_eq!(file.metadata()?.len(), damaged);
