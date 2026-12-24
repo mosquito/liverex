@@ -5,6 +5,7 @@ use cpal::{
 };
 use liverex::project::Project;
 use rtrb::{Consumer, Producer, RingBuffer};
+use std::io::Write;
 use std::{
     io,
     sync::{
@@ -88,7 +89,7 @@ fn finish(mut queue: Consumer<f32>, mut project: Project, fault: u8) -> Result<(
     };
     let frames = project.frame();
     project.finish(reason)?;
-    println!("Project frames: {frames}");
+    report!("Project frames: {frames}");
     if let Some(error) = reason {
         bail!(error);
     }
@@ -127,7 +128,7 @@ pub fn run(
         thread::sleep(Duration::from_millis(5));
     }
     let mut project = open()?;
-    println!(
+    report!(
         "Project: {}\nCommands: rec, stop, finish",
         project.path().display()
     );
@@ -157,15 +158,21 @@ pub fn run(
                 "rec" if !recording => {
                     project.rec()?;
                     recording = true;
-                    println!("REC {}", project.frame());
+                    report!("REC {}", project.frame());
                 }
                 "stop" if recording => {
                     project.stop()?;
                     recording = false;
-                    println!("STOP {}", project.frame());
+                    report!("STOP {}", project.frame());
                 }
                 "finish" => break,
-                _ => eprintln!("Use {} or finish", if recording { "stop" } else { "rec" }),
+                _ => {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "Use {} or finish",
+                        if recording { "stop" } else { "rec" }
+                    );
+                }
             },
             Err(mpsc::TryRecvError::Disconnected) => break,
             Err(mpsc::TryRecvError::Empty) => thread::sleep(Duration::from_millis(2)),

@@ -1,3 +1,11 @@
+use std::io::Write;
+// A closed output pipe must not interrupt capture.
+macro_rules! report {
+    ($($arg:tt)*) => {{
+        let _ = writeln!(std::io::stdout(), $($arg)*);
+    }};
+}
+
 mod capture;
 
 use anyhow::{Result, bail, ensure};
@@ -15,8 +23,10 @@ fn main() -> Result<()> {
         [cmd] if cmd == "list" => {
             for device in host.input_devices()? {
                 match (device.id(), device.description()) {
-                    (Ok(id), Ok(desc)) => println!("{id}\t{}", desc.name()),
-                    _ => eprintln!("Cannot identify an input"),
+                    (Ok(id), Ok(desc)) => report!("{id}\t{}", desc.name()),
+                    _ => {
+                        let _ = writeln!(std::io::stderr(), "Cannot identify an input");
+                    }
                 }
             }
             return Ok(());
@@ -45,9 +55,11 @@ fn main() -> Result<()> {
     };
     format.validate()?;
     ensure!(saved.is_none_or(|f| f == format), "Input format changed");
-    println!(
+    report!(
         "{} channels at {} Hz, {} bits",
-        format.channels, format.rate, bits
+        format.channels,
+        format.rate,
+        bits
     );
     capture::run(device, input, || match saved {
         Some(_) => Project::resume(path),
