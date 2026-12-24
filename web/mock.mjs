@@ -53,7 +53,7 @@ const names = [
   'Hall R',
 ];
 const state = {
-  channels: names.map((name, i) => ({ name, arm: i % 8 !== 3, gate: -54 })),
+  channels: names.map((name, i) => ({ name, arm: i % 8 !== 3, gate: -54, partner: null })),
   bpm: 120,
   click: false,
   stopLocked: false,
@@ -85,9 +85,23 @@ function command(method, p) {
     case 'channel.set': {
       const ch = state.channels[p.index];
       if (!Number.isInteger(p.index) || !ch) throw invalid;
-      if (typeof p.arm === 'boolean') ch.arm = p.arm;
-      else if (Number.isInteger(p.gate) && p.gate >= -100 && p.gate <= 0) ch.gate = p.gate;
-      else throw invalid;
+      const other = state.channels[ch.partner] ?? ch;
+      if (typeof p.arm === 'boolean') ch.arm = other.arm = p.arm;
+      else if (Number.isInteger(p.gate) && p.gate >= -100 && p.gate <= 0) ch.gate = other.gate = p.gate;
+      else if (p.partner === null) ch.partner = other.partner = null;
+      else if (
+        Number.isInteger(p.partner) &&
+        Math.abs(p.partner - p.index) === 1 &&
+        p.index < 18 === p.partner < 18 &&
+        ch.partner === null &&
+        state.channels[p.partner]?.partner === null
+      ) {
+        const partner = state.channels[p.partner];
+        ch.partner = p.partner;
+        partner.partner = p.index;
+        partner.arm = ch.arm;
+        partner.gate = ch.gate;
+      } else throw invalid;
       break;
     }
     case 'tempo.set':
@@ -136,9 +150,10 @@ function* meterFrames() {
     const t = elapsed() / 1000;
     for (let i = 0; i < frame.length; i++) {
       const pulse = (t * (i % 3 === 2 ? 3 : 1.5) + i * 0.43) % 1;
-      const db = (t + i * 1.5) % 12 < 4
-        ? -98 + Math.random() * 3
-        : -24 + 11 * Math.sin(t * 2 + i * 7) - 16 * pulse + Math.random() * 9;
+      const db =
+        (t + i * 1.5) % 12 < 4
+          ? -98 + Math.random() * 3
+          : -24 + 11 * Math.sin(t * 2 + i * 7) - 16 * pulse + Math.random() * 9;
       levels[i] = Math.max(levels[i] - 4, db);
       frame[i] = 1 + Math.round(((100 + levels[i]) * 254) / 100);
     }

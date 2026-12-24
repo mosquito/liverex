@@ -43,4 +43,12 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   assert.equal((await request(5, 'channel.set', { index: 26, arm: true })).error.code, -32602);
   assert.equal((await request(8, 'channel.set', { index: 0, gate: -100 })).result.channels[0].gate, -100);
   assert.equal((await request(9, 'channel.set', { index: 0, gate: -101 })).error.code, -32602);
+  const set = async (index, params) => request(10, 'channel.set', { index, ...params });
+  assert.equal((await set(17, { partner: 18 })).error.code, -32602);
+  assert.equal((await set(8, { partner: 7 })).result.channels[7].partner, 8);
+  assert.equal((await set(6, { partner: 7 })).error.code, -32602);
+  assert.equal((await set(7, { gate: -36 })).result.channels[8].gate, -36);
+  assert.equal((await set(8, { arm: false })).result.channels[7].arm, false);
+  assert.equal((await set(7, { partner: null })).result.channels[8].partner, null);
+  assert.equal((await set(8, { arm: true })).result.channels[7].arm, false);
 });

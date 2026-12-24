@@ -51,7 +51,13 @@ function connect() {
     if (msg.error) return show('Command failed', msg.error.message);
     const next = msg.result ?? msg.params;
     if (!next?.channels) return;
+    const changed = state && next.channels.some((ch, i) => ch.partner !== state.channels[i].partner);
     state = next;
+    if (changed) {
+      const selected = $('panel').open && $('inputMeter');
+      if (selected) $('panel').close();
+      layout(selected ? +selected.dataset.channel : strips[0]?.index);
+    }
     received = performance.now();
     document.body.classList.add('online');
     $('status').textContent = 'Connected';
@@ -122,14 +128,21 @@ function bindHold(button, read, commit) {
 function position(depth) {
   return (depth <= 36 ? depth * 1.5 : 54 + ((depth - 36) * 46) / 64) + '%';
 }
-function layout() {
+function layout(anchor) {
   if (!state) return;
   const zoom = $('device').selectedIndex;
   const count = zoom ? 8 : 18;
   const size = width();
-  page = Math.max(0, Math.min(page, Math.ceil(count / size) - 1));
-  const first = page * size;
-  const end = Math.min(count, first + size);
+  const offset = zoom * 18;
+  const banks = [0];
+  while (banks.at(-1) + size < count) {
+    const boundary = banks.at(-1) + size;
+    banks.push(state.channels[offset + boundary].partner === offset + boundary - 1 ? boundary - 1 : boundary);
+  }
+  if (anchor !== undefined) page = banks.findLastIndex(first => first <= anchor - offset);
+  page = Math.max(0, Math.min(page, banks.length - 1));
+  const first = banks[page];
+  const end = banks[page + 1] ?? count;
   $('bank').textContent = pad(first + 1) + '–' + pad(end) + ' / ' + count;
   $('prev').disabled = first === 0;
   $('next').disabled = end === count;
@@ -137,8 +150,10 @@ function layout() {
   $('strips').style.setProperty('--count', size);
   strips = [];
   for (let n = first; n < end; n++) {
-    const index = zoom * 18 + n;
+    const index = offset + n;
     const ch = state.channels[index];
+    const stereo = ch.partner != null;
+    const name = channelName(index);
     const glyph =
       ['kick', 'drum', 'cymbal', 'drum', 'bass', 'guitar', 'keys', 'mic', 'guitar'][index] || 'mic';
     const color = ['#69bbff', '#72bbff', '#74c1ff', '#74c1ff', '#ba98ff', '#ffad75', '#f4ce69', '#6ee3bb'][
@@ -146,14 +161,16 @@ function layout() {
     ];
     const el = document.createElement('article');
     el.style.setProperty('--accent', color);
-    el.innerHTML = `<button class="channel"><small>${pad(n + 1)}</small>${icon(glyph)}<b></b></button>
-      <div class="meter"><div class="track"><div></div><i></i></div>
+    const track = '<div class="track"><div></div><i></i></div>';
+    el.classList.toggle('stereo', stereo);
+    el.innerHTML = `<button class="channel"><small>${pad(n + 1)}${stereo ? '–' + pad(n + 2) + ' · STEREO' : ''}</small>${icon(glyph)}<b></b></button>
+      <div class="meter">${track}${stereo ? track : ''}
       <i class="threshold"></i>
       <div class="scale">${[0, 6, 12, 24, 36, 48, 64, 80, 90, 100].map((v) => `<span style="top:${position(v)}">${v ? '−' + v : 0}</span>`).join('')}</div></div>
       <button class="gate">Input Gate<span></span></button><button class="arm">ARM</button>`;
-    el.querySelector('b').textContent = ch.name;
+    el.querySelector('b').textContent = name;
     const arm = el.querySelector('.arm');
-    arm.setAttribute('aria-label', 'Hold to toggle ARM for ' + ch.name);
+    arm.setAttribute('aria-label', 'Hold to toggle ARM for ' + name);
     arm.title = 'Hold to change ARM';
     bindHold(
       arm,
@@ -168,38 +185,48 @@ function layout() {
       arm,
       gate,
       threshold: el.querySelector('.threshold'),
-      track: el.querySelector('.track'),
-      cover: el.querySelector('.track div'),
-      peak: el.querySelector('.track i'),
-      held: 100,
+      tracks: [...el.querySelectorAll('.track')].map((track) => ({
+        track,
+        cover: track.firstElementChild,
+        peak: track.lastElementChild,
+        held: 100,
+      })),
     });
+    if (stereo) n++;
   }
+}
+function channelName(index) {
+  const ch = state.channels[index];
+  return ch.partner == null ? ch.name : ch.name + ' / ' + state.channels[ch.partner].name;
 }
 const levelDb = (v) => (v ? ((v - 255) * 100) / 254 : -Infinity);
 const gatePosition = (db) => Math.max(0, 100 + db) + '%';
 function meters(bytes) {
   if (bytes.length !== state?.channels.length) return;
   const input = $('panel').open && $('inputMeter');
-  if (input) {
-    const db = levelDb(bytes[input.dataset.channel]);
-    input.style.setProperty('--level', gatePosition(db));
-  }
+  if (input)
+    for (const bar of input.children)
+      bar.style.setProperty('--level', gatePosition(levelDb(bytes[bar.dataset.channel])));
   for (const s of strips) {
-    const db = levelDb(bytes[s.index]);
-    const depth = Math.min(100, -db);
-    s.cover.style.height = position(depth);
-    s.held = Math.min(depth, s.held + 0.35);
-    s.peak.style.top = position(s.held);
+    let db = -Infinity;
+    for (const [i, t] of s.tracks.entries()) {
+      const level = levelDb(bytes[s.index + i]);
+      db = Math.max(db, level);
+      const depth = Math.min(100, -level);
+      t.cover.style.height = position(depth);
+      t.held = Math.min(depth, t.held + 0.35);
+      t.peak.style.top = position(t.held);
+    }
     const open =
       db >=
       (input && +input.dataset.channel === s.index ? +$('threshold').value : state.channels[s.index].gate);
     s.gate.classList.toggle('open', open);
-    s.track.classList.toggle('closed', !open);
+    for (const t of s.tracks) t.track.classList.toggle('closed', !open);
   }
 }
 function threshold(s, db) {
   s.threshold.style.top = position(-db);
-  s.track.style.setProperty('--gate', position(-db));
+  for (const t of s.tracks) t.track.style.setProperty('--gate', position(-db));
   s.gate.querySelector('span').textContent = db + ' dBFS';
 }
 const rows = () =>
@@ -233,12 +260,34 @@ function show(title, html) {
 }
 function settings(index) {
   const ch = state.channels[index];
+  const stereo = ch.partner != null;
+  const adjacent = [index - 1, index + 1].filter(
+    (i) => i < 18 === index < 18 && state.channels[i]?.partner === null,
+  );
   show(
-    ch.name + ' · Input Gate',
+    channelName(index) + ' · Input Gate',
     `<label for="threshold">Threshold <output id="db">${ch.gate} dBFS</output></label>
-    <div id="inputMeter" data-channel="${index}" style="--limit:${gatePosition(ch.gate)}"></div>
+    <div id="inputMeter" data-channel="${index}" style="--limit:${gatePosition(ch.gate)}">
+      <div data-channel="${index}"></div>${stereo ? `<div data-channel="${ch.partner}"></div>` : ''}
+    </div>
     <input id="threshold" type="range" min="-100" max="0" value="${ch.gate}">
-    <p>Gray bars show levels below the threshold. When the gate closes, the recorder writes silence.</p>`,
+    <p>Gray bars show levels below the threshold. When the gate closes, the recorder writes silence.</p>
+    <h3>Stereo Link</h3><div id="links"></div>`,
+  );
+  const links = $('links');
+  for (const partner of stereo ? [null] : adjacent) {
+    const button = document.createElement('button');
+    button.textContent = stereo ? 'Split into mono channels' : 'Link with ' + state.channels[partner].name;
+    button.onclick = () => rpc('channel.set', { index, partner });
+    links.append(button);
+  }
+  links.insertAdjacentText(
+    'beforeend',
+    stereo
+      ? 'Either input opens both gates.'
+      : adjacent.length
+        ? 'Both inputs will use this channel’s ARM and gate settings.'
+        : 'No adjacent input is available.',
   );
   $('threshold').oninput = (e) => {
     $('db').value = e.target.value + ' dBFS';
@@ -284,7 +333,7 @@ $('device').onchange = () => {
 };
 window.onresize = () => {
   if (state) {
-    layout();
+    layout(strips.find(s => s.tracks.length === 2)?.index ?? strips[0]?.index);
     render();
   }
 };
