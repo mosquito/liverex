@@ -81,6 +81,17 @@ function stamp(date) {
   const local = new Date(date - date.getTimezoneOffset() * 60000);
   return local.toISOString().slice(0, 19).replace('T', '_').replaceAll(':', '-');
 }
+function period(timestamp, start, inputs, previous = []) {
+  const count = previous.filter((p) => p.timestamp === timestamp).length;
+  const suffix = count ? '-' + (count + 1) : '';
+  return {
+    timestamp,
+    start,
+    inputs: [...inputs],
+    midi: [...state.recording.midi],
+    file: 'multitrack-' + timestamp + suffix + '.wv',
+  };
+}
 function demoProject(days, hour, minutes, inputs) {
   const date = new Date();
   date.setDate(date.getDate() - days);
@@ -90,6 +101,7 @@ function demoProject(days, hour, minutes, inputs) {
   return {
     id: stamp(date),
     ...recording,
+    periods: [period(stamp(date), 0, inputs)],
     duration,
     size: (duration / 3600000) * gigabytesPerHour(recording),
     takes: [
@@ -106,7 +118,7 @@ const archive = [
   demoProject(10, 20, 76, ['XR18', 'Zoom R16']),
 ];
 let projectId = stamp(new Date());
-let projectInputs = new Set(state.recording.inputs);
+let periods = [period(projectId, 0, state.recording.inputs)];
 let projectBits = state.recording.bits;
 let used = 0,
   measuredAt = 0;
@@ -128,6 +140,7 @@ function snapshot() {
     serverTime: Date.now(),
     ms: projectId ? measuredAt : 0,
     projectId,
+    periods,
     used,
     archive,
     storage,
@@ -144,6 +157,23 @@ function completeJob() {
   broadcast(JSON.stringify({ jsonrpc: '2.0', method: 'state.changed', params: snapshot() }));
 }
 
+function finishProject() {
+  account();
+  archive.unshift({
+    id: projectId,
+    inputs: [...new Set(periods.flatMap((p) => p.inputs))],
+    periods,
+    bits: projectBits,
+    duration: measuredAt,
+    size: used,
+    takes: state.takes,
+    markers: state.markers,
+  });
+  projectId = null;
+  periods = [];
+  state.takes = [];
+  state.markers = [];
+}
 const invalid = { code: -32602, message: 'Invalid parameters' };
 function command(method, p) {
   if (!projectId && ['take.start', 'marker.add', 'stop.lock'].includes(method)) throw invalid;
@@ -153,19 +183,32 @@ function command(method, p) {
     case 'project.finish': {
       if (!projectId || p.id !== projectId || state.stopLocked || state.takes.at(-1)?.end === null)
         throw invalid;
+      finishProject();
+      break;
+    }
+    case 'project.resume': {
+      const project = archive.find((item) => item.id === p.id);
+      if (
+        !project ||
+        p.current !== projectId ||
+        state.stopLocked ||
+        state.takes.at(-1)?.end === null ||
+        (job?.status === 'Running' && job.id === p.id)
+      )
+        throw invalid;
       account();
-      archive.unshift({
-        id: projectId,
-        inputs: [...projectInputs],
-        bits: projectBits,
-        duration: measuredAt,
-        size: used,
-        takes: state.takes,
-        markers: state.markers,
-      });
-      projectId = null;
-      state.takes = [];
-      state.markers = [];
+      if (storage.disk <= 0) throw { code: -32002, message: 'Not enough free space.' };
+      if (projectId) finishProject();
+      archive.splice(archive.indexOf(project), 1);
+      projectId = project.id;
+      periods = project.periods;
+      periods.push(period(stamp(new Date()), project.duration, state.recording.inputs, periods));
+      projectBits = Math.max(project.bits, state.recording.bits);
+      state.takes = project.takes;
+      state.markers = project.markers;
+      used = project.size;
+      measuredAt = project.duration;
+      started = performance.now() - measuredAt;
       break;
     }
     case 'project.start': {
@@ -173,7 +216,7 @@ function command(method, p) {
       const date = new Date();
       while (archive.some((a) => a.id === stamp(date))) date.setSeconds(date.getSeconds() + 1);
       projectId = stamp(date);
-      projectInputs = new Set(state.recording.inputs);
+      periods = [period(projectId, 0, state.recording.inputs)];
       projectBits = state.recording.bits;
       started = performance.now();
       used = measuredAt = 0;
@@ -212,7 +255,9 @@ function command(method, p) {
         throw invalid;
       account();
       if (projectId) {
-        for (const name of inputs) projectInputs.add(name);
+        const period = periods.at(-1);
+        for (const name of inputs) if (!period.inputs.includes(name)) period.inputs.push(name);
+        for (const id of midi) if (!period.midi.includes(id)) period.midi.push(id);
         projectBits = Math.max(projectBits, bits);
       }
       state.recording = { inputs, clock, bits, midi };

@@ -1120,7 +1120,7 @@ progress {
 }
 #monitor,
 #newProject,
-#exportProject,
+#resumeProject,
 #sendJob {
   background: var(--mint);
   color: #10241d;
@@ -1314,4 +1314,28 @@ progress {
     padding: 0 6px;
     font-size: 13px;
   }
+}
+
+#resumeProject {
+  width: 100%;
+  margin-top: 12px;
+}
+#projectDetail #resumeHint {
+  margin: 8px 0;
+  font-size: 14px;
+}
+.period {
+  border-top: 1px solid var(--line);
+  padding-bottom: 4px;
+  font-size: 14px;
+}
+.period summary {
+  padding: 14px 0;
+  color: var(--mint);
+  cursor: pointer;
+}
+.period code {
+  display: block;
+  overflow-wrap: anywhere;
+  margin: 6px 0;
 }

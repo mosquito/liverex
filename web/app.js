@@ -57,6 +57,14 @@ function connect() {
     const next = msg.result ?? msg.params;
     if (!next?.channels) return;
     const { inputs, bits } = next.recording;
+    if (state && next.projectId !== state.projectId) {
+      finishAuto();
+      historyLevels.frames.length = 0;
+      if (selectedProject === next.projectId) {
+        selectedProject = undefined;
+        $('projectsView').scrollTop = 0;
+      }
+    }
     const sourcesChanged = !state || inputs.join() !== state.recording.inputs.join();
     $('rate').textContent = '48 kHz / ' + (bits === 32 ? '32-bit float' : bits + ' bit');
     if (sourcesChanged) {
@@ -620,7 +628,11 @@ function drawProjects() {
   $('projectList').hidden = !!project;
   $('projectDetail').hidden = !project;
   document.querySelector('.overview').hidden = !!project;
-  $('captureState').textContent = projectId ? 'Simulated capture' : 'Idle';
+  $('captureState').textContent = !projectId
+    ? 'Idle'
+    : state.periods.length > 1
+      ? 'Resumed · ' + projectLabel(state.periods.at(-1).timestamp)
+      : 'Simulated capture';
   $('currentId').textContent = projectId ? projectLabel(projectId) : 'No active project';
   $('currentInputs').textContent = recording.inputs.join(' + ') + ' · Clock ' + recording.clock;
   $('newProject').hidden = !!projectId;
@@ -664,7 +676,7 @@ function drawProjects() {
       projects
         .map(
           (p) => `
-      <button value="${p.id}"><span><strong>${projectLabel(p.id)}</strong><small>${p.inputs.join(' + ')}</small></span>
+      <button value="${p.id}"><span><strong>${projectLabel(p.id)}</strong><small>${p.inputs.join(' + ')}${p.periods.length > 1 ? ' · Resumed' : ''}</small></span>
       <span>${time(p.duration)}<small>${sizeLabel(p.size)}</small></span>${icon('right')}</button>`,
         )
         .join('');
@@ -675,11 +687,55 @@ function drawProjects() {
   $('projectDetail').innerHTML = `
     <h2>${projectLabel(project.id)}</h2>
     <p>${project.inputs.join(' + ')} · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
+    <button id="resumeProject"></button>
+    <p id="resumeHint"></p>
     <div class="projectActions"><button id="exportProject">Export</button><button id="copyProject">Copy to USB</button></div>
+    <h3>Recording periods · ${project.periods.length}</h3>
+    ${project.periods
+      .map(
+        (period, i) => `<details class="period">
+      <summary>${i ? 'Resumed' : 'Started'} · ${projectLabel(period.timestamp)}</summary>
+      <p>Project time · ${time(period.start)} – ${time(project.periods[i + 1]?.start ?? project.duration)}</p>
+      ${period.inputs.map((name) => `<code>${name} / ${period.file}</code>`).join('')}
+      <p>MIDI · ${
+        midiPorts
+          .filter((port) => period.midi.includes(port.id))
+          .map((port) => port.name)
+          .join(', ') || 'No ports'
+      }</p>
+    </details>`,
+      )
+      .join('')}
     <h3>Takes · ${project.takes.length}</h3>
     ${project.takes.map((t, i) => `<div class="row">Take ${pad(i + 1)}<time>${time(t.start)} – ${time(t.end)}</time></div>`).join('') || '<p>No takes</p>'}
     <h3>Markers · ${project.markers.length}</h3>
     ${project.markers.map((ms, i) => `<div class="row">${icon('flag')} Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('') || '<p>No markers</p>'}`;
+  const resume = $('resumeProject');
+  const blocked =
+    running && job.id === project.id
+      ? 'Wait for the transfer to finish.'
+      : state.storage.disk <= 0
+        ? 'Not enough free space.'
+        : state.stopLocked
+          ? 'Unlock STOP to switch projects.'
+          : state.takes.at(-1)?.end === null
+            ? 'Stop the current take to switch projects.'
+            : '';
+  resume.disabled = !!blocked;
+  resume.textContent = projectId ? 'Hold to finish current and resume' : 'Hold to resume';
+  $('resumeHint').textContent =
+    blocked ||
+    'Continue at ' +
+      time(project.duration) +
+      ' with ' +
+      recording.inputs.join(' + ') +
+      '. Existing takes and markers stay in place.';
+  resume.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+  bindHold(
+    resume,
+    () => state.projectId,
+    (current) => rpc('project.resume', { id: project.id, current }),
+  );
   $('exportProject').disabled = $('copyProject').disabled = running;
   $('exportProject').onclick = () => exportDialog(project, false);
   $('copyProject').onclick = () => exportDialog(project, true);
