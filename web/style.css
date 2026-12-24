@@ -108,8 +108,8 @@ header {
   margin-left: 8px;
 }
 button,
-select {
-  cursor: pointer;
+select,
+#editBpm {
   touch-action: manipulation;
   font: inherit;
   font-weight: 600;
@@ -121,9 +121,14 @@ select {
   border-radius: 10px;
   justify-content: center;
 }
+button,
+select {
+  cursor: pointer;
+}
 button:active {
   filter: brightness(1.4);
 }
+select:disabled,
 button:disabled,
 body:not(.online) main,
 body:not(.online) footer {
@@ -131,7 +136,37 @@ body:not(.online) footer {
   pointer-events: none;
 }
 select {
-  padding: 0 10px;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 44px;
+  padding: 0 36px 0 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 6l5 5 5-5' fill='none' stroke='%23bbc1cc' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 11px center;
+  background-repeat: no-repeat;
+  background-size: 16px;
+  text-overflow: ellipsis;
+}
+#usb {
+  padding-inline: 16px;
+}
+#editBpm:focus-visible,
+select:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  select:enabled:hover,
+  .bar button:enabled:hover {
+    border-color: #687281;
+  }
+}
+@media (forced-colors: active) {
+  select {
+    appearance: auto;
+    background-image: none;
+    padding-right: 8px;
+  }
 }
 main {
   width: 100%;
@@ -879,7 +914,6 @@ dialog::backdrop {
 }
 #clock {
   width: 48%;
-  padding: 0 10px;
 }
 #depth {
   flex: 1;
@@ -1015,9 +1049,7 @@ dialog::backdrop {
     font-size: 12px;
   }
   #device {
-    padding: 0 2px;
     min-width: 0;
-    font-size: 13px;
   }
 }
 
@@ -1195,7 +1227,6 @@ progress {
 #exportForm select {
   margin-left: auto;
   min-width: 45%;
-  padding: 0 8px;
 }
 #rawRow {
   min-height: 44px;
@@ -1273,9 +1304,11 @@ progress {
   #projectsView {
     padding: 0 9px;
   }
-  #deviceFilter {
+  #deviceFilter,
+  #device {
     font-size: 13px;
-    padding: 0 6px;
+    padding: 0 26px 0 8px;
+    background-position: right 6px center;
   }
   .brand {
     font-size: 18px;
@@ -1409,8 +1442,7 @@ progress {
   min-height: 44px;
 }
 .controls select {
-  padding: 0 12px;
-  min-width: 42%;
+  width: 42%;
 }
 .controls label.tune {
   flex-wrap: wrap;
@@ -1671,17 +1703,9 @@ progress {
 #metroForm .tune:has(:disabled) {
   opacity: 0.5;
 }
-#metroForm select,
 #editBpm {
-  min-height: 44px;
-  background: #282c33;
-  color: white;
-  border: 1px solid #444b57;
-  border-radius: 8px;
-  padding: 0 10px;
+  padding: 0 12px;
   font-size: 16px;
-}
-#editBpm {
   width: 42%;
   font-weight: 700;
 }
