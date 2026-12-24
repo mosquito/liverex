@@ -547,7 +547,7 @@ async function handle(method, p) {
         worker = null;
         notify('state.changed', snapshot());
       });
-      worker.send({ dir: join(root, p.id), dest, job });
+      worker.send({ dir: join(root, p.id), dest, job, deviceNames: project.inputs });
       return;
     }
     case 'metro.set':

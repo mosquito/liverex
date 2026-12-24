@@ -7,7 +7,7 @@ import { timeline } from './timeline.mjs';
 
 const quote = (text) => '"' + text.replace(/["\r\n]/g, "'") + '"';
 
-export function writeRpp(out, raw, midi) {
+export function writeRpp(out, raw, midi, deviceNames = []) {
   const seconds = (frame) => (frame / raw.rate).toFixed(10);
   const lines = [
     '<REAPER_PROJECT 0.1 "7.0" 0',
@@ -54,24 +54,28 @@ export function writeRpp(out, raw, midi) {
     );
   }
   mkdirSync(join(out, 'icons'));
-  let i = -1;
-  for (const part of raw.plans ?? [raw]) {
+  const icons = new Map();
+  for (const [index, part] of (raw.plans ?? [raw]).entries()) {
+    const device = deviceNames[index] ?? part.device;
     const edited = timeline(part, false);
     for (const t of part.tracks) {
-      i++;
       const preset = t.label.preset;
       const hex = color(preset).replace('var(--mint)', '#82edbf');
-      const icon = 'icons/' + (i + 1) + '.png';
       const svg =
         '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24"><path d="' +
         instruments[preset] +
         '" fill="none" stroke="' +
         hex +
         '" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-      writeFileSync(join(out, icon), new Resvg(svg).render().asPng(), { flag: 'wx' });
+      let icon = icons.get(svg);
+      if (!icon) {
+        icon = 'icons/' + (icons.size + 1) + '.png';
+        writeFileSync(join(out, icon), new Resvg(svg).render().asPng(), { flag: 'wx' });
+        icons.set(svg, icon);
+      }
       lines.push(
         '  <TRACK',
-        '    NAME ' + quote(t.name),
+        '    NAME ' + quote(device ? device + ' ' + t.name : t.name),
         '    TRACKIMGFN ' + quote(icon),
         '    PEAKCOL ' + (0x1000000 + Buffer.from(hex.slice(1), 'hex').readUIntLE(0, 3)),
       );

@@ -896,8 +896,12 @@ test('select local mono and stereo channels in each WavPack file', (t) => {
       true,
     ),
   );
-  writeRpp(dir, { ...project, plans }, []);
+  writeRpp(dir, { ...project, plans }, [], ['XR18', 'MacBook Microphone']);
   const text = readFileSync(join(dir, 'session.rpp'), 'utf8');
+  assert.deepEqual(readdirSync(join(dir, 'icons')), ['1.png']);
+  assert.equal(text.match(/TRACKIMGFN "icons\/1\.png"/g).length, 3);
+  assert.ok(text.includes('NAME "XR18 Bass 1"'));
+  assert.ok(text.includes('NAME "MacBook Microphone Bass 1"'));
   assert.deepEqual(text.match(/CHANMODE \d+/g), ['CHANMODE 3', 'CHANMODE 68', 'CHANMODE 3']);
 });
 

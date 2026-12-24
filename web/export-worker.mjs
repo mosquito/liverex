@@ -24,7 +24,7 @@ function progress(fraction) {
   const percent = Math.floor(fraction * 100);
   if (percent > last && process.connected) process.send({ progress: (last = percent) });
 }
-async function run({ dir, dest, job }) {
+async function run({ dir, dest, job, deviceNames }) {
   const plan = loadTimeline(dir, job.format === 'RPP' || job.raw);
   const out = mkdtempSync(join(dest, job.id + '-' + job.format + '-'));
   if (job.format !== 'STEMS') {
@@ -45,7 +45,7 @@ async function run({ dir, dest, job }) {
   }
   if (job.format !== 'Copy') {
     const ports = exportMidi(dir, out, plan, job);
-    if (job.format === 'RPP') writeRpp(out, plan, ports);
+    if (job.format === 'RPP') writeRpp(out, plan, ports, deviceNames);
     for (const file of readdirSync(out, { recursive: true, withFileTypes: true })) {
       signal.throwIfAborted();
       if (!file.isFile()) continue;
