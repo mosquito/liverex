@@ -3,6 +3,7 @@ Description=LiveRex recorder
 After=sound.target
 
 [Service]
+Nice=-20
 User=liverex
 SupplementaryGroups=audio
 WorkingDirectory=/opt/liverex/web
