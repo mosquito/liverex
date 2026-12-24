@@ -1,0 +1,88 @@
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { defaults } from './channels.mjs';
+import { title } from './palette.mjs';
+
+export function loadTimeline(dir, raw) {
+  const db = new DatabaseSync(join(dir, 'project.sqlite3'), { readOnly: true });
+  try {
+    db.exec('BEGIN');
+    const project = db.prepare("SELECT * FROM project WHERE status='finished'").get();
+    if (!project) throw new Error('Finish the project before export');
+    const segments = db.prepare('SELECT * FROM segments ORDER BY start_frame').all();
+    const takes = db.prepare('SELECT start_frame AS start,end_frame AS end FROM takes ORDER BY id').all();
+    const events = db.prepare("SELECT 1 FROM sqlite_master WHERE name='events'").get()
+      ? db
+          .prepare('SELECT * FROM events ORDER BY frame,id')
+          .all()
+          .map((e) => ({ ...e, data: JSON.parse(e.data) }))
+      : [];
+    return timeline({ ...project, segments, takes, events }, raw);
+  } finally {
+    db.close();
+  }
+}
+
+export function timeline(project, raw) {
+  const { frames, takes, events, segments } = project;
+  let layout = defaults(project.channels);
+  const changes = [];
+  for (const e of events) {
+    if (['channel.set', 'channel.arm', 'channel.label', 'layout', 'gates.set'].includes(e.kind)) {
+      layout = e.data;
+      if (e.kind === 'channel.arm' || e.kind === 'channel.set') changes.push(e);
+    }
+  }
+  const tracks = [];
+  for (const [i, ch] of layout.entries()) {
+    if (ch.partner !== null && ch.partner < i) continue;
+    const label = ch.pairLabel ?? ch.label;
+    tracks.push({
+      indices: ch.partner === null ? [i] : [i, ch.partner],
+      name: title(label, i, ch.partner, true),
+      label,
+    });
+  }
+  const spans = [],
+    blocks = [];
+  let length = 0,
+    change = 0,
+    segment = 0,
+    armed = Array(project.channels).fill(true);
+  for (const { start, end } of raw ? [{ start: 0, end: frames }] : takes) {
+    if (start === end) continue;
+    if (start < 0 || end > frames || end < start || start < (spans.at(-1)?.end ?? 0))
+      throw new Error('Invalid take');
+    spans.push({ start, end, offset: length });
+    let pos = start;
+    while (pos < end) {
+      while (changes[change]?.frame <= pos) {
+        const { data } = changes[change++];
+        if (!raw) armed = data.map((ch) => ch.arm);
+      }
+      while (
+        segment < segments.length &&
+        segments[segment].start_frame + segments[segment].frame_count <= pos
+      )
+        segment++;
+      const file = segments[segment];
+      const present = file && file.start_frame <= pos;
+      const limit = Math.min(
+        end,
+        changes[change]?.frame ?? end,
+        present ? file.start_frame + file.frame_count : (file?.start_frame ?? end),
+      );
+      blocks.push({
+        start: pos,
+        offset: length,
+        count: limit - pos,
+        armed,
+        path: present ? file.path : null,
+        skip: present ? pos - file.start_frame : 0,
+      });
+      length += limit - pos;
+      pos = limit;
+    }
+  }
+  return { ...project, tracks, spans, blocks, length };
+}

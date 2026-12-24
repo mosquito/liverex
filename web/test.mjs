@@ -438,15 +438,15 @@ test(
     const a = await connect(),
       b = await connect();
     const device = process.env.LIVEREX_TEST_INPUT;
-    const midi=process.env.LIVEREX_TEST_MIDI?[process.env.LIVEREX_TEST_MIDI]:[];
+    const midi = process.env.LIVEREX_TEST_MIDI ? [process.env.LIVEREX_TEST_MIDI] : [];
     const settings = await request(a, 'recording.set', { device, bits: 24, midi });
     assert.equal(settings.result.recording.bits, 24);
     const start = await request(a, 'project.start');
     const project = { id: start.result.projectId };
     assert.ok(project.id);
-    const metro={...start.result.metro,signature:'11/16',accents:[0,3,7],bpm:145};
-    assert.equal((await request(a,'metro.set',metro)).result.bpm,145);
-    assert.equal((await request(a,'tempo.set',{click:false})).result.click,false);
+    const metro = { ...start.result.metro, signature: '11/16', accents: [0, 3, 7], bpm: 145 };
+    assert.equal((await request(a, 'metro.set', metro)).result.bpm, 145);
+    assert.equal((await request(a, 'tempo.set', { click: false })).result.click, false);
     await request(a, 'channel.label', {
       index: 0,
       preset: 'Bass',
@@ -487,8 +487,8 @@ test(
       assert.equal(pair.result.archive[0].channels[1].arm, true);
     }
     const restored = (await request(c, 'project.resume', project)).result;
-    assert.deepEqual(restored.recording.midi,midi);
-    assert.equal(restored.metro.signature,'11/16');
+    assert.deepEqual(restored.recording.midi, midi);
+    assert.equal(restored.metro.signature, '11/16');
     assert.equal(restored.channels[0].label.custom, 'Bass DI');
     assert.equal(restored.channels[0].gate, -68);
     assert.equal(restored.channels[0].arm, false);
@@ -501,3 +501,45 @@ test(
     assert.ok(finished.duration > archive[0].duration);
   },
 );
+
+import { timeline } from './timeline.mjs';
+test('apply the final stereo layout to earlier takes without changing arm history', () => {
+  const project = {
+    channels: 2,
+    frames: 18,
+    segments: [
+      { start_frame: 0, frame_count: 6, path: 'a' },
+      { start_frame: 8, frame_count: 10, path: 'b' },
+    ],
+    takes: [
+      { start: 1, end: 9 },
+      { start: 12, end: 17 },
+    ],
+    events: [
+      { frame: 0, kind: 'channel.arm', data: [{ arm: false }, { arm: true }] },
+      { frame: 4, kind: 'channel.arm', data: [{ arm: false }, { arm: false }] },
+      {
+        frame: 18,
+        kind: 'layout',
+        data: [{ partner: 1, pairLabel: { preset: 'Bass', suffix: '$NUM' } }, { partner: 0 }],
+      },
+    ],
+  };
+  const mix = timeline(project, false);
+  assert.equal(mix.length, 13);
+  assert.deepEqual(mix.tracks[0].indices, [0, 1]);
+  assert.deepEqual(
+    mix.blocks.map((b) => [b.offset, b.path, b.skip, b.count]),
+    [
+      [0, 'a', 1, 3],
+      [3, 'a', 4, 2],
+      [5, null, 0, 2],
+      [7, 'b', 0, 1],
+      [8, 'b', 4, 5],
+    ],
+  );
+  assert.ok(mix.blocks.every((b) => !b.armed[0]));
+  const raw = timeline(project, true);
+  assert.equal(raw.length, 18);
+  assert.ok(raw.blocks.every((b) => b.armed.every(Boolean)));
+});
