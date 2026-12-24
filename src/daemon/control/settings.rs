@@ -177,6 +177,94 @@ pub fn tempo(s: &V, outputs: &[V], method: &str, p: &V) -> Result<V> {
     Ok(json!({"bpm":bpm,"click":click,"metro":m,"device":device}))
 }
 
+impl Recorder {
+    fn save_setting(&self, key: &str, data: &V) -> Result<()> {
+        self.templates.execute(
+            "INSERT OR REPLACE INTO settings(name,data) VALUES (?1,?2)",
+            [key, &data.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn remember(&self, method: &str, p: &V) -> Result<()> {
+        match method {
+            "recording.set" => {
+                let inputs: Vec<_> = array(&self.s["banks"])
+                    .iter()
+                    .filter(|b| array(&self.s["recording"]["inputs"]).contains(&b["name"]))
+                    .map(|b| &b["id"])
+                    .collect();
+                return self.save_setting(
+                    "recording",
+                    &json!({"inputs": inputs,
+                    "bits":self.s["recording"]["bits"],"midi":self.s["recording"]["midi"]}),
+                );
+            }
+            "template.label" | "template.gates" | "template.gate" | "template.link" => {
+                return self.save_setting("draft", &self.parts);
+            }
+            "template.default" | "template.apply" if p["id"] == self.s["projectId"] => {
+                if self.cap.is_none() {
+                    self.save_setting("draft", &self.parts)?;
+                }
+            }
+            "metro.set" | "tempo.set" => (),
+            _ => return Ok(()),
+        }
+        self.save_setting(
+            "metronome",
+            &json!({"bpm":self.s["bpm"],"metro":self.s["metro"]}),
+        )
+    }
+
+    pub(super) fn restore_settings(&mut self) -> Result<()> {
+        self.templates.execute_batch(
+            "CREATE TABLE IF NOT EXISTS settings (
+            name TEXT PRIMARY KEY, data TEXT NOT NULL)",
+        )?;
+        let mut saved = json!({});
+        {
+            let mut stmt = self.templates.prepare("SELECT name,data FROM settings")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                saved[row.get::<_, String>(0)?] = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            }
+        }
+        let rec = &saved["recording"];
+        if let Some(bits @ (16..=24 | 32)) = rec["bits"].as_u64() {
+            self.s["recording"]["bits"] = bits.into();
+            self.s["recording"]["midi"] = json!(
+                array(&rec["midi"])
+                    .iter()
+                    .filter(|id| array(&self.s["midiPorts"]).iter().any(|d| d["id"] == **id))
+                    .collect::<Vec<_>>()
+            );
+            let banks: Vec<_> = array(&rec["inputs"])
+                .iter()
+                .filter_map(|id| {
+                    array(&self.s["devices"])
+                        .iter()
+                        .find(|d| d["id"] == *id)
+                        .cloned()
+                })
+                .collect();
+            if !banks.is_empty() {
+                self.banks(banks, &[]);
+            }
+        }
+        if saved["draft"].is_object() {
+            self.parts = saved["draft"].take();
+        }
+        self.draft()?;
+        let tempo = &saved["metronome"];
+        if tempo["metro"].is_object() {
+            self.s["metro"] = tempo["metro"].clone();
+            self.s["bpm"] = tempo["bpm"].clone();
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

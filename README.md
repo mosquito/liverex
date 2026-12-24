@@ -114,6 +114,11 @@ During capture, hold **Apply** to change the layout, gates and metronome
 settings. A closed gate writes silence. Templates keep the current REC settings.
 Resume uses the layout saved in the project.
 The recorder stores templates in `.layouts.sqlite3` in the recordings directory.
+The same database stores the last audio input selection, clock source, MIDI
+inputs, recording precision, template draft and applied metronome settings.
+After a restart, the recorder restores available devices and keeps playback
+and recording off. Preview changes are temporary. A new project still uses
+the default template. Resume uses the settings from the selected project.
 
 In Projects, select an archive to change the stereo layout or export.
 Select **Export to USB** to select a drive and a folder. Select **RPP**

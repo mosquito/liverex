@@ -457,7 +457,7 @@ test(
   },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'liverex-live-'));
-    const server = spawn(process.env.LIVEREX_BIN ?? '../target/release/liverex', ['serve'], {
+    const launch = () => spawn(process.env.LIVEREX_BIN ?? '../target/release/liverex', ['serve'], {
       env: {
         ...process.env,
         LIVEREX_SMB: 'smb://test/recordings',
@@ -468,6 +468,7 @@ test(
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
+    let server = launch();
     const clients = [];
     t.after(async () => {
       for (const c of clients) c.terminate();
@@ -477,7 +478,7 @@ test(
       }
       rmSync(root, { recursive: true, force: true });
     });
-    const origin = String((await once(server.stdout, 'data'))[0]).trim();
+    let origin = String((await once(server.stdout, 'data'))[0]).trim();
     async function connect() {
       const socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws', { origin });
       clients.push(socket);
@@ -505,7 +506,7 @@ test(
         socket.send(JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }));
       });
     }
-    const a = await connect(),
+    let a = await connect(),
       b = await connect();
     assert.ok((await request(a, 'usb.list')).result);
     assert.ok((await request(a, 'usb.eject', {})).error);
@@ -546,6 +547,21 @@ test(
     assert.equal((await request(a, 'metro.cancel')).result.preview, undefined);
     assert.ok((await request(a, 'metro.preview', { ...rhythm, bpm: 132, beatLevel: -17 })).result.preview);
     assert.ok((await request(a, 'template.save', draft)).result);
+    const exit = once(server, 'exit');
+    server.kill();
+    await exit;
+    server = launch();
+    origin = String((await once(server.stdout, 'data'))[0]).trim();
+    a = await connect();
+    b = await connect();
+    const restarted = (await request(a, 'state.get')).result;
+    assert.equal(restarted.click, false);
+    assert.equal(restarted.preview, undefined);
+    assert.equal(restarted.bpm, 132);
+    assert.deepEqual(restarted.metro, rhythm);
+    assert.deepEqual(restarted.recording, settings.result.recording);
+    assert.equal(restarted.channels[0].gate, -54);
+    assert.deepEqual(restarted.channels[0].dynamics, dynamics);
     await request(a, 'tempo.set', { click: false, bpm: 111 });
     const updated = (await request(a, 'template.gates', all)).result.channels;
     assert.ok(updated.every((ch) => ch.gate === -61 && ch.dynamics.hold === 590));

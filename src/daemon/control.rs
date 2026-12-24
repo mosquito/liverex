@@ -240,6 +240,7 @@ impl Recorder {
         let n = out.map(|d| num(&d["count"])).unwrap_or(2);
         r.s["metro"] = json!({"signature":"4/4","division":1,"accents":[0],"level":-18,"accentLevel":0,"beatLevel":-6,"subLevel":-12,"output":out.map(|d|&d["name"]).cloned().unwrap_or(json!("Visual")),"first":if n==18{17}else{1},"pair":n!=1});
         r.restore_tempo();
+        r.restore_settings()?;
         for entry in fs::read_dir(&r.root)? {
             let entry = entry?;
             let id = entry.file_name().to_string_lossy().into_owned();
@@ -986,7 +987,10 @@ impl Recorder {
         if !p.is_object() {
             return error(id, -32602, "Invalid parameters");
         }
-        if let Err(e) = self.handle(peer, method, p) {
+        if let Err(e) = self
+            .handle(peer, method, p)
+            .and_then(|_| self.remember(method, p))
+        {
             if matches!(method, "metro.set" | "metro.preview") {
                 self.disconnect(peer);
             }
