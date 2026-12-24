@@ -999,8 +999,18 @@ test('publish only closed media and revoke access before resume', async (t) => {
   assert.equal(readFileSync(join(root, id, path), 'utf8'), 'data');
 });
 
-import { allowedOrigin } from './server.mjs';
-test('allow local control and the configured HTTPS proxy only', () => {
+import { allowedOrigin, authorized } from './server.mjs';
+test('require the configured password for HTTP and WebSocket requests', () => {
+  const header = 'Basic ' + Buffer.from('liverex:test').toString('base64');
+  assert(authorized(header, 'test'));
+  assert(!authorized(header, 'fail'));
+  assert(!authorized(undefined, 'test'));
+  assert(!authorized('Bearer test', 'test'));
+});
+
+test('allow local control and the configured proxy only', () => {
+  assert(allowedOrigin('http://172.24.0.1', '172.24.0.1', 'http://172.24.0.1'));
+  assert(!allowedOrigin('http://172.24.0.1', 'other', 'http://172.24.0.1'));
   assert(allowedOrigin('http://127.0.0.1:8790', '127.0.0.1:8790'));
   assert(!allowedOrigin('http://other', 'other'));
   assert(!allowedOrigin('https://other', 'localhost', 'https://recorder'));

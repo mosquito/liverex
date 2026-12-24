@@ -1,0 +1,10 @@
+[Unit]
+Description=LiveRex Wi-Fi control socket
+
+[Socket]
+ListenStream=172.24.0.1:80
+BindToDevice=wlo1
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target

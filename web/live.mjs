@@ -46,7 +46,7 @@ const parseList = (text) =>
     .filter(Boolean)
     .map((s) => JSON.parse(s));
 function audioInputs(text) {
-  const list = parseList(text);
+  const list = parseList(text).filter((d) => d.id !== 'alsa:null');
   for (const [i, d] of list.entries())
     if (list.some((other, j) => i !== j && other.name === d.name)) d.name += ' ' + (i + 1);
   return list;

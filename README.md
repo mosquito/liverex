@@ -107,7 +107,7 @@ Resume keeps saved thresholds and sets previously disabled gates to
 The server reads the input list at startup. It uses the repository
 `recordings` directory by default. Set `RECORDINGS` to change this path.
 Keep the server running during capture. You can close all browser tabs.
-Use the local address. The server has no user authentication.
+Use the local address. By default, the server permits local access without a password.
 
 Run `npm --prefix web start` for the separate demo at http://127.0.0.1:8787.
 Run `npm --prefix web test` for the web tests. Set `LIVEREX_TEST_INPUT`
@@ -196,3 +196,14 @@ with authentication for the page and the WebSocket. Preserve the Host and
 Origin headers. Set `LIVEREX_ORIGIN` to the exact public origin, for example
 `https://recorder.example.org`, without a final slash. The origin check
 does not authenticate users. Do not expose the Node port to the network.
+
+### LiveRex access point on Linux
+
+The optional `deploy/liverex-wifi.socket` and `deploy/liverex-wifi.service`
+units forward port 80 on `wlo1` to the local recorder. Set
+`LIVEREX_ORIGIN=http://172.24.0.1` and `LIVEREX_PASSWORD` in
+`/etc/liverex.env`. Use a unique password. Only root must have access
+to this file (mode 0600). Sign in as `liverex`. HTTP Basic authentication
+does not encrypt credentials. Use this configuration only on a trusted
+Wi-Fi network. Install both units in `/etc/systemd/system`, reload systemd,
+and enable and start `liverex-wifi.socket` after the recorder is ready.
