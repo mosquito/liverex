@@ -108,6 +108,7 @@ pub struct Recorder {
     root: PathBuf,
     exports: PathBuf,
     s: V,
+    inputs: Vec<V>,
     outputs: Vec<V>,
     bus: Events,
     cap: Option<Capture>,
@@ -124,19 +125,68 @@ fn list(kind: &str) -> Result<Vec<V>> {
             list.push(v)
         }
     }
-    if kind == "inputs" {
-        for i in 0..list.len() {
-            if list
-                .iter()
-                .enumerate()
-                .any(|(j, d)| i != j && d["name"] == list[i]["name"])
-            {
-                list[i]["name"] = format!("{} {}", string(&list[i]["name"])?, i + 1).into();
-            }
-        }
-    }
     Ok(list)
 }
+
+// ALSA reports the same PCM with both a card index and a card ID.
+fn endpoint(id: &str) -> String {
+    let Some((driver, address)) = id.split_once(":CARD=") else {
+        return id.into();
+    };
+    if !matches!(
+        driver,
+        "alsa:front" | "alsa:hw" | "alsa:plughw" | "alsa:default" | "alsa:sysdefault"
+    ) {
+        return id.into();
+    }
+    let (card, dev) = address.split_once(",DEV=").unwrap_or((address, "0"));
+    let name = card
+        .parse::<u32>()
+        .ok()
+        .and_then(|n| fs::read_to_string(format!("/proc/asound/card{n}/id")).ok());
+    format!("{}:{dev}", name.as_deref().unwrap_or(card).trim())
+}
+
+fn input_choices(inputs: &mut [V], banks: &[V], preferred: Option<&str>) -> Result<Vec<V>> {
+    let mut choices: Vec<V> = vec![];
+    let mut keys = std::collections::HashMap::new();
+    let mut indices = vec![];
+    let rank = |d: &V| {
+        let id = d["id"].as_str().unwrap_or_default();
+        (
+            banks.iter().any(|b| b["id"] == id),
+            Some(id) == preferred,
+            num(&d["count"]),
+            id.starts_with("alsa:front:"),
+            id.starts_with("alsa:hw:"),
+        )
+    };
+    for d in inputs.iter() {
+        let key = endpoint(string(&d["id"])?);
+        let i = *keys.entry(key).or_insert(choices.len());
+        indices.push(i);
+        if i == choices.len() {
+            choices.push(d.clone());
+        } else if rank(d) > rank(&choices[i]) {
+            choices[i] = d.clone();
+        }
+    }
+    for i in 0..choices.len() {
+        let name = string(&choices[i]["name"])?;
+        if choices[..i].iter().any(|d| d["name"] == name) {
+            let mut n = 2;
+            while choices.iter().any(|d| d["name"] == format!("{name} {n}")) {
+                n += 1;
+            }
+            choices[i]["name"] = format!("{name} {n}").into();
+        }
+    }
+    for (d, i) in inputs.iter_mut().zip(indices) {
+        d["name"] = choices[i]["name"].clone();
+    }
+    Ok(choices)
+}
+
 impl Recorder {
     pub fn new(bus: Events) -> Result<Self> {
         let root = PathBuf::from(env::var("RECORDINGS").unwrap_or("recordings".into()));
@@ -168,6 +218,7 @@ impl Recorder {
             root,
             exports,
             s,
+            inputs: vec![],
             outputs,
             bus,
             cap: None,
@@ -196,7 +247,20 @@ impl Recorder {
         Ok(r)
     }
     fn refresh(&mut self) -> Result<()> {
-        let mut devices = list("inputs")?;
+        let preferred = env::var("LIVEREX_INPUT").ok();
+        self.inputs = list("inputs")?;
+        if self.cap.is_some() {
+            for bank in array(&self.s["banks"]) {
+                if !self.inputs.iter().any(|d| d["id"] == bank["id"]) {
+                    self.inputs.push(bank.clone())
+                }
+            }
+        }
+        let devices = input_choices(
+            &mut self.inputs,
+            array(&self.s["banks"]),
+            preferred.as_deref(),
+        )?;
         let mut midi = list("midi").unwrap_or_default();
         for port in array(&self.s["midiPorts"]) {
             if array(&self.s["recording"]["midi"]).contains(&port["id"])
@@ -206,14 +270,7 @@ impl Recorder {
             }
         }
         self.s["midiPorts"] = json!(midi);
-        if self.cap.is_some() {
-            for bank in array(&self.s["banks"]) {
-                if !devices.iter().any(|d| d["id"] == bank["id"]) {
-                    devices.push(bank.clone())
-                }
-            }
-        } else {
-            let preferred = env::var("LIVEREX_INPUT").ok();
+        if self.cap.is_none() {
             let first = devices
                 .iter()
                 .find(|d| d["id"] == self.s["banks"][0]["id"])
@@ -261,7 +318,7 @@ impl Recorder {
         }
     }
     fn reload(&mut self, id: &str) -> Result<()> {
-        let mut p = archive::read(&self.root, id, array(&self.s["devices"]))?;
+        let mut p = archive::read(&self.root, id, &self.inputs)?;
         if let Err(e) = archive::publish(&self.root, &mut p) {
             eprintln!("Cannot publish {id} {e}")
         }
@@ -478,13 +535,16 @@ impl Recorder {
                 env::var("LIVEREX_SAMPLES").unwrap_or("samples".into()),
             );
         let (mut cap, id) = Capture::start(cmd, self.bus.clone())?;
-        let p = archive::read(&self.root, &id, array(&self.s["devices"]))?;
+        let p = archive::read(&self.root, &id, &self.inputs)?;
         cap.base = (p["size"].as_f64().unwrap_or_default(), num(&p["duration"]));
         cap.frames
             .store(cap.base.1 * num(&p["rate"]) / 1000, Relaxed);
         self.cap = Some(cap);
         let mut banks = array(&p["banks"]).to_vec();
         banks[0]["rate"] = p["rate"].clone();
+        if project.is_some() {
+            self.s["devices"] = json!(input_choices(&mut self.inputs, &banks, None)?);
+        }
         self.banks(banks, array(&inactive));
         self.s["archive"]
             .as_array_mut()
@@ -759,4 +819,29 @@ impl Recorder {
         req.get("id")
             .map(|id| json!({"jsonrpc":"2.0","id":id,"result":self.s}))
     }
+}
+
+#[test]
+fn alsa_capture_choices() -> Result<()> {
+    let mut inputs = [
+        ("default:CARD=Mixer", 2),
+        ("sysdefault:CARD=Mixer", 2),
+        ("front:CARD=Mixer,DEV=0", 18),
+        ("hw:CARD=Mixer,DEV=0", 18),
+        ("plughw:CARD=Mixer,DEV=0", 2),
+        ("hw:CARD=Mixer,DEV=2", 2),
+        ("hw:CARD=Other,DEV=0", 2),
+    ]
+    .map(|(id, count)| json!({"id":format!("alsa:{id}"),"name":"USB","count":count}));
+    let choices = input_choices(&mut inputs, &[], None)?;
+    assert_eq!(choices.len(), 3);
+    assert_eq!(choices[0], inputs[2]);
+    assert_eq!(choices[1]["name"], "USB 2");
+    assert_eq!(choices[2]["name"], "USB 3");
+    let saved = inputs[3].clone();
+    assert_eq!(
+        input_choices(&mut inputs, std::slice::from_ref(&saved), None)?[0],
+        saved
+    );
+    Ok(())
 }
