@@ -1,7 +1,7 @@
 use crate::audio::{Format, Segment};
 use anyhow::{Result, ensure};
 use chrono::Local;
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -66,6 +66,7 @@ pub struct Project {
     db: Connection,
     path: PathBuf,
     segment: Segment,
+    gates: crate::gate::Bank,
     id: i64,
     start: u64,
     take: Option<i64>,
@@ -110,6 +111,10 @@ impl Project {
             "The project is open or incomplete"
         );
         tx.execute_batch(include_str!("events.sql"))?;
+        let mut gates = crate::gate::Bank::new(config.format);
+        if let Some(data)=tx.query_row("SELECT data FROM events WHERE kind IN ('channel.label','channel.set','channel.arm','gates.set','layout') ORDER BY id DESC LIMIT 1",[],|r|r.get::<_,String>(0)).optional()?{
+            gates.configure(&data)?;
+        }
         let start: i64 = tx.query_row("SELECT frames FROM project WHERE id=1", [], |r| r.get(0))?;
         let start = u64::try_from(start)?;
         // Use a local slot. USB names can contain path separators.
@@ -140,6 +145,7 @@ impl Project {
             db,
             path,
             segment,
+            gates,
             id,
             start,
             take: None,
@@ -150,13 +156,17 @@ impl Project {
         &self.path
     }
     pub fn frame(&self) -> u64 {
-        self.start + self.segment.frames()
+        self.start + self.segment.frames() + self.gates.buffered()
     }
     pub fn write(&mut self, samples: &[f32]) -> Result<()> {
-        self.segment.write(samples)
+        self.gates.write(&mut self.segment, samples, false)
     }
 
-    pub fn event(&self, kind: &str, data: &str) -> Result<()> {
+    pub fn event(&mut self, kind: &str, data: &str) -> Result<()> {
+        if matches!(kind, "channel.set" | "gates.set") {
+            self.gates.write(&mut self.segment, &[], true)?;
+            self.gates.configure(data)?;
+        }
         self.db.execute(
             "INSERT INTO events(segment,frame,kind,data) VALUES(?1,?2,?3,?4)",
             params![self.id, i64::try_from(self.frame())?, kind, data],
@@ -188,6 +198,7 @@ impl Project {
         if self.take.is_some() {
             self.stop()?;
         }
+        self.gates.write(&mut self.segment, &[], true)?;
         let frames = self.segment.finish()?;
         let tx = self.db.transaction()?;
         tx.execute(
@@ -234,7 +245,7 @@ mod tests {
         p.rec()?;
         assert!(p.rec().is_err());
         p.event("marker.add", "null")?;
-        p.event("channel.set", r#"[{"arm":false}]"#)?;
+        p.event("channel.set", r#"[{"arm":false},{}]"#)?;
         p.event("marker.add", "null")?;
         p.write(&samples[2..6])?;
         p.stop()?;

@@ -53,7 +53,7 @@ function readProject(id) {
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").get()) {
       const layout = db
         .prepare(
-          "SELECT data FROM events WHERE kind IN ('channel.label','channel.set','gates.set','layout') ORDER BY id DESC LIMIT 1",
+          "SELECT data FROM events WHERE kind IN ('channel.label','channel.set','channel.arm','gates.set','layout') ORDER BY id DESC LIMIT 1",
         )
         .get();
       if (layout) channels = JSON.parse(layout.data);
@@ -217,8 +217,9 @@ async function control(method, p) {
           label.color = color(label.preset);
         }
       }
+      const kind = method === 'channel.set' && typeof p.arm === 'boolean' ? 'channel.arm' : method;
       child.stdin.write(
-        'EVENT ' + method + ' ' + JSON.stringify(method === 'marker.add' ? null : channels) + '\n',
+        'EVENT ' + kind + ' ' + JSON.stringify(method === 'marker.add' ? null : channels) + '\n',
       );
       const frame = await acknowledge('EVENT');
       if (method === 'marker.add') current.markers.push(Math.round((frame * 1000) / source.rate));
