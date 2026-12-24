@@ -7,6 +7,7 @@ const files = new Map([
   ['/', 'index.html'],
   ['/palette.mjs', 'palette.mjs'],
   ['/instruments.mjs', 'instruments.mjs'],
+  ['/gate.mjs', 'gate.mjs'],
   ['/app.js', 'app.js'],
   ['/style.css', 'style.css'],
 ]);
@@ -106,6 +107,20 @@ function command(method, p) {
       const label = { preset, suffix, custom: custom.trim() };
       if (partner === null) ch.label = label;
       else ch.pairLabel = label;
+      break;
+    }
+    case 'gates.set': {
+      const { gates } = p;
+      if (
+        !Array.isArray(gates) ||
+        gates.length !== state.channels.length ||
+        gates.some(
+          (db, i) =>
+            !Number.isInteger(db) || db < -100 || db > 0 || db !== gates[state.channels[i].partner ?? i],
+        )
+      )
+        throw invalid;
+      state.channels.forEach((ch, i) => (ch.gate = gates[i]));
       break;
     }
     case 'channel.set': {

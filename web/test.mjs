@@ -1,3 +1,4 @@
+import { gateEstimate, measureGates } from './gate.mjs';
 import { presets, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
 import test from 'node:test';
@@ -5,6 +6,18 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
+
+test('calculate input gates from meter frames in the browser', () => {
+  assert.equal(gateEstimate(0), -100);
+  assert.equal(gateEstimate(1e-6), -54);
+  assert.equal(gateEstimate(1e-4), -80);
+  assert.equal(gateEstimate(1e-2), -60);
+  const channels = [1, 0, null].map((partner) => ({ partner, gate: -54 }));
+  const all = measureGates(channels);
+  assert.deepEqual(all([0, 255, 1]), [-40, -40, -94]);
+  assert.deepEqual(all([0, 0, 1]), [-43, -43, -94]);
+  assert.deepEqual(measureGates(channels, 0)([255, 0, 0]), [-40, -40, -54]);
+});
 
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {
   const server = spawn(process.execPath, ['mock.mjs'], {
@@ -61,6 +74,14 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   assert.equal(title(pair, 7, 8), 'Synth 8–9');
   const custom = (await rename({ partner: 8, custom: '  Keys A  ' })).result.channels[7].pairLabel;
   assert.equal(title(custom, 7, 8), 'Keys A');
+  const gates = Array(26).fill(-62);
+  for (const bad of [[], [1, ...gates.slice(1)], gates.with(7, -61)])
+    assert.equal((await request(12, 'gates.set', { gates: bad })).error.code, -32602);
+  assert.equal((await request(13, 'state.get')).result.channels[0].gate, -100);
+  assert.deepEqual(
+    (await request(14, 'gates.set', { gates })).result.channels.map((ch) => ch.gate),
+    gates,
+  );
   assert.equal((await set(6, { partner: 7 })).error.code, -32602);
   assert.equal((await set(7, { gate: -36 })).result.channels[8].gate, -36);
   assert.equal((await set(8, { arm: false })).result.channels[7].arm, false);

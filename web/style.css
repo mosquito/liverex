@@ -755,3 +755,25 @@ dialog::backdrop {
     gap: 5px;
   }
 }
+#autoGate,
+#autoAll,
+#cancelAll {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+#autoGate,
+#cancelAll {
+  color: #ffbf78;
+  background: #362d24;
+  border-color: #765435;
+}
+#autoAll {
+  margin-top: 8px;
+}
+#cancelAll[hidden] {
+  display: none;
+}
+#cancelAll:not([hidden]) + #strips .gate {
+  opacity: 1;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,3 +1,4 @@
+import { levelDb, measureGates } from './gate.mjs';
 import { categories, suffixes, number, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
 
@@ -38,6 +39,7 @@ function connect() {
   socket.onopen = () => rpc('state.get');
   socket.onclose = () => {
     cancelHold();
+    finishAuto();
     $('status').textContent = 'Offline';
     document.body.classList.remove('online');
     setTimeout(connect, 1500);
@@ -45,10 +47,15 @@ function connect() {
   socket.onmessage = ({ data }) => {
     if (typeof data !== 'string') return meters(new Uint8Array(data));
     const msg = JSON.parse(data);
-    if (msg.error) return show('Command failed', msg.error.message);
+    if (msg.error) {
+      finishAuto();
+      return show('Command failed', msg.error.message);
+    }
     const next = msg.result ?? msg.params;
     if (!next?.channels) return;
     const changed = state && next.channels.some((ch, i) => ch.partner !== state.channels[i].partner);
+    if (calibration && (changed || next.channels.some((ch, i) => ch.gate !== state.channels[i].gate)))
+      finishAuto();
     state = next;
     if (changed) {
       const selected = $('panel').open && ($('inputMeter') || $('picker'));
@@ -211,10 +218,75 @@ function color(preset) {
   if (categories.Mics.includes(preset) || ['Vocal', 'Backing'].includes(preset)) return 'var(--mint)';
   return categories.Live.includes(preset) ? '#ff99b5' : '#74c1ff';
 }
-const levelDb = (v) => (v ? ((v - 255) * 100) / 254 : -Infinity);
+let calibration;
+function startAuto(index) {
+  const all = index == null;
+  const duration = all ? 8000 : 5000;
+  const now = performance.now();
+  calibration = {
+    index,
+    measure: measureGates(state.channels, index),
+    end: now + duration,
+    last: now,
+    timer: setTimeout(() => finishAuto(true), duration),
+  };
+  if (all) {
+    $('panel').close();
+    $('cancelAll').hidden = false;
+    $('cancelAll').textContent = 'Auto Gate · 8 s · Cancel';
+  } else {
+    $('threshold').disabled = $('autoAll').disabled = true;
+    $('autoGate').textContent = 'Auto · 5 s · Cancel';
+  }
+}
+function finishAuto(apply = false) {
+  if (!calibration) return;
+  const { index, gates, last, timer } = calibration;
+  clearTimeout(timer);
+  calibration = null;
+  const valid = apply && gates && performance.now() - last < 500 && connected();
+  if (index == null) {
+    $('cancelAll').hidden = true;
+    if (valid) rpc('gates.set', { gates });
+  } else if ($('autoGate')) {
+    $('threshold').disabled = $('autoAll').disabled = false;
+    $('autoGate').textContent = 'Auto · 5 s';
+    $('threshold').value = valid ? gates[index] : state.channels[index].gate;
+    $('threshold').oninput();
+    if (valid) rpc('channel.set', { index, gate: gates[index] });
+  }
+  render();
+}
+function updateAuto(bytes) {
+  const now = performance.now();
+  const c = calibration;
+  if (now - c.last > 500) return finishAuto();
+  c.last = now;
+  c.gates = c.measure(bytes);
+  if (now < c.next) return;
+  c.next = now + 100;
+  const remaining = Math.max(0, Math.ceil((c.end - now) / 1000)) + ' s · Cancel';
+  if (c.index == null) {
+    $('cancelAll').textContent = 'Auto Gate · ' + remaining;
+    for (const s of strips) threshold(s, c.gates[s.index]);
+  } else {
+    const db = c.gates[c.index];
+    $('autoGate').textContent = 'Auto · ' + db + ' dBFS · ' + remaining;
+    $('threshold').value = db;
+    $('threshold').oninput();
+  }
+}
+$('cancelAll').onclick = () => finishAuto();
+$('panel').addEventListener('close', () => {
+  if (calibration?.index != null) finishAuto();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) finishAuto();
+});
 const gatePosition = (db) => Math.max(0, 100 + db) + '%';
 function meters(bytes) {
   if (bytes.length !== state?.channels.length) return;
+  if (calibration) updateAuto(bytes);
   const input = $('panel').open && $('inputMeter');
   if (input)
     for (const bar of input.children)
@@ -231,7 +303,9 @@ function meters(bytes) {
     }
     const open =
       db >=
-      (input && +input.dataset.channel === s.index ? +$('threshold').value : state.channels[s.index].gate);
+      (input && +input.dataset.channel === s.index
+        ? +$('threshold').value
+        : (calibration?.gates?.[s.index] ?? state.channels[s.index].gate));
     s.gate.classList.toggle('open', open);
     for (const t of s.tracks) t.track.classList.toggle('closed', !open);
   }
@@ -257,7 +331,8 @@ function render() {
     s.channel.title = 'Edit icon and name for ' + name;
     s.arm.setAttribute('aria-label', 'Hold to toggle REC for ' + name);
     s.arm.setAttribute('aria-pressed', state.channels[s.index].arm);
-    threshold(s, state.channels[s.index].gate);
+    s.gate.disabled = !!calibration && calibration.index == null;
+    threshold(s, calibration?.gates?.[s.index] ?? state.channels[s.index].gate);
   }
   const active = state.takes.at(-1)?.end === null;
   $('rec').disabled = active;
@@ -354,9 +429,11 @@ function pick(index) {
     rpc('channel.label', { index, partner, ...draft });
     $('panel').close();
   };
+  $('link').disabled = !!calibration;
   $('link').onclick = () => settings(index);
 }
 function settings(index) {
+  if (calibration) return;
   const ch = state.channels[index];
   const stereo = ch.partner != null;
   const adjacent = [index - 1, index + 1].filter(
@@ -369,6 +446,8 @@ function settings(index) {
       <div data-channel="${index}"></div>${stereo ? `<div data-channel="${ch.partner}"></div>` : ''}
     </div>
     <input id="threshold" type="range" min="-100" max="0" value="${ch.gate}">
+    <button id="autoGate">Auto · 5 s</button>
+    <button id="autoAll">Auto Gate for all channels · 8 s</button>
     <p>Gray bars show levels below the threshold. When the gate closes, the recorder writes silence.</p>
     <h3>Stereo Link</h3><div id="links"></div>`,
   );
@@ -387,11 +466,17 @@ function settings(index) {
         ? 'Both inputs will use this channel’s REC and gate settings.'
         : 'No adjacent input is available.',
   );
-  $('threshold').oninput = (e) => {
-    $('db').value = e.target.value + ' dBFS';
-    $('inputMeter').style.setProperty('--limit', gatePosition(+e.target.value));
+  $('autoGate').onclick = () => (calibration ? finishAuto() : startAuto(index));
+  $('autoAll').onclick = () => {
+    startAuto();
+    render();
+  };
+  $('threshold').oninput = () => {
+    const value = $('threshold').value;
+    $('db').value = value + ' dBFS';
+    $('inputMeter').style.setProperty('--limit', gatePosition(+value));
     const strip = strips.find((s) => s.index === index);
-    if (strip) threshold(strip, +e.target.value);
+    if (strip) threshold(strip, +value);
   };
   $('threshold').onchange = (e) => rpc('channel.set', { index, gate: +e.target.value });
 }
