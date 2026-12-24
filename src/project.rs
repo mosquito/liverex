@@ -109,6 +109,7 @@ impl Project {
             )? == 1,
             "The project is open or incomplete"
         );
+        tx.execute_batch(include_str!("events.sql"))?;
         let start: i64 = tx.query_row("SELECT frames FROM project WHERE id=1", [], |r| r.get(0))?;
         let start = u64::try_from(start)?;
         // Use a local slot. USB names can contain path separators.
@@ -153,6 +154,14 @@ impl Project {
     }
     pub fn write(&mut self, samples: &[f32]) -> Result<()> {
         self.segment.write(samples)
+    }
+
+    pub fn event(&self, kind: &str, data: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO events(segment,frame,kind,data) VALUES(?1,?2,?3,?4)",
+            params![self.id, i64::try_from(self.frame())?, kind, data],
+        )?;
+        Ok(())
     }
 
     pub fn rec(&mut self) -> Result<()> {
@@ -224,6 +233,9 @@ mod tests {
         p.write(&samples[..2])?;
         p.rec()?;
         assert!(p.rec().is_err());
+        p.event("marker.add", "null")?;
+        p.event("channel.set", r#"[{"arm":false}]"#)?;
+        p.event("marker.add", "null")?;
         p.write(&samples[2..6])?;
         p.stop()?;
         p.write(&samples[6..8])?;
@@ -244,6 +256,18 @@ mod tests {
         p.write(&samples[..4])?;
         p.stop()?;
         p.finish(None)?;
+        let events = db
+            .prepare("SELECT frame,kind FROM events ORDER BY id")?
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(
+            events,
+            [
+                (1, "marker.add".into()),
+                (1, "channel.set".into()),
+                (1, "marker.add".into())
+            ]
+        );
         let takes = db
             .prepare("SELECT start_frame,end_frame FROM takes ORDER BY id")?
             .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?

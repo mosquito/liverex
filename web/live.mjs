@@ -1,9 +1,13 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, statfsSync, statSync } from 'node:fs';
+import { readFileSync, mkdirSync, readdirSync, statfsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { server, ws } from './server.mjs';
+
+import { defaults, updateChannels } from './channels.mjs';
+import { color } from './palette.mjs';
+const schema = readFileSync(new URL('../src/events.sql', import.meta.url), 'utf8');
 
 const root = resolve(process.env.RECORDINGS || join(import.meta.dirname, '../recordings'));
 const exe = join(
@@ -44,7 +48,23 @@ function readProject(id) {
       throw new Error('Invalid segment path');
     const takes = db.prepare('SELECT start_frame AS start,end_frame AS end FROM takes ORDER BY id').all();
     const ms = (frames) => Math.round((frames * 1000) / p.rate);
+    let channels = defaults(p.channels),
+      markers = [];
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").get()) {
+      const layout = db
+        .prepare(
+          "SELECT data FROM events WHERE kind IN ('channel.label','channel.set','gates.set','layout') ORDER BY id DESC LIMIT 1",
+        )
+        .get();
+      if (layout) channels = JSON.parse(layout.data);
+      markers = db
+        .prepare("SELECT frame FROM events WHERE kind='marker.add' ORDER BY id")
+        .all()
+        .map((row) => ms(row.frame));
+    }
     return {
+      channels,
+      markers,
       id,
       device: p.device,
       inputs: [device?.name ?? p.device],
@@ -105,12 +125,8 @@ function snapshot() {
     takes: current?.takes ?? [],
     ms: current?.duration ?? 0,
     offline: [],
-    channels: Array.from({ length: source?.count ?? 0 }, (_, i) => ({
-      label: { preset: 'Mic', custom: 'Input ' + (i + 1) },
-      arm: true,
-      gate: -100,
-      dynamics: { enabled: false },
-    })),
+    markers: current?.markers ?? [],
+    channels: current?.channels ?? [],
   };
 }
 function send(socket, value) {
@@ -165,7 +181,7 @@ function start(project) {
       if (event === 'REC') current.takes.push({ start: ms, end: null });
       else current.takes.at(-1).end = ms;
     }
-    pending.resolve();
+    pending.resolve(Number(value));
     pending = null;
   });
   child.once('close', (code) => {
@@ -188,6 +204,55 @@ async function control(method, p) {
   check(!pending, 'Recorder busy', -32002);
   const active = current?.takes.at(-1)?.end === null;
   switch (method) {
+    case 'marker.add':
+    case 'channel.label':
+    case 'channel.set':
+    case 'gates.set': {
+      check(current, 'No active project');
+      const channels = structuredClone(current.channels);
+      if (method !== 'marker.add') {
+        updateChannels(channels, method, p);
+        for (const ch of channels) {
+          const label = ch.pairLabel ?? ch.label;
+          label.color = color(label.preset);
+        }
+      }
+      child.stdin.write(
+        'EVENT ' + method + ' ' + JSON.stringify(method === 'marker.add' ? null : channels) + '\n',
+      );
+      const frame = await acknowledge('EVENT');
+      if (method === 'marker.add') current.markers.push(Math.round((frame * 1000) / source.rate));
+      else current.channels = channels;
+      return;
+    }
+    case 'layout.set': {
+      const project = archive.find((a) => a.id === p.id);
+      check(project && !project.incomplete);
+      const db = new DatabaseSync(join(root, p.id, 'project.sqlite3'));
+      try {
+        db.exec('BEGIN IMMEDIATE');
+        db.exec(schema);
+        const row = db.prepare("SELECT frames FROM project WHERE status='finished'").get();
+        check(row, 'Project is open');
+        const channels = structuredClone(project.channels);
+        updateChannels(channels, 'channel.set', { index: p.index, partner: p.partner });
+        for (const [i, ch] of channels.entries()) {
+          ch.arm = project.channels[i].arm;
+          ch.gate = project.channels[i].gate;
+          ch.dynamics = project.channels[i].dynamics;
+          if (ch.pairLabel) ch.pairLabel.color = color(ch.pairLabel.preset);
+        }
+        db.prepare("INSERT INTO events(frame,kind,data) VALUES(?,'layout',?)").run(
+          row.frames,
+          JSON.stringify(channels),
+        );
+        db.exec('COMMIT');
+        project.channels = channels;
+      } finally {
+        db.close();
+      }
+      return;
+    }
     case 'recording.set': {
       check(!child, 'Finish the active project first');
       const device = inputs.find((d) => d.id === p.device);

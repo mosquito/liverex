@@ -23,8 +23,16 @@ export const categories = {
 };
 export const suffixes = ['$NUM', 'L', 'R', 'M', 'S'];
 export const presets = Object.values(categories).flat();
-export const number = (index) => (index < 18 ? index + 1 : index - 17);
-export function title(label, index, partner) {
-  const num = partner == null ? number(index) : number(index) + '–' + number(partner);
+export const number = (index, live = false) => (live || index < 18 ? index + 1 : index - 17);
+export function title(label, index, partner, live = false) {
+  const num = partner == null ? number(index, live) : number(index, live) + '–' + number(partner, live);
   return label.custom || label.preset + ' ' + (label.suffix === '$NUM' ? num : label.suffix);
+}
+
+export function color(preset) {
+  if (['Guitar', 'Acoustic', 'Rhythm'].includes(preset)) return '#ffad75';
+  if (['Keys', 'Synth', 'Piano', 'Pads'].includes(preset)) return '#f4ce69';
+  if (preset === 'Bass' || categories.Classic.includes(preset)) return '#ba98ff';
+  if (categories.Mics.includes(preset) || ['Vocal', 'Backing'].includes(preset)) return 'var(--mint)';
+  return categories.Live.includes(preset) ? '#ff99b5' : '#74c1ff';
 }

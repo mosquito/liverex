@@ -217,6 +217,12 @@ pub fn run(
                 fault.store(CONTROL, Relaxed);
                 break;
             }
+            Ok(Ok(line)) if meter.is_some() && line.starts_with("EVENT ") => {
+                if let Some((kind, data)) = line[6..].split_once(' ') {
+                    project.event(kind, data)?;
+                    report!("EVENT {}", project.frame());
+                }
+            }
             Ok(Ok(line)) => match line.trim().to_ascii_lowercase().as_str() {
                 "rec" if !recording => {
                     project.rec()?;

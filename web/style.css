@@ -1798,20 +1798,13 @@ progress {
   }
 }
 
-.recorder main {
-  grid-template-columns: minmax(0, 1fr);
-}
-.recorder aside,
+.recorder .tempo,
 .recorder nav [value='midi'],
-.recorder #mark,
-.recorder #usb,
-.recorder .arm,
-.recorder .gate {
+.recorder #usb {
   display: none;
 }
-.recorder .channel:disabled {
-  opacity: 1;
-  cursor: default;
+.recorder aside {
+  grid-template-columns: 1fr;
 }
 .recorder .badge {
   color: var(--mint);
@@ -1819,4 +1812,13 @@ progress {
 .recorder #inputHint {
   color: var(--soft);
   line-height: 1.5;
+}
+.legacy aside,
+.legacy #mark,
+.legacy .arm,
+.legacy .gate {
+  display: none;
+}
+.legacy main {
+  grid-template-columns: minmax(0, 1fr);
 }

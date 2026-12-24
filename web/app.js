@@ -11,7 +11,7 @@ import {
   zeroLevel,
 } from './recording.mjs';
 import { levelDb, GateHistory } from './gate.mjs';
-import { categories, suffixes, number, title } from './palette.mjs';
+import { color, categories, suffixes, number, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -79,6 +79,7 @@ function connect() {
     const next = msg.result ?? msg.params;
     if (!next?.channels) return;
     const { inputs, bits, rate } = next.recording;
+    document.body.classList.toggle('legacy', next.live && !next.markers);
     if (next.live && !state) {
       document.body.classList.add('recorder');
       document.querySelector('.badge').textContent = 'LIVE';
@@ -287,8 +288,9 @@ function layout(anchor) {
     );
     const gate = el.querySelector('.gate');
     gate.onclick = () => settings(index);
+    channel.disabled = state.live && !state.markers;
     channel.onclick = () => pick(index);
-    if (state.live) channel.disabled = true;
+
     $('strips').append(el);
     strips.push({
       index,
@@ -311,14 +313,7 @@ function labelFor(index) {
   return ch.pairLabel ?? ch.label;
 }
 function channelName(index) {
-  return title(labelFor(index), index, state.channels[index].partner);
-}
-function color(preset) {
-  if (['Guitar', 'Acoustic', 'Rhythm'].includes(preset)) return '#ffad75';
-  if (['Keys', 'Synth', 'Piano', 'Pads'].includes(preset)) return '#f4ce69';
-  if (preset === 'Bass' || categories.Classic.includes(preset)) return '#ba98ff';
-  if (categories.Mics.includes(preset) || ['Vocal', 'Backing'].includes(preset)) return 'var(--mint)';
-  return categories.Live.includes(preset) ? '#ff99b5' : '#74c1ff';
+  return title(labelFor(index), index, state.channels[index].partner, state.live);
 }
 const historyLevels = new GateHistory();
 let calibration, summaryTimer;
@@ -486,6 +481,9 @@ function render() {
   $('lock').title = state.stopLocked ? 'Hold to unlock Stop' : 'Hold to lock Stop';
   $('take').textContent = active ? 'TAKE ' + pad(state.takes.length) : state.projectId ? 'SESSION' : 'IDLE';
   $('take').classList.toggle('live', active);
+  if (state.live && !state.markers) return;
+  $('total').textContent = state.markers.length;
+  $('markers').innerHTML = rows();
   if (state.live) return;
   $('bpm').textContent = state.bpm;
   $('beats').innerHTML = Array.from({ length: parseInt(state.metro.signature) }, (_, i) =>
@@ -493,8 +491,6 @@ function render() {
   ).join('');
   $('play').disabled = state.offline.includes(state.metro.output);
   $('play').innerHTML = icon(state.click ? 'stop' : 'play') + (state.click ? 'Stop' : 'Start');
-  $('total').textContent = state.markers.length;
-  $('markers').innerHTML = rows();
 }
 function show(title, html) {
   $('title').textContent = title;
@@ -504,7 +500,8 @@ function show(title, html) {
 function pick(index) {
   const { partner } = state.channels[index];
   const draft = { ...labelFor(index) };
-  const input = pad(number(index)) + (partner == null ? '' : '–' + pad(number(partner)));
+  const input =
+    pad(number(index, state.live)) + (partner == null ? '' : '–' + pad(number(partner, state.live)));
   show(
     $('device').value + ' · Input ' + input,
     `
@@ -522,7 +519,7 @@ function pick(index) {
   function preview() {
     draft.custom = custom.value.trim();
     const name = $('preview').firstElementChild;
-    name.textContent = title(draft, index, partner);
+    name.textContent = title(draft, index, partner, state.live);
     name.insertAdjacentHTML('afterbegin', icon(draft.preset));
     name.style.color = color(draft.preset);
     $('manual').textContent = custom.hidden ? 'Custom name' : 'Auto name';
@@ -569,7 +566,7 @@ function pick(index) {
   $('manual').onclick = () => {
     if (!custom.hidden) return auto();
     custom.hidden = false;
-    custom.placeholder = title({ ...draft, custom: '' }, index, partner);
+    custom.placeholder = title({ ...draft, custom: '' }, index, partner, state.live);
     custom.focus();
     preview();
   };
@@ -604,7 +601,7 @@ function settings(index) {
   const ch = state.channels[index];
   const stereo = ch.partner != null;
   const adjacent = [index - 1, index + 1].filter(
-    (i) => i < 18 === index < 18 && state.channels[i]?.partner === null,
+    (i) => (state.live || i < 18 === index < 18) && state.channels[i]?.partner === null,
   );
   show(
     channelName(index) + ' · Input Gate',
@@ -822,6 +819,9 @@ function drawProjects() {
     <h2>${projectLabel(project.id)}</h2>
     <p>${escapeText(project.inputs[0])} · ${project.rate / 1000} kHz · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
     <button id="resumeProject"></button><p id="resumeHint"></p>
+    <h3>Markers · ${project.markers?.length ?? 0}</h3>
+    ${(project.markers ?? []).map((ms, i) => `<div class="row">Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('')}
+    <h3>Export layout</h3><div id="archivePairs"></div>
     <h3>Recording periods · ${project.periods.length}</h3>
     ${project.periods.map((p) => `<div class="period"><code>${escapeText(p.path)}</code></div>`).join('')}
     <h3>Takes · ${project.takes.length}</h3>
@@ -901,7 +901,23 @@ function drawProjects() {
     () => state.projectId,
     () => rpc('project.resume', { id: project.id }),
   );
-  if (state.live) return;
+  if (state.live) {
+    for (const [index, ch] of (project.channels ?? []).entries()) {
+      if (ch.partner !== null && ch.partner < index) continue;
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.textContent = title(ch.pairLabel ?? ch.label, index, ch.partner, true);
+      if (!project.incomplete && (ch.partner !== null || project.channels[index + 1]?.partner === null)) {
+        const button = document.createElement('button');
+        const partner = ch.partner === null ? index + 1 : null;
+        button.textContent = partner === null ? 'Split into mono' : 'Link ' + (index + 1) + '–' + (index + 2);
+        button.onclick = () => rpc('layout.set', { id: project.id, index, partner });
+        row.append(button);
+      }
+      $('archivePairs').append(row);
+    }
+    return;
+  }
   $('exportProject').disabled = $('copyProject').disabled = running || project.incomplete;
   $('exportProject').onclick = () => exportDialog(project, false);
   $('copyProject').onclick = () => exportDialog(project, true);

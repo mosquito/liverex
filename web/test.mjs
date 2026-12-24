@@ -443,6 +443,16 @@ test(
     const start = await request(a, 'project.start');
     const project = { id: start.result.projectId };
     assert.ok(project.id);
+    await request(a, 'channel.label', {
+      index: 0,
+      preset: 'Bass',
+      suffix: 'L',
+      custom: 'Bass DI',
+      partner: null,
+    });
+    await request(b, 'channel.set', { index: 0, gate: -68 });
+    await request(a, 'channel.set', { index: 0, arm: false });
+    await request(a, 'marker.add');
     assert.ok((await request(b, 'take.start')).result);
     await request(a, 'stop.lock', { locked: true });
     assert.ok((await request(b, 'take.stop')).error);
@@ -454,6 +464,8 @@ test(
     const state = (await request(c, 'state.get')).result;
     assert.equal(state.projectId, project.id);
     assert.equal(state.stopLocked, true);
+    assert.equal(state.markers.length, 1);
+    assert.equal(state.channels[0].arm, false);
     assert.equal(state.takes[0].end, null);
     for (;;) {
       const [frame, binary] = await once(c, 'message');
@@ -466,7 +478,16 @@ test(
     assert.ok((await request(c, 'take.stop')).result.takes[0].end > 0);
     const archive = (await request(c, 'project.finish', project)).result.archive;
     assert.equal(archive[0].periods.length, 1);
-    assert.ok((await request(c, 'project.resume', project)).result);
+    if (state.channels.length > 1) {
+      const pair = await request(c, 'layout.set', { ...project, index: 0, partner: 1 });
+      assert.equal(pair.result.archive[0].channels[1].arm, true);
+    }
+    const restored = (await request(c, 'project.resume', project)).result;
+    assert.equal(restored.channels[0].label.custom, 'Bass DI');
+    assert.equal(restored.channels[0].gate, -68);
+    assert.equal(restored.channels[0].arm, false);
+    assert.deepEqual(restored.markers, state.markers);
+    if (state.channels.length > 1) assert.equal(restored.channels[0].partner, 1);
     assert.ok((await request(c, 'project.resume', project)).error);
     const finished = (await request(c, 'project.finish', project)).result.archive[0];
     assert.equal(finished.periods.length, 2);
