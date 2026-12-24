@@ -73,8 +73,11 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   }
 
   const configure = (params) => request(15, 'recording.set', params);
-  const zoom = { inputs: ['Zoom R16'], clock: 'Zoom R16', bits: 32 };
+  const zoom = { inputs: ['Zoom R16'], clock: 'Zoom R16', bits: 32, midi: ['din-1', 'virtual-1'] };
   for (const bad of [
+    { midi: ['din-1', 'din-1'] },
+    { midi: ['unknown'] },
+    { midi: null },
     { inputs: [] },
     { inputs: ['Zoom R16', 'Zoom R16'] },
     { clock: 'XR18' },
@@ -88,8 +91,12 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   const frame = await receive(true);
   assert.ok(frame.subarray(0, 18).every((v) => v === 0));
   assert.ok(frame.subarray(18).every((v) => v > 0));
+  assert.deepEqual(
+    (await configure({ inputs: zoom.inputs, clock: zoom.clock, bits: 24 })).result.recording.midi,
+    zoom.midi,
+  );
   for (const bits of [16, 17, 18, 24]) {
-    const config = { inputs: ['XR18', 'Zoom R16'], clock: 'XR18', bits };
+    const config = { inputs: ['XR18', 'Zoom R16'], clock: 'XR18', bits, midi: [] };
     assert.deepEqual((await configure(config)).result.recording, config);
   }
   assert.equal((await request(0, 'stop.lock', { locked: true })).result.stopLocked, true);

@@ -19,9 +19,11 @@
     <main>
       <section class="mixer">
         <div class="bar">
-          <h1>Inputs</h1>
+          <button id="midiView" aria-controls="midiMonitor" aria-expanded="false">MIDI</button>
           <select id="device" aria-label="Audio device"></select>
+          <strong id="midiTitle" hidden>MIDI inputs</strong>
           <span class="spacer"></span>
+          <button id="midiSetup" hidden>Sources</button>
           <button id="prev" aria-label="Previous channels"><i data-icon="left"></i></button>
           <b id="bank"></b>
           <button id="next" aria-label="Next channels"><i data-icon="right"></i></button>
@@ -29,6 +31,7 @@
         <div id="gateSummary" role="status" hidden></div>
         <button id="cancelAll" hidden></button>
         <div id="strips"></div>
+        <div id="midiMonitor" hidden></div>
       </section>
       <aside>
         <section class="tempo">

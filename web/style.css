@@ -916,3 +916,103 @@ dialog::backdrop {
     min-height: 128px;
   }
 }
+#strips[hidden],
+.mixer [hidden] {
+  display: none;
+}
+#recording > #audioSettings,
+#recording > #midiSettings {
+  grid-area: 2 / 1;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+#recording > [hidden] {
+  visibility: hidden;
+}
+#ports {
+  display: grid;
+  gap: 8px;
+}
+#ports button {
+  justify-content: start;
+  padding: 0 14px;
+  min-height: 54px;
+}
+#ports span {
+  margin-left: auto;
+  font-size: 13px;
+}
+#ports button::before {
+  content: '';
+  width: 20px;
+  height: 20px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+#ports [aria-pressed='true']::before {
+  content: '✓';
+}
+#midiView {
+  color: var(--mint);
+}
+#midiMonitor {
+  min-height: 435px;
+  padding: 0 16px;
+  flex: 1;
+}
+.port {
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+.port:last-child {
+  border: 0;
+}
+.port span {
+  color: #b4bdc9;
+  font-size: 13px;
+}
+.port strong {
+  margin-right: 6px;
+}
+.channels {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 5px;
+}
+.channels span {
+  display: grid;
+  place-items: center;
+  height: 36px;
+  border-radius: 6px;
+  background: #292d35;
+  font-weight: 600;
+}
+.channels .active {
+  background: var(--mint);
+  color: var(--bg);
+}
+@media (max-width: 680px) {
+  .channels {
+    grid-template-columns: repeat(8, 1fr);
+  }
+}
+@media (max-width: 400px) {
+  .mixer .bar {
+    padding: 5px;
+    gap: 3px;
+  }
+  #bank {
+    font-size: 12px;
+  }
+  #device {
+    padding: 0 2px;
+    min-width: 0;
+    font-size: 13px;
+  }
+  #midiView {
+    padding: 0 4px;
+    font-size: 13px;
+  }
+}

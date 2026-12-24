@@ -1,4 +1,4 @@
-import { devices } from './recording.mjs';
+import { devices, midiPorts } from './recording.mjs';
 import { presets, suffixes } from './palette.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -59,7 +59,12 @@ const names = [
   'Hall R',
 ];
 const state = {
-  recording: { inputs: devices.map((d) => d.name), clock: devices[0].name, bits: 18 },
+  recording: {
+    inputs: devices.map((d) => d.name),
+    clock: devices[0].name,
+    bits: 18,
+    midi: ['usb-keys', 'usb-pads'],
+  },
   channels: names.map((name, i) => {
     const [preset, suffix = '$NUM'] = name.split(' ');
     return { label: { preset, suffix, custom: '' }, arm: i % 8 !== 3, gate: -54, partner: null };
@@ -77,8 +82,11 @@ function command(method, p) {
     case 'state.get':
       return;
     case 'recording.set': {
-      const { inputs, clock, bits } = p;
+      const { inputs, clock, bits, midi = state.recording.midi } = p;
       if (
+        !Array.isArray(midi) ||
+        new Set(midi).size !== midi.length ||
+        !midi.every((id) => midiPorts.some((port) => port.id === id)) ||
         !Array.isArray(inputs) ||
         !inputs.includes(clock) ||
         new Set(inputs).size !== inputs.length ||
@@ -86,7 +94,7 @@ function command(method, p) {
         !(bits === 32 || (Number.isInteger(bits) && bits >= 16 && bits <= 24))
       )
         throw invalid;
-      state.recording = { inputs, clock, bits };
+      state.recording = { inputs, clock, bits, midi };
       break;
     }
     case 'take.start':
