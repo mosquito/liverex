@@ -38,6 +38,7 @@ function connect() {
   socket.binaryType = 'arraybuffer';
   socket.onopen = () => rpc('state.get');
   socket.onclose = () => {
+    cancelHold();
     $('status').textContent = 'Offline';
     document.body.classList.remove('online');
     setTimeout(connect, 1500);
@@ -56,6 +57,66 @@ function connect() {
   };
 }
 const width = () => (innerWidth < 600 ? 4 : innerWidth < 900 ? 6 : 8);
+let cancelHold = () => {};
+window.addEventListener('blur', () => cancelHold());
+document.addEventListener('visibilitychange', () => cancelHold());
+
+function bindArm(button, index) {
+  const toggle = () => rpc('channel.set', { index, arm: !state.channels[index].arm });
+  let pointer, frame;
+  function cancel() {
+    cancelAnimationFrame(frame);
+    button.style.removeProperty('--progress');
+    pointer = undefined;
+  }
+  function start(input) {
+    cancelHold();
+    cancelHold = cancel;
+    pointer = input;
+    const initial = state.channels[index].arm;
+    const startTime = performance.now();
+    function tick() {
+      if (!button.isConnected || state.channels[index].arm !== initial) return cancel();
+      const progress = (performance.now() - startTime) / 800;
+      if (progress >= 1) {
+        cancel();
+        toggle();
+        return;
+      }
+      button.style.setProperty('--progress', progress * 360 + 'deg');
+      frame = requestAnimationFrame(tick);
+    }
+    tick();
+  }
+  button.title = 'Hold to change ARM';
+  button.oncontextmenu = (e) => e.preventDefault();
+  button.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    button.setPointerCapture(e.pointerId);
+    start(e.pointerId);
+  };
+  button.onpointermove = (e) => {
+    if (pointer !== e.pointerId) return;
+    const r = button.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) cancel();
+  };
+  button.onpointerup =
+    button.onpointercancel =
+    button.onlostpointercapture =
+      (e) => {
+        if (pointer === e.pointerId) cancel();
+      };
+  button.onkeydown = (e) => {
+    if (e.key === 'Escape') cancel();
+    if (e.key !== ' ' && e.key !== 'Enter') return;
+    e.preventDefault();
+    if (!e.repeat) start(e.key);
+  };
+  button.onkeyup = (e) => {
+    if (pointer === e.key) cancel();
+  };
+  button.onblur = cancel;
+}
 function position(depth) {
   // Keep the upper 48 dB on the original scale.
   return Math.min(100, depth <= 48 ? (depth / 60) * 100 : 80 + ((depth - 48) * 20) / 32) + '%';
@@ -91,8 +152,8 @@ function layout() {
       <button class="gate">Gate</button><button class="arm">ARM</button>`;
     el.querySelector('b').textContent = ch.name;
     const arm = el.querySelector('.arm');
-    arm.setAttribute('aria-label', 'Arm ' + ch.name);
-    arm.onclick = () => rpc('channel.set', { index, arm: !state.channels[index].arm });
+    arm.setAttribute('aria-label', 'Hold to toggle ARM for ' + ch.name);
+    bindArm(arm, index);
     const gate = el.querySelector('.gate');
     gate.onclick = el.querySelector('.channel').onclick = () => settings(index);
     $('strips').append(el);
@@ -101,6 +162,7 @@ function layout() {
       arm,
       gate,
       threshold: el.querySelector('.threshold'),
+      track: el.querySelector('.track'),
       cover: el.querySelector('.track div'),
       peak: el.querySelector('.track i'),
       output: el.querySelector('output'),
@@ -119,7 +181,9 @@ function meters(bytes) {
     s.held = Math.min(depth, s.held + 0.35);
     s.peak.style.top = position(s.held);
     s.max = Math.max(s.max, db);
-    s.gate.classList.toggle('open', db >= state.channels[s.index].gate);
+    const open = db >= state.channels[s.index].gate;
+    s.gate.classList.toggle('open', open);
+    s.track.classList.toggle('closed', !open);
   }
 }
 setInterval(() => {
@@ -130,6 +194,7 @@ setInterval(() => {
 }, 500);
 function threshold(s, db) {
   s.threshold.style.top = position(-db);
+  s.track.style.setProperty('--gate', position(-db));
   s.gate.textContent = 'Gate ' + db;
 }
 const rows = () =>
@@ -164,7 +229,7 @@ function settings(index) {
     ch.name,
     `<label>Gate threshold <output id="db">${ch.gate} dBFS</output>
     <input id="threshold" type="range" min="-80" max="0" value="${ch.gate}"></label>
-    <p>The meter shows the input before the gate.</p>`,
+    <p>Gray bars show levels below the threshold. When the gate closes, the recorder writes silence.</p>`,
   );
   $('threshold').oninput = (e) => {
     $('db').value = e.target.value + ' dBFS';
