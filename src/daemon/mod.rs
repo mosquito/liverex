@@ -225,7 +225,7 @@ async fn connection(mut ws: WebSocket, s: Arc<Server>, peer: SocketAddr) {
                     let server = s.clone();
                     let Ok((reply, next)) = tokio::task::spawn_blocking(move || {
                         let mut recorder = server.control.lock().unwrap();
-                        let reply = recorder.rpc(&data);
+                        let reply = recorder.rpc(peer, &data);
                         (reply, server.events.subscribe())
                     }).await else { break "control task failed".to_owned() };
                     ready = true;
@@ -253,6 +253,7 @@ async fn connection(mut ws: WebSocket, s: Arc<Server>, peer: SocketAddr) {
             Err(_) => break "send timeout".to_owned(),
         }
     };
+    let _ = tokio::task::spawn_blocking(move || s.control.lock().unwrap().disconnect(peer)).await;
     eprintln!(
         "{}",
         json!({"event":"ws.close","peer":peer,"ready":ready,"ms":start.elapsed().as_millis(),"reason":reason})

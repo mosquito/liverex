@@ -535,6 +535,12 @@ test(
     assert.equal(idle.click, true);
     assert.equal(idle.projectId, null);
     assert.equal(idle.archive.length, 0);
+    const audition = { ...rhythm, bpm: 151 };
+    const preview = (await request(a, 'metro.preview', audition)).result;
+    assert.equal(preview.preview.bpm, 151);
+    assert.equal(preview.bpm, 132);
+    assert.equal((await request(a, 'metro.cancel')).result.preview, undefined);
+    assert.ok((await request(a, 'metro.preview', { ...rhythm, bpm: 132, beatLevel: -17 })).result.preview);
     assert.ok((await request(a, 'template.save', draft)).result);
     await request(a, 'tempo.set', { click: false, bpm: 111 });
     const updated = (await request(a, 'template.gates', all)).result.channels;
@@ -577,7 +583,11 @@ test(
       initial.close();
     }
     const metro = { ...start.result.metro, signature: '11/16', accents: [0, 3, 7], bpm: 145 };
-    assert.equal((await request(a, 'metro.set', metro)).result.bpm, 145);
+    await request(a, 'tempo.set', { click: true });
+    assert.equal((await request(a, 'metro.preview', metro)).result.preview.bpm, 145);
+    const savedMetro = (await request(a, 'metro.set', metro)).result;
+    assert.equal(savedMetro.bpm, 145);
+    assert.equal(savedMetro.preview, undefined);
     assert.equal((await request(a, 'tempo.set', { click: false })).result.click, false);
     await request(a, 'channel.label', {
       index: 0,

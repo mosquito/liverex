@@ -402,7 +402,9 @@ pub fn run(
             }
             Ok(Ok(line)) if meter.is_some() && line.starts_with("EVENT ") => {
                 if let Some((kind, data)) = line[6..].split_once(' ') {
-                    if kind == "metro" {
+                    if matches!(kind, "metro.mix" | "preview.mix") {
+                        clicks.update(&serde_json::from_str(data)?)?;
+                    } else if matches!(kind, "metro" | "preview") {
                         drop(output.take());
                         match crate::click::start(
                             &mut clicks,
@@ -425,7 +427,9 @@ pub fn run(
                             aux.configure(data)?;
                         }
                     }
-                    project.event(kind, data)?;
+                    if !matches!(kind, "preview" | "preview.mix") {
+                        project.event(if kind == "metro.mix" { "metro" } else { kind }, data)?;
+                    }
                     report!("EVENT {}", project.frame());
                 }
             }

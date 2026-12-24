@@ -129,6 +129,7 @@ function openSocket(firstAttempt) {
     clearTimeout(timeout);
     client.onopen = client.onclose = client.onmessage = null;
     socket = undefined;
+    if ($('metroForm')) $('panel').close();
     ejectRequest = null;
     client.close();
     if (firstAttempt && stage === 'WebSocket failed') {
@@ -636,6 +637,7 @@ function render() {
     (state.click ? 'Stop' : state.live && !state.canPlay ? 'Visual only' : 'Start');
 }
 function show(title, html) {
+  if ($('metroForm') && $('panel').open) $('panel').close();
   $('title').textContent = title;
   $('content').innerHTML = html;
   $('panel').showModal();
@@ -1644,6 +1646,7 @@ function sliders() {
   for (const input of document.querySelectorAll('#content [data-unit]'))
     input.oninput = () => ($(input.id + 'Value').value = input.value + ' ' + input.dataset.unit);
 }
+let moveHead;
 function drawClickPreview() {
   const canvas = $('clickPreview');
   if (!$('panel').open || !$('metroForm')) return;
@@ -1657,8 +1660,23 @@ function drawClickPreview() {
   const height = (canvas.height = Math.round(canvas.clientHeight * scale));
   canvas.setAttribute('aria-label', `Two bars of ${signature}, ${steps} steps per beat`);
   const ctx = canvas.getContext('2d');
-  const slot = (width / 2 - 36 * scale) / count;
-  const bar = Math.max(1, Math.floor(Math.min(14 * scale, slot * 0.65)));
+  const space = width / 2 - 36 * scale;
+  const bar = Math.max(1, Math.floor(Math.min(14 * scale, (space / count) * 0.65)));
+  const slot = (space - bar / 2) / count;
+  const center = (measure, step) =>
+    (measure * width) / 2 + (measure ? 30 : 6) * scale + bar / 2 + step * slot;
+  const head = $('clickHead');
+  head.hidden = !state.click;
+  moveHead = (position) => {
+    head.hidden = !state.click;
+    if (head.hidden) return;
+    const phase = Math.max(0, position) % (2 * beats.length);
+    const x = center(Number(phase >= beats.length), (phase % beats.length) * steps) / scale;
+    head.style.transform = 'translateX(' + x + 'px)';
+    const view = canvas.parentElement;
+    if (x < view.scrollLeft || x >= view.scrollLeft + view.clientWidth)
+      view.scrollLeft = Math.max(0, x - 6);
+  };
   const levels = ['accentLevel', 'beatLevel', 'subLevel'].map((id) => {
     const db = +$('clickLevel').value + +$(id).value;
     return {
@@ -1679,7 +1697,7 @@ function drawClickPreview() {
     for (let i = 0; i < count; i++) {
       const beat = beats[Math.floor(i / steps)];
       const level = levels[i % steps ? 2 : beat.getAttribute('aria-pressed') === 'true' ? 0 : 1];
-      const x = (measure * width) / 2 + (measure ? 30 : 6) * scale + (i + 0.5) * slot;
+      const x = center(measure, i);
       ctx.fillStyle = level.color;
       ctx.fillRect(Math.round(x - bar / 2), height - 5 * scale - level.height, bar, level.height);
     }
@@ -1735,7 +1753,10 @@ $('meterConfig').onclick = () => {
   };
   $('tapDraft').onclick = (e) => {
     const value = tapTempo(draftTaps, e.timeStamp);
-    if (value) bpm.value = Math.max(40, Math.min(240, value));
+    if (value) {
+      bpm.value = Math.max(40, Math.min(240, value));
+      preview();
+    }
     $('tapDraft').textContent = value ? 'Tap tempo · ' + bpm.value + ' BPM' : 'Tap again';
   };
   $('cancelMetro').onclick = () => $('panel').close();
@@ -1794,11 +1815,9 @@ $('meterConfig').onclick = () => {
   $('output').onchange = () => drawOutputs(pair);
   beats();
   drawOutputs(pair);
-  $('applyMetro').onclick = () => {
-    if (!bpm.reportValidity()) return;
-    if (+bpm.value !== initialBpm) taps.length = 0;
-    rpc('metro.set', {
-      bpm: +bpm.value === initialBpm ? undefined : +bpm.value,
+  function settings() {
+    return {
+      bpm: +bpm.value,
       signature: $('signature').value,
       accents: [...$('accents').children].flatMap((b, i) =>
         b.getAttribute('aria-pressed') === 'true' ? [i] : [],
@@ -1811,15 +1830,43 @@ $('meterConfig').onclick = () => {
       output: $('output').value,
       first: +output.value,
       pair,
-    });
+    };
+  }
+  let pending, audition = false;
+  function preview() {
+    if (!state.click || pending) return;
+    pending = setTimeout(() => {
+      pending = null;
+      if (!$('panel').open || !$('metroForm') || !state.click || !bpm.checkValidity()) return;
+      audition = true;
+      rpc('metro.preview', settings());
+    }, 75);
+  }
+  $('metroForm').addEventListener('input', preview);
+  $('metroForm').onclick = (e) => {
+    if (e.target.closest('button:not(#tapDraft)')) preview();
+  };
+  $('panel').addEventListener('close', () => {
+    clearTimeout(pending);
+    moveHead = null;
+    $('clickHead').hidden = true;
+    if (audition) rpc('metro.cancel');
+  }, { once: true });
+  $('applyMetro').onclick = () => {
+    if (!bpm.reportValidity()) return;
+    if (+bpm.value !== initialBpm) taps.length = 0;
+    rpc('metro.set', settings());
+    audition = false;
     $('panel').close();
   };
 };
 function showBeat(now) {
-  const { metro: m, bpm, click, beatOrigin } = state;
+  const { click, beatOrigin } = state;
+  const { metro: m, bpm } = state.preview ?? state;
   const count = parseInt(m.signature);
   const beatMs = (60000 / bpm) * (4 / Number(m.signature.split('/')[1]));
   const position = (now - beatOrigin) / beatMs;
+  moveHead?.(position);
   const beat = Math.floor(position);
   const lead = m.countIn * count - beat;
   $('meterValue').textContent = click && lead > 0 ? 'In ' + lead : m.signature;

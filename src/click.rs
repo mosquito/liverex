@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::{
     io::Write,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
 };
@@ -35,6 +35,7 @@ const KEYS: [&str; 3] = ["accent", "beat", "sub"];
 #[derive(Default)]
 pub struct Samples {
     pub failed: Arc<AtomicBool>,
+    mix: Arc<Mutex<Mix>>,
     rate: u32,
     clips: Arc<Vec<Vec<f32>>>,
 }
@@ -67,7 +68,52 @@ fn resample(mut input: Vec<f32>, from: u32, to: u32) -> Result<Vec<f32>> {
     Ok(output)
 }
 
+#[derive(Default)]
+struct Mix {
+    gains: [f32; 3],
+    pattern: Vec<usize>,
+}
+
 impl Samples {
+    pub fn update(&self, v: &Value) -> Result<()> {
+        let m = &v["metro"];
+        let beats = m["signature"]
+            .as_str()
+            .and_then(|s| s.split_once('/'))
+            .context("Missing meter")?
+            .0
+            .parse::<usize>()?;
+        let division = m["division"].as_u64().context("Missing division")? as usize;
+        ensure!(
+            (1..=32).contains(&beats) && (1..=4).contains(&division),
+            "Invalid meter"
+        );
+        let gains = KEYS.map(|key| {
+            10f32.powf(
+                (m["level"].as_f64().unwrap_or(-60.)
+                    + m[format!("{key}Level")].as_f64().unwrap_or(-60.)) as f32
+                    / 20.,
+            )
+        });
+        let pattern: Vec<usize> = (0..beats * division)
+            .map(|i| {
+                if i % division != 0 {
+                    2
+                } else if m["accents"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|b| b == (i / division)))
+                {
+                    0
+                } else {
+                    1
+                }
+            })
+            .collect();
+
+        *self.mix.lock().unwrap() = Mix { gains, pattern };
+        Ok(())
+    }
+
     fn load(&mut self, rate: u32) -> Result<Arc<Vec<Vec<f32>>>> {
         if self.rate != rate {
             let dir = std::env::var("LIVEREX_SAMPLES").unwrap_or_else(|_| "samples".into());
@@ -118,13 +164,6 @@ pub fn start(
     let width = if m["pair"] == true { 2 } else { 1 };
     ensure!(first > 0 && first + width <= n + 1, "Invalid output");
     let samples = cache.load(rate)?;
-    let gains = KEYS.map(|key| {
-        10f32.powf(
-            (m["level"].as_f64().unwrap_or(-60.)
-                + m[format!("{key}Level")].as_f64().unwrap_or(-60.)) as f32
-                / 20.,
-        )
-    });
     let (beats, unit) = m["signature"]
         .as_str()
         .and_then(|s| s.split_once('/'))
@@ -139,31 +178,22 @@ pub fn start(
         "Invalid tempo"
     );
     let period = step_frames(rate, bpm, unit, division);
-    let pattern: Vec<usize> = (0..beats * division)
-        .map(|i| {
-            if i % division != 0 {
-                2
-            } else if m["accents"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|b| b == (i / division)))
-            {
-                0
-            } else {
-                1
-            }
-        })
-        .collect();
+    cache.mix = Arc::default();
+    cache.update(&v)?;
+    let mix = cache.mix.clone();
+    let initial = mix.lock().unwrap();
     let mut player = Player {
         period,
-        pattern,
+        pattern: initial.pattern.clone(),
         pending: vec![0.; samples.iter().map(Vec::len).max().unwrap()],
         samples,
-        gains,
+        gains: initial.gains,
         cursor: 0,
         pos: 0,
         step: 0,
         route: first - 1..first - 1 + width,
     };
+    drop(initial);
     let idle = capture.is_none();
     let failed = cache.failed.clone();
     failed.store(false, Relaxed);
@@ -172,6 +202,10 @@ pub fn start(
             d.build_output_stream(
                 cfg.config(),
                 move |out: &mut [$sample], _| {
+                    if let Ok(current) = mix.try_lock() {
+                        player.gains = current.gains;
+                        player.pattern.copy_from_slice(&current.pattern);
+                    }
                     let target = if let Some((clock, clock_rate, origin)) = &capture {
                         let frames = clock.load(Relaxed).saturating_sub(*origin);
                         (frames as f64 * rate as f64 / *clock_rate as f64).round() as usize

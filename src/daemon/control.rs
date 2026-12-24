@@ -117,6 +117,7 @@ pub struct Recorder {
     cap: Option<Capture>,
     idle_output: Option<cpal::Stream>,
     clicks: crate::click::Samples,
+    preview_owner: Option<SocketAddr>,
     idle_start: Instant,
     tick: Instant,
     job: Option<export::Job>,
@@ -220,6 +221,7 @@ impl Recorder {
             cap: None,
             idle_output: None,
             clicks: Default::default(),
+            preview_owner: None,
             idle_start: Instant::now(),
             tick: Instant::now(),
             job: None,
@@ -539,6 +541,7 @@ impl Recorder {
         for key in ["ms", "used", "beatOrigin"] {
             self.s[key] = 0.into()
         }
+        self.clear_preview();
         self.s["projectId"] = V::Null;
         self.parts = self.default_layout()?;
         self.restore_tempo();
@@ -616,6 +619,7 @@ impl Recorder {
             .store(cap.base.1 * num(&p["rate"]) / 1000, Relaxed);
         let continue_click =
             self.s["click"] == true && tempo["metro"] == self.s["metro"] && project.is_none();
+        self.clear_preview();
         self.idle_output.take();
         self.s["click"] = false.into();
         self.cap = Some(cap);
@@ -661,12 +665,49 @@ impl Recorder {
         ));
         Ok(())
     }
-    fn set_tempo(&mut self, method: &str, p: &V) -> Result<()> {
-        let tempo = settings::tempo(&self.s, &self.outputs, method, p)?;
+    fn clear_preview(&mut self) {
+        self.preview_owner = None;
+        self.s.as_object_mut().unwrap().remove("preview");
+    }
+    pub fn disconnect(&mut self, peer: SocketAddr) {
+        if self.preview_owner == Some(peer) {
+            if let Err(e) = self.cancel_preview(peer) {
+                eprintln!("Cannot restore metronome: {e}");
+            }
+            self.update_time();
+            notify(&self.bus, "state.changed", &self.s);
+        }
+    }
+    fn cancel_preview(&mut self, peer: SocketAddr) -> Result<()> {
+        if self.preview_owner == Some(peer) {
+            let tempo = settings::tempo(&self.s, &self.outputs, "tempo.set", &json!({}))?;
+            let result = self.play_tempo(&tempo, true);
+            self.clear_preview();
+            result?;
+        }
+        Ok(())
+    }
+    fn play_tempo(&mut self, tempo: &V, preview: bool) -> Result<()> {
+        let current = self.s.get("preview").unwrap_or(&self.s);
+        let mix_only = self.s["click"] == true
+            && tempo["click"] == true
+            && current["bpm"] == tempo["bpm"]
+            && ["signature", "division", "output", "first", "pair"]
+                .iter()
+                .all(|k| current["metro"][k] == tempo["metro"][k]);
+        let kind = if preview { "preview" } else { "metro" };
+
         if let Some(cap) = &mut self.cap {
-            let frame = cap.send(&format!("EVENT metro {tempo}"))?;
+            if mix_only {
+                cap.send(&format!("EVENT {kind}.mix {tempo}"))?;
+                return Ok(());
+            }
+            let frame = cap.send(&format!("EVENT {kind} {tempo}"))?;
             self.s["beatOrigin"] = self.ms(frame).into();
         } else {
+            if mix_only && self.idle_output.is_some() {
+                return self.clicks.update(tempo);
+            }
             self.idle_output.take();
             self.idle_output = match crate::click::start(&mut self.clicks, &tempo.to_string(), None)
             {
@@ -681,6 +722,12 @@ impl Recorder {
             self.idle_start = Instant::now();
             self.s["beatOrigin"] = 0.into();
         }
+        Ok(())
+    }
+    fn set_tempo(&mut self, method: &str, p: &V) -> Result<()> {
+        let tempo = settings::tempo(&self.s, &self.outputs, method, p)?;
+        self.play_tempo(&tempo, false)?;
+        self.clear_preview();
         if self.s["fault"] == "CLICK_ERROR" && tempo["click"] == true {
             self.s["fault"] = "".into();
         }
@@ -689,9 +736,19 @@ impl Recorder {
         }
         Ok(())
     }
-    fn handle(&mut self, method: &str, p: &V) -> Result<()> {
+    fn handle(&mut self, peer: SocketAddr, method: &str, p: &V) -> Result<()> {
         match method {
             "state.get" => return self.storage(),
+            "metro.preview" => {
+                if self.s["click"] == true {
+                    let tempo = settings::tempo(&self.s, &self.outputs, "metro.set", p)?;
+                    self.play_tempo(&tempo, true)?;
+                    self.preview_owner = Some(peer);
+                    self.s["preview"] = json!({"bpm":tempo["bpm"],"metro":tempo["metro"]});
+                }
+                return Ok(());
+            }
+            "metro.cancel" => return self.cancel_preview(peer),
             "tempo.set" | "metro.set" => return self.set_tempo(method, p),
             "template.gates" => return self.edit_draft(method, p),
             "template.label" => return self.edit_draft("channel.label", p),
@@ -902,7 +959,7 @@ impl Recorder {
         }
         Ok(())
     }
-    pub fn rpc(&mut self, body: &str) -> Option<V> {
+    pub fn rpc(&mut self, peer: SocketAddr, body: &str) -> Option<V> {
         let error = |id: &V, code: i32, message: &str| {
             Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
         };
@@ -922,7 +979,10 @@ impl Recorder {
         if !p.is_object() {
             return error(id, -32602, "Invalid parameters");
         }
-        if let Err(e) = self.handle(method, p) {
+        if let Err(e) = self.handle(peer, method, p) {
+            if matches!(method, "metro.set" | "metro.preview") {
+                self.disconnect(peer);
+            }
             eprintln!("{method} {e}");
             return req.get("id").and_then(|id| {
                 error(

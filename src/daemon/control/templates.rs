@@ -90,8 +90,9 @@ pub(super) fn assemble(banks: &[V], layout: &V, existing: &[V]) -> Result<V> {
 
 impl Recorder {
     pub(super) fn restore_tempo(&mut self) {
-        let saved = &self.parts["$tempo"];
-        if saved.is_object() {
+        if self.parts["$tempo"].is_object() {
+            self.clear_preview();
+            let saved = &self.parts["$tempo"];
             self.idle_output.take();
             self.s["click"] = false.into();
             for key in ["bpm", "metro"] {

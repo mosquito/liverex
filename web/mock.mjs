@@ -515,14 +515,24 @@ function command(method, p) {
     case 'gates.set':
       updateChannels(state.channels, method, p, (a, b) => a < 18 === b < 18);
       break;
+    case 'metro.cancel':
+      delete state.preview;
+      break;
+    case 'metro.preview':
     case 'metro.set': {
       if (state.offline.includes(p.output)) throw invalid;
       const next = metroSettings(p, outputs);
+      if (method === 'metro.preview') {
+        if (state.click) state.preview = { metro: next, bpm: p.bpm };
+        break;
+      }
+      delete state.preview;
       if (p.bpm !== undefined) setBpm(p.bpm);
       state.metro = next;
       break;
     }
     case 'tempo.set':
+      delete state.preview;
       if (p.bpm !== undefined) setBpm(p.bpm);
       else if (typeof p.click === 'boolean') {
         if (!state.click && p.click) state.beatOrigin = Date.now();
