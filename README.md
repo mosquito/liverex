@@ -96,8 +96,12 @@ A new project can start with a subset of the devices. Add a missing device
 in **Settings** to load its channels from the project template. If you
 replace a template, it keeps the settings for absent devices. Load older
 templates manually in the original device order and save a new template.
-Templates do not change
-REC or gate settings. Resume uses the layout saved in the project.
+Select **Gate** on a channel to set its threshold, attack, hold, release,
+hysteresis and pre-roll. Templates save these settings for each device.
+For inputs linked after capture, the template uses the left input gate.
+During capture, hold **Apply** to change the layout and gates. A closed
+gate writes silence. Templates keep the current REC settings.
+Resume uses the layout saved in the project.
 The recorder stores templates in `.layouts.sqlite3` in the recordings directory.
 
 In Projects, select an archive to change the stereo layout or export.

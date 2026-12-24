@@ -604,6 +604,11 @@ impl Recorder {
         match method {
             "state.get" => return self.storage(),
             "template.label" => return self.edit_draft("channel.label", p),
+            "template.gate" => {
+                return self.edit_draft("channel.set", &json!({
+                    "index":p["index"], "device":p["device"], "gate":p["gate"], "dynamics":p["dynamics"]
+                }));
+            }
             "template.link" => {
                 return self.edit_draft(
                     "channel.set",

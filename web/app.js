@@ -410,9 +410,12 @@ function layout(anchor) {
       link.onclick = () => rpc('template.link', {
         index, partner: stereo ? null : index + 1, device: state.banks.find((b) => b.offset === offset).id,
       });
-      el.append(link);
+      const gate = document.createElement('button');
+      gate.className = 'draftGate';
+      gate.onclick = () => settings(index);
+      el.append(gate, link);
       $('strips').append(el);
-      strips.push({ index, channel, tracks: [] });
+      strips.push({ index, channel, gate, tracks: [] });
       if (stereo) n++;
       continue;
     }
@@ -580,6 +583,10 @@ function meters(bytes) {
   }
 }
 function threshold(s, db) {
+  if (!s.threshold) {
+    s.gate.textContent = 'Gate ' + db + ' dBFS';
+    return;
+  }
   s.threshold.style.top = position(-db);
   for (const t of s.tracks) t.track.style.setProperty('--gate', position(-db));
   s.gate.querySelector('span').textContent = db + ' dBFS';
@@ -598,12 +605,12 @@ function render() {
     s.channel.style.setProperty('--accent', color(preset));
     s.channel.querySelector('b').textContent = name;
     s.channel.title = state.live ? name : 'Edit icon and name for ' + name;
+    threshold(s, calibration?.gates?.[s.index] ?? state.channels[s.index].gate);
     if (!s.arm) continue;
     s.arm.setAttribute('aria-label', 'Hold to toggle REC for ' + name);
     s.arm.setAttribute('aria-pressed', state.channels[s.index].arm);
     s.gate.disabled =
       state.offline.includes($('device').value) || (!!calibration && calibration.index == null);
-    threshold(s, calibration?.gates?.[s.index] ?? state.channels[s.index].gate);
   }
   const active = state.takes.at(-1)?.end === null;
   drawProjects();
@@ -772,16 +779,32 @@ function settings(index) {
     <details id="dynamics"><summary>Advanced gate settings</summary>
       <div class="controls">${gateControls.map(([key, label, min, max]) => slider(key, label, min, max, ch.dynamics[key], key === 'hysteresis' ? 'dB' : 'ms')).join('')}</div>
     </details>
-    <h3>Stereo Link</h3><div id="links"></div>`,
+    ${editing() ? '' : '<h3>Stereo Link</h3><div id="links"></div>'}`,
   );
   sliders();
+  const draft = editing();
+  const device = state.banks?.find((b) => b.name === $('device').value)?.id;
+  const setGate = (params) => rpc(draft ? 'template.gate' : 'channel.set', { index, ...params, device });
+  if (draft) $('dynamics').open = true;
   function sendDynamics() {
     const dynamics = { enabled: true };
     for (const [key] of gateControls) dynamics[key] = +$(key).value;
-    rpc('channel.set', { index, dynamics });
+    setGate({ dynamics });
   }
   $('dynamics').onchange = sendDynamics;
   syncGate();
+  $('threshold').oninput = () => {
+    const value = $('threshold').value;
+    $('db').value = value + ' dBFS';
+    $('inputMeter').style.setProperty('--limit', gatePosition(+value));
+    const strip = strips.find((s) => s.index === index);
+    if (strip) threshold(strip, +value);
+  };
+  $('threshold').onchange = (e) => {
+    $('gateResult').textContent = '';
+    setGate({ gate: +e.target.value });
+  };
+  if (draft) return;
   const links = $('links');
   for (const partner of stereo ? [null] : adjacent) {
     const button = document.createElement('button');
@@ -810,17 +833,6 @@ function settings(index) {
     render();
   });
   $('cancelGate').onclick = () => finishAuto();
-  $('threshold').oninput = () => {
-    const value = $('threshold').value;
-    $('db').value = value + ' dBFS';
-    $('inputMeter').style.setProperty('--limit', gatePosition(+value));
-    const strip = strips.find((s) => s.index === index);
-    if (strip) threshold(strip, +value);
-  };
-  $('threshold').onchange = (e) => {
-    $('gateResult').textContent = '';
-    rpc('channel.set', { index, gate: +e.target.value });
-  };
 }
 $('close').onclick = () => $('panel').close();
 function drawMidi() {
@@ -918,7 +930,7 @@ function templates(project) {
   show('Channel templates', `
     <div class="controls" id="templates">
       <strong>${escapeText(project.banks.map((b) => b.name + ' · ' + b.count).join(' + '))}</strong>
-      <p>Save names, icons and stereo links for all inputs. REC and gate settings stay with the project.</p>
+      <p>Templates save names, icons, stereo links and all input gate settings. REC stays with the project.</p>
       <form class="controls" id="saveLayout">
         <input id="templateName" placeholder="Template name" aria-label="Template name" maxlength="40" required>
         <label class="switch">Use by default for new projects<input type="checkbox" id="makeDefault"></label>
@@ -927,7 +939,7 @@ function templates(project) {
       <div class="controls" id="savedLayouts">
         <strong>Saved templates</strong>
         <select id="templateList" aria-label="Saved templates"></select>
-        <button id="applyLayout">${id ? 'Apply to this project' : 'Load template'}</button>
+        <button id="applyLayout">${project.projectId ? 'Hold to apply layout and gates' : id ? 'Apply to this project' : 'Load template'}</button>
         <div class="projectActions"><button id="replaceLayout">Hold to replace</button><button id="deleteLayout">Hold to delete</button></div>
       </div>
     </div>`);
@@ -952,7 +964,8 @@ function templates(project) {
   input.oninput = () => input.setCustomValidity('');
   list.onchange = () => { $('replaceLayout').disabled = !!list.selectedOptions[0]?.dataset.legacy; };
   list.onchange();
-  $('applyLayout').onclick = () => send('apply', list.value);
+  if (project.projectId) bindHold($('applyLayout'), () => list.value, (name) => send('apply', name));
+  else $('applyLayout').onclick = () => send('apply', list.value);
   bindHold($('replaceLayout'), () => list.value, (name) => send('save', name, { replace: true }));
   bindHold($('deleteLayout'), () => list.value, (name) => send('delete', name));
 }

@@ -485,12 +485,25 @@ test(
       return socket;
     }
     let id = 0;
-    async function request(socket, method, params) {
-      socket.send(JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }));
-      for (;;) {
-        const [data, binary] = await once(socket, 'message');
-        if (!binary && JSON.parse(data).id === id) return JSON.parse(data);
-      }
+    function request(socket, method, params) {
+      const requestId = ++id;
+      return new Promise((resolve, reject) => {
+        // A meter frame and the reply can arrive in the same read.
+        function receive(data, binary) {
+          if (binary) return;
+          const message = JSON.parse(data);
+          if (message.id !== requestId) return;
+          clearTimeout(timer);
+          socket.off('message', receive);
+          resolve(message);
+        }
+        const timer = setTimeout(() => {
+          socket.off('message', receive);
+          reject(new Error('No reply for ' + method));
+        }, 8000);
+        socket.on('message', receive);
+        socket.send(JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }));
+      });
     }
     const a = await connect(),
       b = await connect();
@@ -508,7 +521,18 @@ test(
       const pair = { device, index: 0, partner: 1 };
       assert.equal((await request(a, 'template.link', pair)).result.channels[1].partner, 0);
     }
+    const gate = { device, index: 0, gate: -54 };
+    const dynamics = { enabled: true, attack: 8, hold: 190, release: 345, hysteresis: 7, preRoll: 60 };
+    assert.ok((await request(a, 'template.gate', { ...gate, gate: 1 })).error);
+    assert.ok((await request(a, 'template.gate', gate)).result);
+    assert.ok((await request(a, 'template.gate', { device, index: 0, dynamics })).result);
     assert.ok((await request(a, 'template.save', draft)).result);
+    await request(a, 'template.gate', { ...gate, gate: -100 });
+    const loaded = (await request(a, 'template.apply', draft)).result.channels;
+    for (const ch of loaded.slice(0, Math.min(2, settings.result.banks[0].count))) {
+      assert.equal(ch.gate, -54);
+      assert.deepEqual(ch.dynamics, dynamics);
+    }
     assert.ok((await request(a, 'template.delete', draft)).result);
     const start = await request(a, 'project.start');
     const project = { id: start.result.projectId };
@@ -543,7 +567,14 @@ test(
       custom: 'Bass DI',
       partner: null,
     });
+    assert.ok((await request(b, 'template.gate', gate)).error);
     await request(b, 'channel.set', { index: 0, gate: -68 });
+    await request(b, 'channel.set', { index: 0, dynamics });
+    if (secondary.length) {
+      const index = start.result.banks[1].offset;
+      await request(b, 'channel.set', { index, gate: -71 });
+      await request(b, 'channel.set', { index, dynamics });
+    }
     await request(a, 'channel.set', { index: 0, arm: false });
     await request(a, 'marker.add');
     assert.ok((await request(b, 'take.start')).error);
@@ -731,7 +762,8 @@ test(
     const fresh = nextProject.result;
     assert.equal(fresh.channels[0].label.custom, 'Bass DI');
     assert.equal(fresh.channels[0].arm, true);
-    assert.equal(fresh.channels[0].gate, -100);
+    assert.equal(fresh.channels[0].gate, -68);
+    assert.deepEqual(fresh.channels[0].dynamics, dynamics);
     if (state.banks[0].count > 1) {
       assert.equal(fresh.channels[0].partner, 1);
       await request(c, 'channel.set', { index: 0, partner: null });
@@ -742,12 +774,16 @@ test(
       await request(c, 'channel.label', { ...label, custom: 'Live' });
       const added = (await request(c, 'recording.set', { device, secondary, bits: 24, projectId })).result;
       assert.equal(added.channels[0].label.custom, 'Live');
-      assert.equal(added.channels[added.banks[1].offset].label.custom, 'Late');
+      const late = added.channels[added.banks[1].offset];
+      assert.equal(late.label.custom, 'Late');
+      assert.equal(late.gate, -71);
+      assert.deepEqual(late.dynamics, dynamics);
     }
     const activeLayout = { ...layout, id: fresh.projectId };
     await request(c, 'channel.set', { index: 0, gate: -63 });
     const applied = (await request(c, 'template.apply', activeLayout)).result;
-    assert.equal(applied.channels[0].gate, -63);
+    assert.equal(applied.channels[0].gate, -68);
+    assert.deepEqual(applied.channels[0].dynamics, dynamics);
     assert.equal(applied.channels[0].partner, fresh.channels[0].partner);
     assert.ok((await request(c, 'template.save', { ...activeLayout, replace: true })).result);
     assert.ok((await request(c, 'take.stop')).result);

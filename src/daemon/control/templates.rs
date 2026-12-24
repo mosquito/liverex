@@ -9,7 +9,7 @@ fn shape(project: &V) -> String {
         .join("+")
 }
 
-fn parts(banks: &[V], channels: &[V]) -> Result<V> {
+fn parts(banks: &[V], channels: &[V], include_gate: bool) -> Result<V> {
     ensure!(!channels.is_empty(), "No channels");
     let mut result = json!({});
     for bank in banks {
@@ -30,6 +30,15 @@ fn parts(banks: &[V], channels: &[V]) -> Result<V> {
                 if let Some(label) = ch.get("pairLabel") {
                     item["pairLabel"] = label.clone();
                 }
+            }
+            if include_gate {
+                // A pair formed after capture can have two different gate settings.
+                let left = item["partner"]
+                    .as_u64()
+                    .map_or(local.len(), |i| local.len().min(i as usize));
+                let source = &channels[start + left];
+                item["gate"] = source["gate"].clone();
+                item["dynamics"] = source["dynamics"].clone();
             }
             local.push(item);
         }
@@ -52,6 +61,10 @@ pub(super) fn assemble(banks: &[V], layout: &V, existing: &[V]) -> Result<V> {
                 if local.len() == count {
                     let item = &local[i];
                     ch["label"] = item["label"].clone();
+                    if let Some(gate) = item.get("gate") {
+                        ch["gate"] = gate.clone();
+                        ch["dynamics"] = item["dynamics"].clone();
+                    }
                     if let Some(j) = item["partner"].as_u64() {
                         ensure!(
                             i.abs_diff(j as usize) == 1
@@ -124,7 +137,7 @@ impl Recorder {
             "Check the audio inputs"
         );
         let channels = settings::channels(&self.s, method, p)?;
-        let changes = parts(array(&self.s["banks"]), array(&channels))?;
+        let changes = parts(array(&self.s["banks"]), array(&channels), true)?;
         self.parts
             .as_object_mut()
             .context("Invalid template")?
@@ -171,7 +184,7 @@ impl Recorder {
         );
         match method {
             "template.save" => {
-                let data = parts(banks, array(&project["channels"]))?.to_string();
+                let data = parts(banks, array(&project["channels"]), true)?.to_string();
                 let tx = self.templates.transaction()?;
                 let changed = if p["replace"] == true {
                     tx.execute(
@@ -227,7 +240,7 @@ impl Recorder {
                     .context("Unknown template")?;
                 let saved: V = serde_json::from_str(&data)?;
                 let layout = if legacy {
-                    parts(banks, array(&saved))?
+                    parts(banks, array(&saved), false)?
                 } else {
                     saved
                 };
@@ -242,22 +255,28 @@ impl Recorder {
                 for bank in banks {
                     let start = num(&bank["offset"]) as usize;
                     let count = num(&bank["count"]) as usize;
-                    if array(&layout[endpoint(string(&bank["id"])?)]).len() != count {
-                        channels[start..start + count]
-                            .clone_from_slice(&current[start..start + count]);
-                    }
-                }
-                for (ch, old) in channels.iter_mut().zip(current) {
-                    for key in ["arm", "gate", "dynamics"] {
-                        ch[key] = old[key].clone();
+                    let local = array(&layout[endpoint(string(&bank["id"])?)]);
+                    for i in 0..count {
+                        let ch = &mut channels[start + i];
+                        let old = &current[start + i];
+                        if local.len() != count {
+                            *ch = old.clone();
+                            continue;
+                        }
+                        ch["arm"] = old["arm"].clone();
+                        if local[i].get("gate").is_none() {
+                            ch["gate"] = old["gate"].clone();
+                            ch["dynamics"] = old["dynamics"].clone();
+                        }
                     }
                 }
                 let id = string(&p["id"])?;
                 if self.s["projectId"] == id {
-                    let changed = channels
-                        .iter()
-                        .zip(current)
-                        .any(|(a, b)| a["partner"] != b["partner"]);
+                    let changed = channels.iter().zip(current).any(|(a, b)| {
+                        ["partner", "gate", "dynamics"]
+                            .iter()
+                            .any(|k| a[*k] != b[*k])
+                    });
                     let kind = if changed {
                         "channel.set"
                     } else {
@@ -297,7 +316,7 @@ fn links_follow_the_device() -> Result<()> {
     channels[2]["partner"] = json!(3);
     channels[3]["partner"] = json!(2);
     channels[2]["pairLabel"] = json!({"custom":"Keys"});
-    let layout = parts(&banks, array(&channels))?;
+    let layout = parts(&banks, array(&channels), true)?;
     let swapped = assemble(&[b.clone(), a.clone()], &layout, &[])?;
     assert_eq!(swapped[0]["pairLabel"]["custom"], "Keys");
     assert_eq!(swapped[1]["partner"], 0);

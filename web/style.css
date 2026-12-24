@@ -1916,7 +1916,16 @@ body:not(.editing) #templateBar,
 .editing .channel {
   height: 100px;
 }
-.editing article > button:last-child {
+.editing :is(#inputMeter, #autoGate, #autoAll, .gate-message) {
+  display: none;
+}
+.editing .draftGate {
+  color: #ffbf78;
+  font-size: 13px;
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+.editing article > button:not(.channel) {
   width: 100%;
 }
 #templateBar {
