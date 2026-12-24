@@ -148,7 +148,7 @@ function layout() {
     const el = document.createElement('article');
     el.style.setProperty('--accent', color);
     el.innerHTML = `<button class="channel"><small>${pad(n + 1)}</small>${icon(glyph)}<b></b></button>
-      <output>−∞</output><div class="meter"><div class="track"><div></div><i></i></div>
+      <div class="meter"><div class="track"><div></div><i></i></div>
       <i class="threshold"></i>
       <div class="scale">${[0, 6, 12, 24, 36, 48, 64, 80].map((v) => `<span style="top:${position(v)}">${v ? '−' + v : 0}</span>`).join('')}</div></div>
       <button class="gate">Gate</button><button class="arm">ARM</button>`;
@@ -172,33 +172,32 @@ function layout() {
       track: el.querySelector('.track'),
       cover: el.querySelector('.track div'),
       peak: el.querySelector('.track i'),
-      output: el.querySelector('output'),
       held: 80,
-      max: -Infinity,
     });
   }
 }
+const levelDb = (v) => (v ? ((v - 255) * 96) / 254 : -Infinity);
+const gatePosition = (db) => Math.max(0, 100 + db * 1.25) + '%';
 function meters(bytes) {
   if (bytes.length !== state?.channels.length) return;
+  const input = $('panel').open && $('inputMeter');
+  if (input) {
+    const db = levelDb(bytes[input.dataset.channel]);
+    input.style.setProperty('--level', gatePosition(db));
+  }
   for (const s of strips) {
-    const v = bytes[s.index];
-    const db = v ? ((v - 255) * 96) / 254 : -Infinity;
+    const db = levelDb(bytes[s.index]);
     const depth = Math.min(80, -db);
     s.cover.style.height = position(depth);
     s.held = Math.min(depth, s.held + 0.35);
     s.peak.style.top = position(s.held);
-    s.max = Math.max(s.max, db);
-    const open = db >= state.channels[s.index].gate;
+    const open =
+      db >=
+      (input && +input.dataset.channel === s.index ? +$('threshold').value : state.channels[s.index].gate);
     s.gate.classList.toggle('open', open);
     s.track.classList.toggle('closed', !open);
   }
 }
-setInterval(() => {
-  for (const s of strips) {
-    s.output.value = Number.isFinite(s.max) ? s.max.toFixed(1) : '−∞';
-    s.max = -Infinity;
-  }
-}, 500);
 function threshold(s, db) {
   s.threshold.style.top = position(-db);
   s.track.style.setProperty('--gate', position(-db));
@@ -237,12 +236,14 @@ function settings(index) {
   const ch = state.channels[index];
   show(
     ch.name,
-    `<label>Gate threshold <output id="db">${ch.gate} dBFS</output>
-    <input id="threshold" type="range" min="-80" max="0" value="${ch.gate}"></label>
+    `<label for="threshold">Gate threshold <output id="db">${ch.gate} dBFS</output></label>
+    <div id="inputMeter" data-channel="${index}" style="--limit:${gatePosition(ch.gate)}"></div>
+    <input id="threshold" type="range" min="-80" max="0" value="${ch.gate}">
     <p>Gray bars show levels below the threshold. When the gate closes, the recorder writes silence.</p>`,
   );
   $('threshold').oninput = (e) => {
     $('db').value = e.target.value + ' dBFS';
+    $('inputMeter').style.setProperty('--limit', gatePosition(+e.target.value));
     const strip = strips.find((s) => s.index === index);
     if (strip) threshold(strip, +e.target.value);
   };
