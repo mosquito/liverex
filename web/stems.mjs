@@ -23,7 +23,10 @@ export async function stems(dir, out, plan, codec, signal, progress = () => {}) 
   const format = bytes === 4 ? 'f32le' : 's24le';
   const args = ['-f', format, '-ar', String(plan.rate), '-ac', String(plan.channels), '-i', 'pipe:0'];
   for (const [i, t] of plan.tracks.entries()) {
-    const name = String(i + 1).padStart(2, '0') + ' ' + t.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
+    const name =
+      String(i + 1 + (plan.offset ?? 0)).padStart(2, '0') +
+      ' ' +
+      t.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
     t.file = name + '.' + codec.toLowerCase();
     const [a, b] = t.indices;
     args.push(

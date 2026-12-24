@@ -252,7 +252,7 @@ function position(depth) {
 function layout(anchor) {
   if (!state || $('strips').hidden) return;
   const { count, offset } = state.live
-    ? { count: state.channels.length, offset: 0 }
+    ? (state.banks?.find((d) => d.name === $('device').value) ?? { count: state.channels.length, offset: 0 })
     : devices.find((d) => d.name === $('device').value);
   const available = $('strips').clientWidth;
 
@@ -329,8 +329,18 @@ function labelFor(index) {
   const ch = state.channels[index];
   return ch.pairLabel ?? ch.label;
 }
+function inputNumber(index) {
+  return state.live
+    ? index - (state.banks?.find((d) => index >= d.offset && index < d.offset + d.count)?.offset ?? 0)
+    : index;
+}
 function channelName(index) {
-  return title(labelFor(index), index, state.channels[index].partner, state.live);
+  return title(
+    labelFor(index),
+    inputNumber(index),
+    state.channels[index].partner == null ? null : inputNumber(state.channels[index].partner),
+    state.live,
+  );
 }
 const historyLevels = new GateHistory();
 let calibration, summaryTimer;
@@ -521,7 +531,8 @@ function pick(index) {
   const { partner } = state.channels[index];
   const draft = { ...labelFor(index) };
   const input =
-    pad(number(index, state.live)) + (partner == null ? '' : '–' + pad(number(partner, state.live)));
+    pad(number(inputNumber(index), state.live)) +
+    (partner == null ? '' : '–' + pad(number(inputNumber(partner), state.live)));
   show(
     $('device').value + ' · Input ' + input,
     `
@@ -539,7 +550,12 @@ function pick(index) {
   function preview() {
     draft.custom = custom.value.trim();
     const name = $('preview').firstElementChild;
-    name.textContent = title(draft, index, partner, state.live);
+    name.textContent = title(
+      draft,
+      inputNumber(index),
+      partner == null ? null : inputNumber(partner),
+      state.live,
+    );
     name.insertAdjacentHTML('afterbegin', icon(draft.preset));
     name.style.color = color(draft.preset);
     $('manual').textContent = custom.hidden ? 'Custom name' : 'Auto name';
@@ -586,7 +602,12 @@ function pick(index) {
   $('manual').onclick = () => {
     if (!custom.hidden) return auto();
     custom.hidden = false;
-    custom.placeholder = title({ ...draft, custom: '' }, index, partner, state.live);
+    custom.placeholder = title(
+      { ...draft, custom: '' },
+      inputNumber(index),
+      partner == null ? null : inputNumber(partner),
+      state.live,
+    );
     custom.focus();
     preview();
   };
@@ -621,7 +642,12 @@ function settings(index) {
   const ch = state.channels[index];
   const stereo = ch.partner != null;
   const adjacent = [index - 1, index + 1].filter(
-    (i) => (state.live || i < 18 === index < 18) && state.channels[i]?.partner === null,
+    (i) =>
+      (state.live
+        ? state.banks?.some(
+            (d) => i >= d.offset && i < d.offset + d.count && index >= d.offset && index < d.offset + d.count,
+          )
+        : i < 18 === index < 18) && state.channels[i]?.partner === null,
   );
   show(
     channelName(index) + ' · Input Gate',
@@ -936,7 +962,12 @@ function drawProjects() {
       const row = document.createElement('div');
       row.className = 'row';
       row.textContent = title(ch.pairLabel ?? ch.label, index, ch.partner, true);
-      if (!project.incomplete && (ch.partner !== null || project.channels[index + 1]?.partner === null)) {
+      if (
+        !project.incomplete &&
+        (ch.partner !== null ||
+          (project.channels[index + 1]?.partner === null &&
+            !project.banks?.some((d) => d.offset === index + 1)))
+      ) {
         const button = document.createElement('button');
         const partner = ch.partner === null ? index + 1 : null;
         button.textContent = partner === null ? 'Split into mono' : 'Link ' + (index + 1) + '–' + (index + 2);
@@ -1223,7 +1254,7 @@ function recordingSettings() {
     if (!$('ports').children.length) $('ports').textContent = 'No MIDI inputs available';
     $('inputHint').textContent = state.projectId
       ? 'Finish the project to change the input or sample format.'
-      : 'Select one input. Its clock sets the recording rate. Resume uses the saved project settings.';
+      : 'Select inputs and a clock source. Its clock sets the recording rate. Resume uses the saved project settings.';
     $('saveSettings').disabled = !!state.projectId || !sourcesList.length;
   } else $('editClock').onclick = editClock;
   drawClock();
@@ -1243,7 +1274,6 @@ function recordingSettings() {
   }
   for (const b of sources)
     b.onclick = () => {
-      if (state.live) for (const other of sources) other.setAttribute('aria-pressed', 'false');
       b.setAttribute('aria-pressed', !selected().includes(b.value));
       updateClock($('clock').value);
     };
@@ -1285,7 +1315,10 @@ function recordingSettings() {
     if (state.live) {
       rpc('recording.set', {
         midi: selected(ports),
-        device: sourcesList.find((d) => selected().includes(d.name)).id,
+        device: sourcesList.find((d) => d.name === $('clock').value).id,
+        secondary: sourcesList
+          .filter((d) => d.name !== $('clock').value && selected().includes(d.name))
+          .map((d) => d.id),
         bits: floating ? 32 : +depth.value,
       });
       selectView('projects');

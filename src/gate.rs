@@ -85,7 +85,21 @@ impl Bank {
     }
 
     pub fn configure(&mut self, data: &str) -> Result<()> {
-        let values: Vec<Value> = serde_json::from_str(data)?;
+        self.configure_at(data, 0)
+    }
+    pub fn configure_at(&mut self, data: &str, offset: usize) -> Result<()> {
+        let all: Vec<Value> = serde_json::from_str(data)?;
+        ensure!(
+            all.len() >= offset + self.gates.len(),
+            "Invalid channel count"
+        );
+        let mut values = all[offset..offset + self.gates.len()].to_vec();
+        for v in &mut values {
+            if let Some(i) = v["partner"].as_u64() {
+                ensure!(i >= offset as u64, "Invalid stereo pair");
+                v["partner"] = Value::from(i - offset as u64);
+            }
+        }
         ensure!(values.len() == self.gates.len(), "Invalid channel count");
         self.delay = 0;
         for (i, v) in values.iter().enumerate() {

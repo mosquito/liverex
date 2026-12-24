@@ -62,6 +62,33 @@ fn stamp() -> String {
     Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()
 }
 
+fn create_segment(
+    path: &Path,
+    now: &str,
+    slot: usize,
+    format: Format,
+) -> Result<(Segment, String)> {
+    // Use a local slot. USB names can contain path separators.
+    fs::create_dir_all(path.join(format!("media/input-{slot}")))?;
+    let mut suffix = String::new();
+    let mut index = 0;
+    let (segment, relative) = loop {
+        let relative = format!("media/input-{slot}/multitrack-{now}{suffix}.wv");
+        match Segment::create(&path.join(&relative), format) {
+            Ok(s) => break (s, relative),
+            Err(e)
+                if e.downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == ErrorKind::AlreadyExists) =>
+            {
+                index += 1;
+                suffix = format!("_{index}");
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    Ok((segment, relative))
+}
+
 pub struct Project {
     db: Connection,
     path: PathBuf,
@@ -121,24 +148,7 @@ impl Project {
         }
         let start: i64 = tx.query_row("SELECT frames FROM project WHERE id=1", [], |r| r.get(0))?;
         let start = u64::try_from(start)?;
-        // Use a local slot. USB names can contain path separators.
-        fs::create_dir_all(path.join("media/input-1"))?;
-        let mut suffix = String::new();
-        let mut index = 0;
-        let (segment, relative) = loop {
-            let relative = format!("media/input-1/multitrack-{now}{suffix}.wv");
-            match Segment::create(&path.join(&relative), config.format) {
-                Ok(s) => break (s, relative),
-                Err(e)
-                    if e.downcast_ref::<std::io::Error>()
-                        .is_some_and(|e| e.kind() == ErrorKind::AlreadyExists) =>
-                {
-                    index += 1;
-                    suffix = format!("_{index}");
-                }
-                Err(e) => return Err(e),
-            }
-        };
+        let (segment, relative) = create_segment(&path, now, 1, config.format)?;
         tx.execute(
             "INSERT INTO segments(started,device,path,start_frame) VALUES(?1,?2,?3,?4)",
             params![now, config.device, relative, i64::try_from(start)?],
@@ -211,6 +221,32 @@ impl Project {
         )?;
         tx.commit()?;
         Ok(fs2::available_space(&self.path)?)
+    }
+
+    pub fn add_input(
+        &self,
+        slot: usize,
+        device: &str,
+        format: Format,
+        start: u64,
+    ) -> Result<(i64, Segment)> {
+        let now = stamp();
+        let (segment, path) = create_segment(&self.path, &now, slot, format)?;
+        self.db.execute(
+            "INSERT INTO segments(started,device,path,start_frame) VALUES(?1,?2,?3,?4)",
+            params![now, device, path, i64::try_from(start)?],
+        )?;
+        Ok((self.db.last_insert_rowid(), segment))
+    }
+    pub fn close_input(&self, id: i64, frames: u64) -> Result<()> {
+        self.db.execute(
+            "UPDATE segments SET frame_count=?1 WHERE id=?2",
+            params![i64::try_from(frames)?, id],
+        )?;
+        Ok(())
+    }
+    pub fn layout(&self) -> Result<Option<String>> {
+        Ok(self.db.query_row("SELECT data FROM events WHERE kind IN ('channel.label','channel.set','channel.arm','gates.set','layout') ORDER BY id DESC LIMIT 1",[],|r|r.get(0)).optional()?)
     }
 
     pub fn rec(&mut self) -> Result<()> {
@@ -345,6 +381,52 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn reconnect_secondary_without_splitting_master() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut settings = config();
+        settings.format.channels = 18;
+        settings.device = "XR18".into();
+        let mut project = Project::create(dir.path(), &settings)?;
+        let path = project.path().to_owned();
+        let other = Format {
+            channels: 8,
+            ..settings.format
+        };
+        project.rec()?;
+        for start in [0, 20, 40] {
+            let (id, mut file) = project.add_input(2, "R16", other, start)?;
+            file.write(&[0.125; 80])?;
+            project.close_input(id, file.finish()?)?;
+            project.write(&[0.25; 360])?;
+        }
+        project.finish(None)?;
+        let db = open(&path)?;
+        let rows = db
+            .prepare("SELECT device,start_frame,frame_count,path FROM segments ORDER BY id")?
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(rows.len(), 4);
+        for (i, (device, start, count, file)) in rows.into_iter().enumerate() {
+            let expected = if i == 0 {
+                ("XR18", 0, 60)
+            } else {
+                ("R16", (i as i64 - 1) * 20, 10)
+            };
+            assert_eq!((device.as_str(), start, count), expected);
+            let mut reader = WavpackReader::open(path.join(file))?.build()?;
+            assert_eq!(i64::from(reader.unpack_samples(&mut vec![0; 1440])?), count);
+        }
+        Ok(())
+    }
+
     #[test]
     fn failed_capture_is_not_resumable() -> Result<()> {
         let dir = tempfile::tempdir()?;

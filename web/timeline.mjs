@@ -17,7 +17,35 @@ export function loadTimeline(dir, raw) {
           .all()
           .map((e) => ({ ...e, data: JSON.parse(e.data) }))
       : [];
-    return timeline({ ...project, segments, takes, events }, raw);
+    const extra = events.findLast((e) => e.kind === 'inputs')?.data ?? [];
+    let offset = 0;
+    const plans = [[project.device, project.channels], ...extra].map(([device, channels]) => {
+      const changes = events.map((e) => {
+        if (!['channel.set', 'channel.arm', 'channel.label', 'layout', 'gates.set'].includes(e.kind))
+          return e;
+        return {
+          ...e,
+          data: e.data
+            .slice(offset, offset + channels)
+            .map((ch) => ({ ...ch, partner: ch.partner == null ? null : ch.partner - offset })),
+        };
+      });
+      const plan = timeline(
+        {
+          ...project,
+          device,
+          channels,
+          offset,
+          segments: segments.filter((s) => s.device === device),
+          takes,
+          events: changes,
+        },
+        raw,
+      );
+      offset += channels;
+      return plan;
+    });
+    return { ...plans[0], plans, allSegments: segments };
   } finally {
     db.close();
   }

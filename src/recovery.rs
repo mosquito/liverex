@@ -76,7 +76,7 @@ pub fn recover(dir: &Path) -> Result<()> {
     );
     tx.execute_batch(include_str!("events.sql"))?;
     let (id, relative, start): (i64, String, i64) = tx.query_row(
-        "SELECT id,path,start_frame FROM segments ORDER BY id DESC LIMIT 1",
+        "SELECT id,path,start_frame FROM segments WHERE device=(SELECT device FROM project) ORDER BY id DESC LIMIT 1",
         [],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;

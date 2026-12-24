@@ -1,3 +1,4 @@
+mod secondary;
 use anyhow::{Result, bail, ensure};
 use cpal::{
     Device, FromSample, SampleFormat, SizedSample, Stream, SupportedStreamConfig,
@@ -6,6 +7,7 @@ use cpal::{
 use liverex::project::Project;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::io::Write;
+use std::sync::atomic::AtomicI64;
 use std::{
     io,
     sync::{
@@ -28,6 +30,8 @@ struct Input {
     channels: usize,
     fault: Arc<AtomicU8>,
     clock: Arc<AtomicU64>,
+    origin: Arc<AtomicI64>,
+    epoch: Instant,
 }
 
 impl Input {
@@ -52,6 +56,15 @@ impl Input {
         }
     }
 
+    fn build(self, device: &Device, config: &SupportedStreamConfig) -> Result<Stream> {
+        match config.sample_format() {
+            SampleFormat::F32 => self.stream::<f32>(device, config),
+            SampleFormat::I16 => self.stream::<i16>(device, config),
+            SampleFormat::I24 => self.stream::<cpal::I24>(device, config),
+            SampleFormat::I32 => self.stream::<i32>(device, config),
+            other => bail!("Unsupported input format {other}"),
+        }
+    }
     fn stream<T: SizedSample>(
         mut self,
         device: &Device,
@@ -61,9 +74,26 @@ impl Input {
         f32: FromSample<T>,
     {
         let fault = self.fault.clone();
+        let rate = config.sample_rate() as i64;
         Ok(device.build_input_stream(
             config.config(),
-            move |data: &[T], _| self.push(data),
+            move |data: &[T], info| {
+                let ts = info.timestamp();
+                let elapsed = self.epoch.elapsed().as_nanos() as i64
+                    - ts.callback.duration_since(ts.capture).as_nanos() as i64;
+                let frames = self.clock.load(Relaxed);
+                let origin = elapsed - (frames as i128 * 1_000_000_000 / rate as i128) as i64;
+                let old = self.origin.load(Relaxed);
+                self.origin.store(
+                    if frames == 0 {
+                        origin
+                    } else {
+                        old + (origin - old) / 32
+                    },
+                    Relaxed,
+                );
+                self.push(data);
+            },
             move |_| fault.store(LOST, Relaxed),
             None,
         )?)
@@ -72,20 +102,26 @@ impl Input {
 
 struct Meter {
     peaks: Vec<f32>,
+    offset: usize,
     last: Instant,
-    tx: mpsc::SyncSender<(u64, Vec<u8>)>,
+    tx: mpsc::SyncSender<(usize, u64, Vec<u8>)>,
 }
 
 impl Meter {
     fn new(channels: usize) -> Self {
-        let (tx, rx) = mpsc::sync_channel::<(u64, Vec<u8>)>(1);
+        let (tx, rx) = mpsc::sync_channel::<(usize, u64, Vec<u8>)>(1);
         thread::spawn(move || {
-            for (frame, levels) in rx {
-                report!("LEVEL {frame} {}", serde_json::json!(levels));
+            for (offset, frame, levels) in rx {
+                if offset == 0 {
+                    report!("LEVEL {frame} {}", serde_json::json!(levels));
+                } else {
+                    report!("AUX {offset} {}", serde_json::json!(levels));
+                }
             }
         });
         Self {
             peaks: vec![0.; channels],
+            offset: 0,
             last: Instant::now(),
             tx,
         }
@@ -110,7 +146,7 @@ impl Meter {
                 })
                 .collect();
             // Discard a late meter update. Keep all audio frames.
-            let _ = self.tx.try_send((position, levels));
+            let _ = self.tx.try_send((self.offset, position, levels));
             self.peaks.fill(0.);
             self.last = Instant::now();
         }
@@ -167,19 +203,17 @@ pub fn run(
     let (queue, mut reader) = RingBuffer::new(frames * channels);
     let fault = Arc::new(AtomicU8::new(0));
     let clock = Arc::new(AtomicU64::new(0));
+    let epoch = Instant::now();
+    let origin = Arc::new(AtomicI64::new(0));
     let input = Input {
+        epoch,
+        origin: origin.clone(),
         clock: clock.clone(),
         queue,
         channels,
         fault: fault.clone(),
     };
-    let stream = match config.sample_format() {
-        SampleFormat::F32 => input.stream::<f32>(&device, &config),
-        SampleFormat::I16 => input.stream::<i16>(&device, &config),
-        SampleFormat::I24 => input.stream::<cpal::I24>(&device, &config),
-        SampleFormat::I32 => input.stream::<i32>(&device, &config),
-        other => bail!("Unsupported input format {other}"),
-    }?;
+    let stream = input.build(&device, &config)?;
     let ids: Vec<String> =
         serde_json::from_str(&std::env::var("LIVEREX_MIDI").unwrap_or_else(|_| "[]".into()))?;
     let mut midi = crate::midi::Inputs::start(ids.clone(), clock.clone());
@@ -198,6 +232,26 @@ pub fn run(
         project.event("midi.ports", &serde_json::to_string(&ids)?)?;
     }
     let start_frame = project.frame();
+    let mut others = vec![];
+    if let Ok(data) = std::env::var("LIVEREX_INPUTS") {
+        project.event("inputs", &data)?;
+        let sources: Vec<(String, u16)> = serde_json::from_str(&data)?;
+        let mut offset = channels;
+        let settings = liverex::project::settings(project.path())?;
+        for (i, (id, count)) in sources.into_iter().enumerate() {
+            let format = liverex::audio::Format {
+                channels: count,
+                ..settings.format
+            };
+            format.validate()?;
+            let mut aux = secondary::Secondary::new(id, i + 2, offset, format);
+            if let Some(layout) = project.layout()? {
+                aux.configure(&layout)?;
+            }
+            others.push(aux);
+            offset += count as usize;
+        }
+    }
     let mut meter = std::env::var_os("LIVEREX_METERS").map(|_| Meter::new(channels));
     if meter.is_some() {
         report!(
@@ -240,6 +294,15 @@ pub fn run(
             }
             checked = Instant::now();
         }
+        for aux in &mut others {
+            aux.poll(
+                &mut project,
+                epoch,
+                origin.load(Relaxed),
+                start_frame,
+                false,
+            )?;
+        }
         midi.flush(&mut project, false)?;
         match cmd {
             Ok(Err(_)) => {
@@ -261,6 +324,11 @@ pub fn run(
                                 eprintln!("{e}");
                                 report!("CLICK_ERROR");
                             }
+                        }
+                    }
+                    if matches!(kind, "channel.set" | "gates.set") {
+                        for aux in &mut others {
+                            aux.configure(data)?;
                         }
                     }
                     project.event(kind, data)?;
@@ -292,6 +360,9 @@ pub fn run(
         }
     }
     drop(stream);
+    for aux in &mut others {
+        aux.poll(&mut project, epoch, origin.load(Relaxed), start_frame, true)?;
+    }
     midi.flush(&mut project, true)?;
     finish(reader, project, fault.load(Relaxed))
 }
@@ -325,6 +396,8 @@ mod tests {
                 channels: 2,
                 fault: Arc::default(),
                 clock: Arc::default(),
+                epoch: Instant::now(),
+                origin: Arc::default(),
             };
             input.push(&[1i16, 2, 3, 4]);
             assert!(drain(&mut reader, &mut project, None)?);

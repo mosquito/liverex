@@ -8,7 +8,6 @@ import { timeline } from './timeline.mjs';
 const quote = (text) => '"' + text.replace(/["\r\n]/g, "'") + '"';
 
 export function writeRpp(out, raw, midi) {
-  const edited = timeline(raw, false);
   const seconds = (frame) => (frame / raw.rate).toFixed(10);
   const lines = [
     '<REAPER_PROJECT 0.1 "7.0" 0',
@@ -55,33 +54,38 @@ export function writeRpp(out, raw, midi) {
     );
   }
   mkdirSync(join(out, 'icons'));
-  for (const [i, t] of raw.tracks.entries()) {
-    const preset = t.label.preset;
-    const hex = color(preset).replace('var(--mint)', '#82edbf');
-    const icon = 'icons/' + (i + 1) + '.png';
-    const svg =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24"><path d="' +
-      instruments[preset] +
-      '" fill="none" stroke="' +
-      hex +
-      '" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-    writeFileSync(join(out, icon), new Resvg(svg).render().asPng(), { flag: 'wx' });
-    lines.push(
-      '  <TRACK',
-      '    NAME ' + quote(t.name),
-      '    ICON ' + quote(icon),
-      '    PEAKCOL ' + (0x1000000 + Buffer.from(hex.slice(1), 'hex').readUIntLE(0, 3)),
-    );
-    const [left, right] = t.indices;
-    for (const b of edited.blocks) {
-      if (!b.path) continue;
-      const l = b.armed[left],
-        r = b.armed[right];
-      if (!l && !r) continue;
-      const side = right === undefined || l === r ? 0 : l ? -1 : 1;
-      item(t.file, b.start, b.count, side === 0 ? 0 : side < 0 ? 3 : 4, side, 'WAVE');
+  let i = -1;
+  for (const part of raw.plans ?? [raw]) {
+    const edited = timeline(part, false);
+    for (const t of part.tracks) {
+      i++;
+      const preset = t.label.preset;
+      const hex = color(preset).replace('var(--mint)', '#82edbf');
+      const icon = 'icons/' + (i + 1) + '.png';
+      const svg =
+        '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24"><path d="' +
+        instruments[preset] +
+        '" fill="none" stroke="' +
+        hex +
+        '" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      writeFileSync(join(out, icon), new Resvg(svg).render().asPng(), { flag: 'wx' });
+      lines.push(
+        '  <TRACK',
+        '    NAME ' + quote(t.name),
+        '    ICON ' + quote(icon),
+        '    PEAKCOL ' + (0x1000000 + Buffer.from(hex.slice(1), 'hex').readUIntLE(0, 3)),
+      );
+      const [left, right] = t.indices;
+      for (const b of edited.blocks) {
+        if (!b.path) continue;
+        const l = b.armed[left],
+          r = b.armed[right];
+        if (!l && !r) continue;
+        const side = right === undefined || l === r ? 0 : l ? -1 : 1;
+        item(t.file, b.start, b.count, side === 0 ? 0 : side < 0 ? 3 : 4, side, 'WAVE');
+      }
+      lines.push('  >');
     }
-    lines.push('  >');
   }
   for (const { file, port } of midi) {
     lines.push('  <TRACK', '    NAME ' + quote('MIDI ' + port));
