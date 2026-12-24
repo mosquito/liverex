@@ -1,0 +1,1 @@
+ACTION=="add|change", SUBSYSTEM=="block", SUBSYSTEMS=="usb", KERNEL=="sd*", ENV{ID_FS_USAGE}=="filesystem", ENV{UDISKS_IGNORE}!="1", ENV{UDISKS_FILESYSTEM_SHARED}="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="liverex-usb@%k.service"

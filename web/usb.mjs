@@ -40,7 +40,7 @@ async function volumes() {
   }
   if (process.platform === 'linux') {
     const { blockdevices } = JSON.parse(
-      await run('lsblk', '-J', '-o', 'PATH,TYPE,TRAN,FSTYPE,LABEL,MOUNTPOINT'),
+      await run('lsblk', '-J', '--tree', '-o', 'PATH,TYPE,TRAN,FSTYPE,LABEL,MOUNTPOINT'),
     );
     return blockdevices
       .filter((d) => d.tran === 'usb')
@@ -122,7 +122,14 @@ export async function mount(d, eject) {
   if (process.platform === 'darwin')
     await run('diskutil', eject ? 'eject' : 'mount', eject ? d.device : d.id);
   if (process.platform === 'linux')
-    await run('udisksctl', eject ? 'unmount' : 'mount', '--no-user-interaction', '-b', d.id);
+    await run(
+      'udisksctl',
+      eject ? 'unmount' : 'mount',
+      '--no-user-interaction',
+      '-b',
+      d.id,
+      ...(eject ? [] : ['--options', 'noexec,nosymfollow']),
+    );
   if (process.platform === 'win32') {
     const [disk, part] = d.id.split('-').map(Number);
     if (eject) {

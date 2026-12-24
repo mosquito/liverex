@@ -1,0 +1,14 @@
+[Unit]
+Description=Mount USB volume /dev/%i for LiveRex
+StartLimitIntervalSec=30
+StartLimitBurst=3
+BindsTo=dev-%i.device
+Wants=udisks2.service
+After=dev-%i.device udisks2.service
+
+[Service]
+Type=oneshot
+User=liverex
+ExecStart=/usr/bin/udisksctl mount --no-user-interaction --options noexec,nosymfollow --block-device /dev/%i
+Restart=on-failure
+RestartSec=2

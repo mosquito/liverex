@@ -207,3 +207,21 @@ to this file (mode 0600). Sign in as `liverex`. HTTP Basic authentication
 does not encrypt credentials. Use this configuration only on a trusted
 Wi-Fi network. Install both units in `/etc/systemd/system`, reload systemd,
 and enable and start `liverex-wifi.socket` after the recorder is ready.
+
+### Automatic USB mounts on Arch Linux
+
+Install `udisks2`. Run these commands as root from the repository root.
+
+```sh
+install -d -m 755 /media
+install -m 644 deploy/49-liverex-usb.rules /etc/polkit-1/rules.d/
+install -m 644 deploy/90-liverex-usb.rules /etc/udev/rules.d/
+install -m 644 deploy/liverex-usb@.service /etc/systemd/system/
+systemctl daemon-reload
+udevadm control --reload
+```
+
+Connect a USB drive. Check the mount path with `lsblk -o NAME,TRAN,FSTYPE,MOUNTPOINT`.
+The USB service requests a mount under `/media/` as the recorder user.
+File systems with Unix permissions must allow this user to write to the
+destination. Eject each volume in LiveRex before you remove the drive.
