@@ -26,13 +26,11 @@ import { promisify } from 'node:util';
 const execute = promisify(execFile);
 let job, worker;
 const exportsDir = resolve(process.env.EXPORTS || join(import.meta.dirname, '../exports'));
-import { drives as scanDrives, browse, directory, mount } from './usb.mjs';
+import { drives as scanDrives, browse, directory, mount, inUse } from './usb.mjs';
 let drives = [];
-function refreshDrives() {
-  drives = scanDrives();
-}
+let usbBusy = false;
 try {
-  refreshDrives();
+  drives = await scanDrives();
 } catch (e) {
   console.error(e.message);
 }
@@ -170,6 +168,10 @@ function readProject(id) {
         .all()
         .map((row) => ms(row.frame));
     }
+    const sizes = [
+      statSync(join(dir, 'project.sqlite3')).size,
+      ...periods.map((s) => statSync(join(dir, s.path), { throwIfNoEntry: false })?.size ?? 0),
+    ];
     const list = banks(device ?? { id: p.device, name: p.device, count: p.channels }, secondary);
     return {
       secondary,
@@ -183,9 +185,7 @@ function readProject(id) {
       inputs: list.map((d) => d.name),
       bits: p.bits,
       rate: p.rate,
-      maxFile: Math.max(
-        ...periods.map((s) => statSync(join(dir, s.path), { throwIfNoEntry: false })?.size ?? 0),
-      ),
+      maxFile: Math.max(...sizes),
       periods,
       resumed: periods.filter((s) => s.device === p.device).length > 1,
       duration: ms(p.frames),
@@ -193,11 +193,7 @@ function readProject(id) {
       incomplete: p.status !== 'finished',
       available: device?.rate === p.rate && device.count === p.channels,
       takes: takes.map((t) => ({ start: ms(t.start), end: t.end === null ? null : ms(t.end) })),
-      size:
-        periods.reduce(
-          (sum, s) => sum + (statSync(join(dir, s.path), { throwIfNoEntry: false })?.size ?? 0),
-          0,
-        ) / 1e9,
+      size: sizes.reduce((a, b) => a + b, 0) / 1e9,
     };
   } finally {
     db.close();
@@ -396,6 +392,20 @@ function start(project) {
 async function control(method, p) {
   if (method === 'state.get') return;
   check(!pending, 'Recorder busy', -32002);
+  if (['usb.list', 'usb.mount', 'usb.eject', 'usb.mkdir', 'export.start'].includes(method)) {
+    check(!usbBusy, 'Wait for the drive operation');
+    usbBusy = true;
+    try {
+      if (method !== 'export.start' || p.target === 'usb') drives = await scanDrives();
+      check(!pending && !stopping, 'Recorder busy');
+      return await handle(method, p);
+    } finally {
+      usbBusy = false;
+    }
+  }
+  return handle(method, p);
+}
+async function handle(method, p) {
   const active = current?.takes.at(-1)?.end === null;
   if (['layout.set', 'project.resume'].includes(method)) check(!worker || p.id !== job.id, 'Wait for export');
   switch (method) {
@@ -420,15 +430,19 @@ async function control(method, p) {
     case 'usb.mkdir':
     case 'usb.mount':
     case 'usb.eject': {
-      refreshDrives();
-      const drive = drives.find((d) => d.id === p.drive) ?? (!p.drive ? drives[0] : null);
+      const drive =
+        drives.find((d) => d.id === p.drive) ?? (!p.drive && method === 'usb.list' ? drives[0] : null);
       if (!drive && method === 'usb.list') return;
       check(drive, 'Drive unavailable');
       if (['usb.mount', 'usb.eject'].includes(method)) {
         check(!worker || drive.device !== job.device, 'Wait for export');
-        check(!drive.path || !root.startsWith(drive.path), 'The recorder uses this drive');
-        mount(drive, method === 'usb.eject');
-        refreshDrives();
+        if (method === 'usb.eject')
+          check(
+            !inUse(drive, drives, worker && job.target === 'disk' ? [root, exportsDir] : [root]),
+            'The recorder uses this drive',
+          );
+        await mount(drive, method === 'usb.eject');
+        drives = await scanDrives();
       } else if (drive.path)
         drive.entries = browse(drive, p.folder ?? '', method === 'usb.mkdir' ? p.name : undefined);
       return;
@@ -444,7 +458,6 @@ async function control(method, p) {
       check(plan);
       let dest = exportsDir;
       if (plan.target === 'usb') {
-        refreshDrives();
         const drive = drives.find((d) => d.id === p.drive);
         check(drive?.path, 'Select a mounted USB drive');
         dest = directory(drive, p.folder);

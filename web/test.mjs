@@ -444,6 +444,8 @@ test(
     }
     const a = await connect(),
       b = await connect();
+    assert.ok((await request(a, 'usb.list')).result);
+    assert.ok((await request(a, 'usb.eject', {})).error);
     const device = process.env.LIVEREX_TEST_INPUT;
     const midi = process.env.LIVEREX_TEST_MIDI ? [process.env.LIVEREX_TEST_MIDI] : [];
     const settings = await request(a, 'recording.set', { device, bits: 24, midi });
@@ -676,12 +678,14 @@ test('reference full source positions for disarmed stereo sides', (t) => {
   assert.ok(readFileSync(join(dir, 'icons/1.png')).length > 80);
 });
 
-import { directory, browse } from './usb.mjs';
+import { directory, browse, inUse } from './usb.mjs';
 import { symlinkSync } from 'node:fs';
 test('limit USB folder selection to the selected volume', (t) => {
   const path = mkdtempSync(join(tmpdir(), 'usb-'));
   t.after(() => rmSync(path, { recursive: true, force: true }));
-  const drive = { path };
+  const drive = { path, device: 'one' };
+  assert(inUse({ device: 'one' }, [drive], [tmpdir()]));
+  assert(!inUse({ device: 'two' }, [drive], [tmpdir()]));
   assert.deepEqual(browse(drive, '', 'Show'), [{ path: 'Show' }]);
   assert.equal(directory(drive, 'Show'), join(path, 'Show'));
   for (const name of ['..', '../other', 'a/b', 'a\\b', 'D:', '.', ''])
