@@ -1814,3 +1814,36 @@ progress {
 .legacy main {
   grid-template-columns: minmax(0, 1fr);
 }
+
+#login::backdrop {
+  background: #101216f5;
+}
+#loginForm {
+  display: grid;
+  padding: 26px;
+  gap: 12px;
+}
+#loginForm .brand {
+  margin-bottom: 12px;
+}
+#loginForm input {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 9px;
+  width: 100%;
+  font-size: 18px;
+}
+#loginForm input:focus {
+  outline: 2px solid var(--mint);
+}
+#loginForm button {
+  height: 48px;
+  justify-content: center;
+}
+#loginError {
+  color: #ff989c;
+}
+#loginError:empty {
+  display: none;
+}

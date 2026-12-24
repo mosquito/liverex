@@ -4,13 +4,22 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>LiveRex · Recorder</title>
-    <link rel="stylesheet" href="/style.css" />
-    <script type="module" src="/app.js"></script>
+    <link rel="stylesheet" href="/style.css?v=2" />
+    <script type="module" src="/app.js?v=2"></script>
   </head>
   <body>
+    <dialog id="login" aria-labelledby="loginTitle">
+      <form id="loginForm" method="post">
+        <strong class="brand" id="loginTitle"><i data-icon="wave"></i>LiveRex</strong>
+        <label for="password">Recorder password</label>
+        <input id="password" type="password" autocomplete="current-password" required autofocus />
+        <span id="loginError" role="alert"></span>
+        <button class="primary">Sign in</button>
+      </form>
+    </dialog>
     <header>
       <strong class="brand"><i data-icon="wave"></i>LiveRex</strong>
-      <span class="badge">DEMO</span>
+      <span class="badge" hidden></span>
       <nav aria-label="Recorder views">
         <button value="projects" aria-controls="projectsView" aria-pressed="true">Projects</button>
         <button value="audio" aria-controls="strips" aria-pressed="false">Audio</button>

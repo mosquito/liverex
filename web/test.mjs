@@ -81,6 +81,43 @@ test('plan full and joined exports without changing the source', () => {
   assert.equal(exportPlan(project, { format: 'RPP', target: 'disk', raw: true }), null);
   assert.equal(exportPlan(project, { format: 'Copy', target: 'disk' }), null);
 });
+test('require a valid signed cookie and a matching WebSocket origin', { timeout: 5000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'liverex-login-'));
+  const child = spawn(process.execPath, ['mock.mjs'], {
+    env: {
+      ...process.env,
+      HOST: '127.0.0.1',
+      PORT: '0',
+      LIVEREX_PASSWORD: 'test',
+      MOCK_RECORDINGS: root,
+      MOCK_NTP: '0',
+    },
+  });
+  t.after(() => {
+    child.kill();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const origin = String((await once(child.stdout, 'data'))[0]).trim();
+  const url = origin.replace('http:', 'ws:') + '/ws';
+  const login = (body) => fetch(origin + '/session', { method: 'POST', headers: { Origin: origin }, body });
+  assert.equal((await fetch(origin + '/session')).status, 401);
+  assert.equal((await login('wrong')).status, 401);
+  assert.equal((await login('test'.padEnd(1025))).status, 401);
+  const page = await login('test');
+  assert.equal(page.status, 204);
+  const cookie = page.headers.get('set-cookie');
+  assert.match(cookie, /HttpOnly; SameSite=Strict/);
+  const options = { origin, headers: { Cookie: cookie.split(';')[0] } };
+  assert.equal((await fetch(origin + '/session', { headers: options.headers })).status, 204);
+  const forged = options.headers.Cookie.replace(/=./, '=9');
+  assert.equal((await fetch(origin + '/session', { headers: { Cookie: forged } })).status, 401);
+  const socket = new WebSocket(url, options);
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  await assert.rejects(once(new WebSocket(url, { origin }), 'open'), /401/);
+  await assert.rejects(once(new WebSocket(url, { ...options, origin: 'http://other' }), 'open'), /401/);
+});
+
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'liverex-'));
   let server, socket;
@@ -999,15 +1036,7 @@ test('publish only closed media and revoke access before resume', async (t) => {
   assert.equal(readFileSync(join(root, id, path), 'utf8'), 'data');
 });
 
-import { allowedOrigin, authorized } from './server.mjs';
-test('require the configured password for HTTP and WebSocket requests', () => {
-  const header = 'Basic ' + Buffer.from('liverex:test').toString('base64');
-  assert(authorized(header, 'test'));
-  assert(!authorized(header, 'fail'));
-  assert(!authorized(undefined, 'test'));
-  assert(!authorized('Bearer test', 'test'));
-});
-
+import { allowedOrigin } from './server.mjs';
 test('allow the same HTTP host with a password or an explicit proxy', () => {
   for (const host of ['192.168.16.171', '[fd16::1]', 'liverex.local']) {
     assert(allowedOrigin('http://' + host, host, '', true));

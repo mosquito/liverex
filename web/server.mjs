@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { WebSocketServer } from 'ws';
@@ -18,18 +18,51 @@ delete process.env.LIVEREX_PASSWORD;
 if (process.env.LIVEREX_ORIGIN?.startsWith('http://') && !password)
   throw new Error('Set LIVEREX_PASSWORD for HTTP access');
 
-export function authorized(header, secret = password) {
-  if (!secret) return true;
-  if (!header?.startsWith('Basic ')) return false;
-  const supplied = Buffer.from(header.slice(6), 'base64');
-  const expected = Buffer.from('liverex:' + secret);
-  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+const key = randomBytes(32);
+const sign = (value) => createHmac('sha256', key).update(value).digest('base64url');
+const same = (a, b) => a.length === b.length && timingSafeEqual(a, b);
+
+function signedIn(req) {
+  if (!password) return true;
+  const match = req.headers.cookie?.match(
+    /(?:^|;\s*)liverex_session=(\d{13}\.[a-f0-9]{32})\.([\w-]{43})(?:;|$)/,
+  );
+  if (!match || Number(match[1].slice(0, 13)) <= Date.now()) return false;
+  return same(Buffer.from(match[2]), Buffer.from(sign(match[1])));
+}
+
+function session(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method === 'GET') return res.writeHead(signedIn(req) ? 204 : 401).end();
+  if (!password || req.method !== 'POST' || !allowedOrigin(req.headers.origin, req.headers.host))
+    return res.writeHead(403).end();
+  const chunks = [];
+  let size = 0;
+  req.on('data', (chunk) => {
+    size += chunk.length;
+    if (size <= 1024) chunks.push(chunk);
+  });
+  req.on('end', () => {
+    if (size > 1024 || !same(Buffer.concat(chunks), Buffer.from(password))) return res.writeHead(401).end();
+    const value = Date.now() + 86400000 + '.' + randomBytes(16).toString('hex');
+    const secure = process.env.LIVEREX_ORIGIN?.startsWith('https://') ? '; Secure' : '';
+    res.setHeader(
+      'Set-Cookie',
+      'liverex_session=' +
+        value +
+        '.' +
+        sign(value) +
+        '; Path=/; Max-Age=86400; HttpOnly; SameSite=Strict' +
+        secure,
+    );
+    res.writeHead(204).end();
+  });
 }
 
 export const server = createServer((req, res) => {
-  if (!authorized(req.headers.authorization))
-    return res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="LiveRex", charset="UTF-8"' }).end();
-  const name = files.get(req.url);
+  if (req.url === '/session') return session(req, res);
+  res.setHeader('Cache-Control', 'no-store');
+  const name = files.get(req.url.split('?')[0]);
   if (!name) return res.writeHead(404).end();
   res.setHeader(
     'Content-Type',
@@ -51,6 +84,5 @@ export const ws = new WebSocketServer({
   server,
   path: '/ws',
   maxPayload: 4096,
-  verifyClient: ({ origin, req }) =>
-    authorized(req.headers.authorization) && allowedOrigin(origin, req.headers.host),
+  verifyClient: ({ origin, req }) => allowedOrigin(origin, req.headers.host) && signedIn(req),
 });

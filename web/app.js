@@ -45,11 +45,43 @@ const connected = () => socket?.readyState === WebSocket.OPEN;
 function rpc(method, params = {}) {
   if (connected()) socket.send(JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }));
 }
-function connect() {
+$('login').oncancel = (event) => event.preventDefault();
+$('loginForm').onsubmit = (event) => {
+  event.preventDefault();
+  connect($('password').value);
+  $('password').value = '';
+};
+async function connect(password) {
+  const button = $('loginForm').querySelector('button');
+  button.disabled = true;
+  try {
+    const response = await fetch('/session', {
+      signal: AbortSignal.timeout(8000),
+      ...(password ? { method: 'POST', body: password } : {}),
+    });
+    if (response.status === 401) {
+      $('loginError').textContent = password ? 'Incorrect password' : '';
+      if (!$('login').open) $('login').showModal();
+      $('password').focus();
+      return;
+    }
+    if (!response.ok) throw new Error('Connection failed');
+  } catch {
+    $('status').textContent = 'Offline';
+    if ($('login').open) $('loginError').textContent = 'Connection failed. Try again.';
+    else setTimeout(connect, 1500);
+    return;
+  } finally {
+    button.disabled = false;
+  }
+  $('login').close();
+  $('status').textContent = 'Connecting';
   socket = new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws');
+  const timeout = setTimeout(() => socket.close(), 8000);
   socket.binaryType = 'arraybuffer';
   socket.onopen = () => rpc('state.get');
   socket.onclose = () => {
+    clearTimeout(timeout);
     cancelHold();
     historyLevels.frames.length = 0;
     finishAuto();
@@ -97,9 +129,14 @@ function connect() {
     if (!next?.channels) return;
     const { inputs, bits, rate } = next.recording;
     document.body.classList.toggle('legacy', next.live && !next.markers);
+    if (!state) {
+      const badge = document.querySelector('.badge');
+      badge.textContent = next.live ? 'LIVE' : 'DEMO';
+      badge.hidden = false;
+    }
     if (next.live && !state) {
       document.body.classList.add('recorder');
-      document.querySelector('.badge').textContent = 'LIVE';
+
       $('deviceFilter').replaceChildren(
         new Option('All devices', ''),
         ...next.devices.map((d) => new Option(d.name, d.name)),
@@ -161,6 +198,7 @@ function connect() {
     }
     received = performance.now();
     drawClock();
+    clearTimeout(timeout);
     document.body.classList.add('online');
     syncGate();
     const warning =
