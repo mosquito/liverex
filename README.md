@@ -111,3 +111,19 @@ project rate, up to five seconds each. Set `LIVEREX_SAMPLES` for another
 directory. Without the files, Start shows only the visual beat.
 Use a float output at the project rate. Check the output route before
 you start the click.
+
+## Clock test
+
+Connect the same isolated pulse to input 1 of both devices. Use a
+peak above −12 dBFS and at least two seconds between pulses. Keep the
+inputs quiet between pulses. For two float inputs, run this command.
+
+```sh
+cargo run --release --bin drift -- "CLOCK_ID" "OTHER_ID" > drift.csv
+```
+
+The probe keeps only pulse times. Run it for at least 30 minutes.
+Compare the first and last offsets. The drift column compares elapsed
+sample time between corresponding pulses. A positive value means that
+the second device supplied more frames than expected. Repeat the test
+on the recorded files to measure the residual error after correction.
