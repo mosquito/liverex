@@ -192,6 +192,21 @@ fn finish(mut queue: Consumer<f32>, mut project: Project, fault: u8) -> Result<(
     Ok(())
 }
 
+fn initial_layout(saved: Option<String>, count: usize) -> Result<String> {
+    let template: serde_json::Value = serde_json::from_str(include_str!("channel.json"))?;
+    let mut channels: Vec<serde_json::Value> =
+        serde_json::from_str(saved.as_deref().unwrap_or("[]"))?;
+    ensure!(channels.len() <= count, "Missing saved input");
+    channels.resize(count, template);
+    for channel in &mut channels {
+        if channel["dynamics"]["enabled"] == false {
+            channel["gate"] = (-100).into();
+            channel["dynamics"]["enabled"] = true.into();
+        }
+    }
+    Ok(serde_json::to_string(&channels)?)
+}
+
 pub fn run(
     device: Device,
     config: SupportedStreamConfig,
@@ -237,9 +252,13 @@ pub fn run(
     }
     let start_frame = project.frame();
     let mut others = vec![];
-    if let Ok(data) = std::env::var("LIVEREX_INPUTS") {
-        project.event("inputs", &data)?;
+    {
+        let data = std::env::var("LIVEREX_INPUTS").unwrap_or_else(|_| "[]".into());
         let sources: Vec<(String, u16)> = serde_json::from_str(&data)?;
+        let count = channels + sources.iter().map(|(_, n)| usize::from(*n)).sum::<usize>();
+        let layout = initial_layout(project.layout()?, count)?;
+        project.event("inputs", &data)?;
+        project.event("gates.set", &layout)?;
         let mut offset = channels;
         let settings = liverex::project::settings(project.path())?;
         for (i, (id, count)) in sources.into_iter().enumerate() {
@@ -249,9 +268,7 @@ pub fn run(
             };
             format.validate()?;
             let mut aux = secondary::Secondary::new(id, i + 2, offset, format);
-            if let Some(layout) = project.layout()? {
-                aux.configure(&layout)?;
-            }
+            aux.configure(&layout)?;
             others.push(aux);
             offset += count as usize;
         }
@@ -377,6 +394,18 @@ mod tests {
     use liverex::{audio::Format, project::Settings};
     use rusqlite::Connection;
     use wavpack::WavpackReader;
+
+    #[test]
+    fn migrate_disabled_gates_and_preserve_thresholds() -> Result<()> {
+        let saved = r#"[{"gate":-54,"dynamics":{"enabled":false}},{"gate":-40,"dynamics":{"enabled":true}}]"#;
+        let layout: serde_json::Value =
+            serde_json::from_str(&initial_layout(Some(saved.into()), 3)?)?;
+        for (i, db) in [-100, -40, -100].into_iter().enumerate() {
+            assert_eq!(layout[i]["gate"], db);
+            assert_eq!(layout[i]["dynamics"]["enabled"], true);
+        }
+        Ok(())
+    }
 
     #[test]
     fn drain_wrapped_frames_and_close_take_on_exit() -> Result<()> {

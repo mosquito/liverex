@@ -16,7 +16,7 @@ setInterval(async () => {
 import { server, ws } from './server.mjs';
 
 import { archiveShare } from './share.mjs';
-import { defaults, updateChannels } from './channels.mjs';
+import { defaults, restoreGates, updateChannels } from './channels.mjs';
 import { color } from './palette.mjs';
 const schema = readFileSync(new URL('../src/events.sql', import.meta.url), 'utf8');
 
@@ -162,7 +162,7 @@ function readProject(id) {
           "SELECT data FROM events WHERE kind IN ('channel.label','channel.set','channel.arm','gates.set','layout') ORDER BY id DESC LIMIT 1",
         )
         .get();
-      if (layout) channels = JSON.parse(layout.data);
+      if (layout) channels = restoreGates(JSON.parse(layout.data));
       markers = db
         .prepare("SELECT frame FROM events WHERE kind='marker.add' ORDER BY id")
         .all()

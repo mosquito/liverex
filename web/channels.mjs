@@ -1,14 +1,18 @@
-import { presets, suffixes, color } from './palette.mjs';
+import { presets, suffixes } from './palette.mjs';
 import { gateControls } from './recording.mjs';
 
+import channel from '../src/channel.json' with { type: 'json' };
+
 export function defaults(count) {
-  return Array.from({ length: count }, () => ({
-    label: { preset: 'Mic', suffix: '$NUM', custom: '', color: color('Mic') },
-    arm: true,
-    partner: null,
-    gate: -54,
-    dynamics: { enabled: false, ...Object.fromEntries(gateControls.map(([key, , , , v]) => [key, v])) },
-  }));
+  return Array.from({ length: count }, () => structuredClone(channel));
+}
+
+export function restoreGates(channels) {
+  for (const ch of channels) {
+    if (ch.dynamics.enabled === false) ch.gate = channel.gate;
+    ch.dynamics.enabled = true;
+  }
+  return channels;
 }
 
 export function updateChannels(channels, method, p, sameDevice = () => true) {
@@ -56,7 +60,7 @@ export function updateChannels(channels, method, p, sameDevice = () => true) {
       else if (p.dynamics) {
         const { enabled } = p.dynamics;
         if (
-          typeof enabled !== 'boolean' ||
+          enabled !== true ||
           !gateControls.every(
             ([key, , min, max]) =>
               Number.isInteger(p.dynamics[key]) && p.dynamics[key] >= min && p.dynamics[key] <= max,

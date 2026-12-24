@@ -18,7 +18,7 @@ export class GateHistory {
       if (partner != null && partner < i) return;
       const result = estimate(this.frames, i, partner ?? i);
       estimates[i] = result;
-      if (channels[i].dynamics?.enabled === false || result.confidence !== 'high') return;
+      if (result.confidence !== 'high') return;
       gates[i] = gates[partner ?? i] = result.db;
     });
     return { gates, estimates };

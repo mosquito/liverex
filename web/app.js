@@ -134,14 +134,7 @@ function connect() {
       historyLevels.frames.length = 0;
     }
     const changed = sourcesChanged || next.channels.some((ch, i) => ch.partner !== state.channels[i].partner);
-    if (
-      calibration &&
-      (changed ||
-        next.channels.some(
-          (ch, i) =>
-            ch.gate !== state.channels[i].gate || ch.dynamics.enabled !== state.channels[i].dynamics.enabled,
-        ))
-    )
+    if (calibration && (changed || next.channels.some((ch, i) => ch.gate !== state.channels[i].gate)))
       finishAuto();
     const midiChanged = sourcesChanged || next.recording.midi.join() !== state.recording.midi.join();
     const settingsChanged =
@@ -362,7 +355,7 @@ function startAuto(index) {
     $('cancelAll').hidden = false;
     $('cancelAll').textContent = 'Auto Gate · 8 s · Cancel';
   } else {
-    $('gateEnabled').disabled = $('threshold').disabled = $('autoAll').disabled = true;
+    $('threshold').disabled = $('autoAll').disabled = true;
     $('autoGate').hidden = true;
     $('cancelGate').hidden = false;
     $('cancelGate').textContent = 'Auto · 5 s · Cancel';
@@ -390,7 +383,7 @@ function finishAuto(apply = false) {
       summaryTimer = setTimeout(() => (summary.hidden = true), 5000);
     }
   } else if ($('autoGate')) {
-    $('gateEnabled').disabled = $('threshold').disabled = $('autoAll').disabled = false;
+    $('threshold').disabled = $('autoAll').disabled = false;
     $('cancelGate').hidden = true;
     $('autoGate').hidden = false;
     const db = valid ? result.gates[index] : state.channels[index].gate;
@@ -421,7 +414,7 @@ function updateAuto(now) {
     for (const s of strips) {
       const estimate = estimates[s.index];
       threshold(s, gates[s.index]);
-      if (estimate.confidence === 'medium' && state.channels[s.index].dynamics.enabled)
+      if (estimate.confidence === 'medium')
         s.gate.querySelector('span').textContent = '≈' + estimate.db + ' dBFS';
     }
   } else {
@@ -465,18 +458,15 @@ function meters(bytes) {
         ? +$('threshold').value
         : (calibration?.gates?.[s.index] ?? state.channels[s.index].gate);
     if (db >= limit || (s.until >= now && db >= limit - dynamics.hysteresis)) s.until = now + dynamics.hold;
-    const open = !dynamics.enabled || s.until >= now;
+    const open = s.until >= now;
     s.gate.classList.toggle('open', open);
     for (const t of s.tracks) t.track.classList.toggle('closed', !open);
   }
 }
 function threshold(s, db) {
-  const enabled = state.channels[s.index].dynamics.enabled;
-  s.threshold.hidden = !enabled;
-  if (!enabled) db = -100;
   s.threshold.style.top = position(-db);
   for (const t of s.tracks) t.track.style.setProperty('--gate', position(-db));
-  s.gate.querySelector('span').textContent = enabled ? db + ' dBFS' : 'Off';
+  s.gate.querySelector('span').textContent = db + ' dBFS';
 }
 const rows = () =>
   state.markers
@@ -620,13 +610,10 @@ function pick(index) {
   $('link').onclick = () => settings(index);
 }
 function syncGate() {
-  if (!$('panel').open || !$('gateEnabled') || calibration) return;
+  if (!$('panel').open || !$('inputMeter') || calibration) return;
   const ch = state.channels[+$('inputMeter').dataset.channel];
-  $('gateEnabled').checked = ch.dynamics.enabled;
-  $('threshold').disabled = !ch.dynamics.enabled;
-  $('autoGate').disabled = !ch.dynamics.enabled || state.offline.includes($('device').value);
-  $('inputMeter').classList.toggle('bypass', !ch.dynamics.enabled);
-  $('db').value = ch.dynamics.enabled ? ch.gate + ' dBFS' : 'Off';
+  $('autoGate').disabled = state.offline.includes($('device').value);
+  $('db').value = ch.gate + ' dBFS';
   if (document.activeElement !== $('threshold')) {
     $('threshold').value = ch.gate;
     $('inputMeter').style.setProperty('--limit', gatePosition(ch.gate));
@@ -651,8 +638,7 @@ function settings(index) {
   );
   show(
     channelName(index) + ' · Input Gate',
-    `<label class="switch">Enable Input Gate<input type="checkbox" id="gateEnabled"></label>
-    <label for="threshold">Threshold <output id="db">${ch.gate} dBFS</output></label>
+    `<label for="threshold">Threshold <output id="db">${ch.gate} dBFS</output></label>
     <div id="inputMeter" data-channel="${index}" style="--limit:${gatePosition(ch.gate)}">
       <div data-channel="${index}"></div>${stereo ? `<div data-channel="${ch.partner}"></div>` : ''}
     </div>
@@ -671,11 +657,10 @@ function settings(index) {
   );
   sliders();
   function sendDynamics() {
-    const dynamics = { enabled: $('gateEnabled').checked };
+    const dynamics = { enabled: true };
     for (const [key] of gateControls) dynamics[key] = +$(key).value;
     rpc('channel.set', { index, dynamics });
   }
-  $('gateEnabled').onchange = sendDynamics;
   $('dynamics').onchange = sendDynamics;
   syncGate();
   const links = $('links');

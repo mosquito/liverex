@@ -23,7 +23,7 @@ impl Gate {
         let ms = |key: &str, max: u64| {
             (d[key].as_u64().unwrap_or(0).min(max) * u64::from(rate) / 1000) as usize
         };
-        let db = value["gate"].as_f64().unwrap_or(-54.).clamp(-100., 0.);
+        let db = value["gate"].as_f64().unwrap_or(-100.).clamp(-100., 0.);
         let hysteresis = d["hysteresis"].as_f64().unwrap_or(0.).clamp(0., 24.);
         let partner = value["partner"].as_u64().map(|n| n as usize);
         ensure!(partner.is_none_or(|i| i < count), "Invalid stereo pair");

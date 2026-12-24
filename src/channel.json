@@ -1,0 +1,7 @@
+{
+  "label": { "preset": "Mic", "suffix": "$NUM", "custom": "", "color": "var(--mint)" },
+  "arm": true,
+  "partner": null,
+  "gate": -100,
+  "dynamics": { "enabled": true, "attack": 2, "hold": 120, "release": 250, "hysteresis": 4, "preRoll": 40 }
+}

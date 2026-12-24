@@ -1,7 +1,7 @@
 import { loadProjects, saveProject } from './store.mjs';
 import { usbError, usbFiles, exportPlan, gigabytesPerHour } from './projects.mjs';
-import { metroSettings, outputs, clickControls, gateControls, devices, midiPorts } from './recording.mjs';
-import { updateChannels } from './channels.mjs';
+import { metroSettings, outputs, clickControls, devices, midiPorts } from './recording.mjs';
+import { defaults, restoreGates, updateChannels } from './channels.mjs';
 import { WebSocket } from 'ws';
 import { server, ws } from './server.mjs';
 let started = performance.now();
@@ -49,13 +49,9 @@ const state = {
   channels: names.map((name, i) => {
     const [preset, suffix = '$NUM'] = name.split(' ');
     return {
+      ...defaults(1)[0],
       label: { preset, suffix, custom: '' },
       arm: i % 8 !== 3,
-      gate: -54,
-      dynamics: {
-        enabled: true,
-        ...Object.fromEntries(gateControls.map(([key, , , , value]) => [key, value])),
-      },
       partner: null,
     };
   }),
@@ -358,6 +354,7 @@ function command(method, p) {
       if (settings.recording.inputs.some((name) => state.offline.includes(name)))
         throw { code: -32004, message: 'Reconnect the saved audio interfaces before you resume.' };
       Object.assign(state, settings);
+      restoreGates(state.channels);
       state.click = false;
       state.beatOrigin = Date.now();
       archive.splice(archive.indexOf(project), 1);
@@ -382,6 +379,7 @@ function command(method, p) {
       while (archive.some((a) => a.id === stamp(date))) date.setSeconds(date.getSeconds() + 1);
       state.fault = '';
       state.exportOptions = {};
+      for (const ch of state.channels) ch.gate = -100;
       log('Capture started');
       projectId = stamp(date);
       periods = [period(projectId, 0, state.recording.inputs)];

@@ -1498,12 +1498,6 @@ progress {
   cursor: pointer;
   color: var(--mint);
 }
-#inputMeter.bypass {
-  --limit: 0% !important;
-}
-#inputMeter.bypass::after {
-  display: none;
-}
 #status {
   padding: 0 10px;
 }

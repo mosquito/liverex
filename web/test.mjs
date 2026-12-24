@@ -320,7 +320,11 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
     ['4/4', '11/16', '11/16'],
   );
   assert.equal(updated.tempoMap.at(-1).bpm, 132);
-  const dynamics = { ...updated.channels[0].dynamics, enabled: false, hold: 500 };
+  assert.ok(updated.channels.every((ch) => ch.dynamics.enabled && ch.gate === -100));
+  const dynamics = { ...updated.channels[0].dynamics, enabled: true, hold: 500 };
+  assert.ok(
+    (await request(57, 'channel.set', { index: 0, dynamics: { ...dynamics, enabled: false } })).error,
+  );
   assert.equal(
     (await request(57, 'channel.set', { index: 0, dynamics: { ...dynamics, attack: -1 } })).error.code,
     -32602,
@@ -454,6 +458,7 @@ test(
     const start = await request(a, 'project.start');
     const project = { id: start.result.projectId };
     assert.ok(project.id);
+    assert.ok(start.result.channels.every((ch) => ch.dynamics.enabled && ch.gate === -100));
     const initial = new DatabaseSync(join(root, project.id, 'project.sqlite3'), { readOnly: true });
     try {
       const first = initial
