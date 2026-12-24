@@ -6,3 +6,8 @@ publish = false
 
 [dependencies]
 cpal = "0.18.2"
+wavpack = "0.4"
+anyhow = "1"
+
+[dev-dependencies]
+tempfile = "3"
