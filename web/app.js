@@ -151,7 +151,7 @@ function layout() {
       <div class="meter"><div class="track"><div></div><i></i></div>
       <i class="threshold"></i>
       <div class="scale">${[0, 6, 12, 24, 36, 48, 64, 80].map((v) => `<span style="top:${position(v)}">${v ? '−' + v : 0}</span>`).join('')}</div></div>
-      <button class="gate">Gate</button><button class="arm">ARM</button>`;
+      <button class="gate">Input Gate<span></span></button><button class="arm">ARM</button>`;
     el.querySelector('b').textContent = ch.name;
     const arm = el.querySelector('.arm');
     arm.setAttribute('aria-label', 'Hold to toggle ARM for ' + ch.name);
@@ -201,7 +201,7 @@ function meters(bytes) {
 function threshold(s, db) {
   s.threshold.style.top = position(-db);
   s.track.style.setProperty('--gate', position(-db));
-  s.gate.textContent = 'Gate ' + db;
+  s.gate.querySelector('span').textContent = db + ' dBFS';
 }
 const rows = () =>
   state.markers
@@ -235,8 +235,8 @@ function show(title, html) {
 function settings(index) {
   const ch = state.channels[index];
   show(
-    ch.name,
-    `<label for="threshold">Gate threshold <output id="db">${ch.gate} dBFS</output></label>
+    ch.name + ' · Input Gate',
+    `<label for="threshold">Threshold <output id="db">${ch.gate} dBFS</output></label>
     <div id="inputMeter" data-channel="${index}" style="--limit:${gatePosition(ch.gate)}"></div>
     <input id="threshold" type="range" min="-80" max="0" value="${ch.gate}">
     <p>Gray bars show levels below the threshold. When the gate closes, the recorder writes silence.</p>`,

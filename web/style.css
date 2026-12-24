@@ -87,7 +87,7 @@ header {
   color: #bbc1cc;
 }
 .status:before,
-.gate:before,
+.gate span:before,
 #take:before {
   content: '';
   display: inline-block;
@@ -98,7 +98,7 @@ header {
   margin-right: 8px;
 }
 .online .status:before,
-.gate.open:before {
+.gate.open span:before {
   background: var(--mint);
   box-shadow: 0 0 8px #61fbbc55;
 }
@@ -287,11 +287,15 @@ small {
   color: #939ba9;
 }
 .gate {
+  flex-direction: column;
   color: #ffbf78;
   padding: 0;
   white-space: nowrap;
-  font-size: 13px;
-  gap: 0;
+  font-size: 12px;
+  gap: 3px;
+}
+.gate span {
+  font-size: 11px;
 }
 .hold {
   touch-action: none;
