@@ -1483,24 +1483,79 @@ progress {
   overflow: auto;
   overflow-wrap: anywhere;
 }
-#browser:not([hidden]) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+#usbPicker {
+  width: min(660px, 96vw);
+  padding: clamp(8px, 2vw, 18px);
 }
-#browser label,
+#browser {
+  display: grid;
+  grid-template-columns: 34% minmax(0, 1fr);
+  gap: clamp(8px, 2vw, 18px);
+  margin-bottom: 18px;
+}
+#browser > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+#browser > div + div {
+  border-left: 1px solid #393e47;
+  padding-left: clamp(8px, 2vw, 18px);
+}
+#browser h3 {
+  margin: 4px 0 8px;
+}
+#drives {
+  flex: 1;
+}
+#drives button {
+  width: 100%;
+  text-align: left;
+  padding: 10px;
+  display: block;
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+#drives small {
+  display: block;
+  font-weight: 400;
+  margin-top: 5px;
+  color: #b9c3cf;
+}
+#drives [aria-pressed='true'] {
+  border-color: var(--mint);
+  color: var(--mint);
+  background: #203b35;
+}
 .location,
-#entries > * {
+#entries button {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
-#volume,
+#entries button {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+#entries button:after {
+  content: '›';
+  font-size: 20px;
+}
+#entries {
+  height: clamp(120px, 32vh, 300px);
+  align-content: start;
+}
+#destination {
+  overflow-wrap: anywhere;
+  text-align: left;
+  padding: 10px;
+  color: var(--mint);
+}
 #newFolder {
   min-width: 0;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 8px;
 }
 #newFolder {
   flex: 1;
@@ -1511,12 +1566,10 @@ progress {
   font-size: 16px;
 }
 #usbPath,
-#entries span,
 #jobInfo {
   overflow-wrap: anywhere;
 }
 #entries {
-  max-height: 200px;
   overflow: auto;
   display: grid;
   gap: 5px;

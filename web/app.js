@@ -52,6 +52,7 @@ function connect() {
     const msg = JSON.parse(data);
     if (msg.error) {
       finishAuto();
+      $('usbPicker').close();
       return show('Command failed', msg.error.message);
     }
     const next = msg.result ?? msg.params;
@@ -116,7 +117,8 @@ function connect() {
     $('status').textContent = warning || (state.projectId ? 'Demo capture' : 'Idle');
     $('status').classList.toggle('warn', !!warning);
     if ($('panel').open && $('health')) health();
-    if ($('panel').open && $('browser')) refreshDrive();
+    if ($('usbPicker').open) refreshDrive();
+    if ($('panel').open && $('exportForm')) $('exportForm').onchange();
     render();
   };
 }
@@ -836,7 +838,7 @@ function exportDialog(project, copy) {
       }
       <div id="explain"></div>
       <label>Destination<select id="target">${copy ? '' : '<option value="disk">Local exports</option>'}<option value="usb">USB drive</option></select></label>
-      <div id="browser" hidden></div><div id="capacity"></div>
+      <button id="destination" hidden></button><div id="capacity"></div>
       <strong id="estimate" role="status"></strong>
       <button id="sendJob">${copy ? 'Copy' : 'Export'} · Demo</button>
       <small>Simulation only. No files will be written.</small>
@@ -866,8 +868,9 @@ function exportDialog(project, copy) {
           : 'Join takes without pauses. Use silence for disarmed inputs.';
     const plan = exportPlan(project, options);
     const usb = options.target === 'usb';
-    $('browser').hidden = !usb;
+    $('destination').hidden = !usb;
     const drive = currentDrive();
+    $('destination').textContent = drive.name + ' /' + folder + '  ›';
     if (usb) Object.assign(options, { drive: drive.id, folder });
     const warning = usb && plan && usbError(drive, usbFiles(project, plan));
     const free = usb ? drive.free : state.storage.disk;
@@ -894,7 +897,8 @@ function exportDialog(project, copy) {
         preview();
       };
   $('exportForm').onchange = preview;
-  browse(preview);
+  $('destination').onclick = browse;
+  preview();
 }
 let lastMonitor = 'projects';
 function selectView(view) {
@@ -1288,7 +1292,13 @@ function health() {
  ${ports.map(([name, label, status]) => `<label>${label} · ${offline.includes(name) ? 'Offline' : status}<button data-port="${name}">${offline.includes(name) ? 'Connect' : 'Disconnect'}</button></label>`).join('')}
  <small>Loss of the clock source or a disk error stops capture, even when STOP is locked.</small>
  ${projectId ? '<button id="overrun">Simulate overrun</button><button id="diskError">Simulate disk error</button>' : ''}
+ ${state.drives.map((d) => `<label>${d.name} · USB<button data-drive="${d.id}">${d.status === 'Disconnected' ? 'Connect' : 'Disconnect'}</button></label>`).join('')}
  <h3>Event log</h3><div class="events">${state.events.map((e) => `<p>${e}</p>`).join('') || 'No events'}</div>`;
+  for (const button of $('health').querySelectorAll('[data-drive]')) {
+    const drive = button.dataset.drive;
+    const removed = state.drives.find((d) => d.id === drive).status === 'Disconnected';
+    button.onclick = () => rpc(removed ? 'demo.insert' : 'demo.remove', { drive });
+  }
   for (const button of $('health').querySelectorAll('[data-port]')) {
     const name = button.dataset.port;
     button.onclick = () => rpc('demo.port', { name, online: offline.includes(name) });
@@ -1300,77 +1310,68 @@ function health() {
 }
 let driveId,
   folder = '',
-  refreshDrive;
-const currentDrive = () => state.drives.find((d) => d.id === driveId) ?? state.drives[0];
-$('usb').onclick = () => {
-  show('USB files · Demo', '<div id="browser"></div>');
-  browse();
+  draftDrive,
+  draftFolder;
+const currentDrive = (id = driveId) => state.drives.find((d) => d.id === id) ?? state.drives[0];
+$('usb').onclick = browse;
+$('cancelDir').onclick = () => $('usbPicker').close();
+$('selectDir').onclick = () => {
+  driveId = draftDrive;
+  folder = draftFolder;
+  $('usbPicker').close();
+  if ($('panel').open && $('exportForm')) $('exportForm').onchange();
 };
-function browse(preview) {
-  refreshDrive = () => {
-    const drive = currentDrive();
-    const mounted = drive.status === 'Mounted';
-    const busy = state.job?.status === 'Running' && state.job.drive === drive.id;
-    const removed = drive.status === 'Disconnected';
-    const prefix = folder ? folder + '/' : '';
-    const entries = drive.entries.filter(
-      (e) => e.path.startsWith(prefix) && !e.path.slice(prefix.length).includes('/'),
-    );
-    const draft = $('newFolder')?.value ?? '';
-    $('browser').innerHTML =
-      `<label>USB drive<select id="volume">${state.drives.map((d) => `<option value="${d.id}" ${d === drive ? 'selected' : ''}>${d.name} · ${d.fs}</option>`).join('')}</select></label>
- <span>${drive.status} · ${sizeLabel(drive.free)} free of ${drive.total} GB</span>
- ${
-   !preview
-     ? `<div class="projectActions">
- ${removed ? '' : `<button id="mount" ${busy ? 'disabled' : ''}>${mounted ? 'Eject' : 'Mount'}</button>`}
- <button id="remove">${removed ? 'Connect' : 'Disconnect'} · Demo</button></div>`
-     : ''
- }
- ${
-   mounted
-     ? `<div class="location"><button id="upDir" ${folder ? '' : 'disabled'}>Up</button><strong id="usbPath"></strong></div>
- <div id="entries"></div>
- <div class="location"><input id="newFolder" placeholder="New folder" aria-label="New folder name" maxlength="48"><button id="createDir">Create</button></div>`
-     : ''
- }`;
-    $('volume').onchange = (e) => {
-      driveId = e.target.value;
-      folder = '';
-      refreshDrive();
-    };
-    const send = (method, params = {}) => rpc(method, { drive: drive.id, ...params });
-    if ($('mount')) $('mount').onclick = () => send(mounted ? 'usb.eject' : 'usb.mount');
-    if ($('remove')) $('remove').onclick = () => send(removed ? 'demo.insert' : 'demo.remove');
-    if (mounted) {
-      $('usbPath').textContent = '/' + folder;
-      $('upDir').onclick = () => {
-        folder = folder.split('/').slice(0, -1).join('/');
-        refreshDrive();
-      };
-      $('newFolder').value = draft;
-      $('createDir').onclick = () => {
-        const name = $('newFolder').value.trim();
-        if (!name) return $('newFolder').focus();
-        send('usb.mkdir', { folder, name });
-        $('newFolder').value = '';
-      };
-      for (const entry of entries) {
-        const dir = entry.size === undefined;
-        const row = document.createElement(dir ? 'button' : 'div');
-        const label = document.createElement('span');
-        label.textContent = entry.path.slice(prefix.length);
-        row.append(label, dir ? '›' : entry.size ? sizeLabel(entry.size) : '<1 MB');
-        if (dir)
-          row.onclick = () => {
-            folder = entry.path;
-            refreshDrive();
-          };
-        $('entries').append(row);
-      }
-      if (!entries.length) $('entries').textContent = 'Empty folder';
-    }
-    preview?.();
-  };
+function browse() {
+  draftDrive = currentDrive().id;
+  openFolder(folder);
+  $('usbPicker').showModal();
+}
+function openFolder(path) {
+  draftFolder = path;
+  $('newFolder').value = '';
+  $('entries').scrollTop = 0;
   refreshDrive();
+}
+function refreshDrive() {
+  const drive = currentDrive(draftDrive);
+  const mounted = drive.status === 'Mounted';
+  $('drives').replaceChildren();
+  for (const d of state.drives) {
+    const button = document.createElement('button');
+    button.setAttribute('aria-pressed', d === drive);
+    const detail = document.createElement('small');
+    detail.textContent = d.status === 'Mounted' ? d.fs + ' · ' + sizeLabel(d.free) + ' free' : d.status;
+    button.append(d.name, detail);
+    button.onclick = () => {
+      draftDrive = d.id;
+      openFolder('');
+    };
+    $('drives').append(button);
+  }
+  $('mount').hidden = drive.status === 'Disconnected';
+  $('mount').disabled = state.job?.status === 'Running' && state.job.drive === drive.id;
+  $('mount').textContent = mounted ? 'Eject' : 'Mount';
+  $('mount').onclick = () => rpc(mounted ? 'usb.eject' : 'usb.mount', { drive: drive.id });
+  $('selectDir').disabled = $('createDir').disabled = $('newFolder').disabled = !mounted;
+  $('upDir').disabled = !mounted || !draftFolder;
+  $('upDir').onclick = () => openFolder(draftFolder.split('/').slice(0, -1).join('/'));
+  $('usbPath').textContent = mounted ? '/' + draftFolder : drive.status;
+  $('entries').replaceChildren();
+  if (!mounted) return;
+  const prefix = draftFolder ? draftFolder + '/' : '';
+  for (const entry of drive.entries) {
+    const name = entry.path.slice(prefix.length);
+    if (entry.size !== undefined || !entry.path.startsWith(prefix) || name.includes('/')) continue;
+    const row = document.createElement('button');
+    row.textContent = name;
+    row.onclick = () => openFolder(entry.path);
+    $('entries').append(row);
+  }
+  if (!$('entries').childElementCount) $('entries').textContent = 'No subfolders';
+  $('createDir').onclick = () => {
+    const name = $('newFolder').value.trim();
+    if (!name) return $('newFolder').focus();
+    rpc('usb.mkdir', { drive: drive.id, folder: draftFolder, name });
+    $('newFolder').value = '';
+  };
 }

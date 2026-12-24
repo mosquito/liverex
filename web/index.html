@@ -34,8 +34,8 @@
           <span class="spacer"></span>
           <button id="midiSetup" hidden>Sources</button>
           <button id="saveSettings" hidden>Apply</button>
-          <button id="usb" hidden>USB files</button
-          ><select id="deviceFilter" aria-label="Filter projects by interface">
+          <button id="usb">USB</button>
+          <select id="deviceFilter" aria-label="Filter projects by interface">
             <option value="">All devices</option>
           </select>
           <button id="prev" hidden aria-label="Previous channels"><i data-icon="left"></i></button>
@@ -121,6 +121,33 @@
         <span class="spacer"></span><button aria-label="Close" id="close">×</button>
       </div>
       <div id="content"></div>
+    </dialog>
+    <dialog id="usbPicker" aria-label="Select a USB folder">
+      <div id="browser">
+        <div>
+          <h3>Drive</h3>
+          <div id="drives"></div>
+          <button id="mount"></button>
+        </div>
+        <div>
+          <h3>Folder</h3>
+          <div class="location">
+            <button id="upDir" aria-label="Parent folder">↑</button><strong id="usbPath"></strong>
+          </div>
+          <div id="entries"></div>
+          <div class="location">
+            <input
+              id="newFolder"
+              placeholder="New folder"
+              aria-label="New folder name"
+              maxlength="48"
+            /><button id="createDir">Create</button>
+          </div>
+        </div>
+      </div>
+      <div class="projectActions">
+        <button id="cancelDir">Cancel</button><button class="primary" id="selectDir">Select folder</button>
+      </div>
     </dialog>
   </body>
 </html>
