@@ -215,6 +215,28 @@ pub fn usb(s: &mut V, method: &str, p: &V, root: &Path, exports: &Path) -> Resul
             "Check the drive and export"
         );
         if eject {
+            if let Some(start) = p.get("start") {
+                let job = &s["job"];
+                ensure!(
+                    job["start"] == *start
+                        && job["drive"] == d["id"]
+                        && job["target"] == "usb"
+                        && job["status"] == "Completed"
+                        && job["ejected"] != true,
+                    "Check the completed export"
+                );
+                let path = Path::new(string(&job["path"])?);
+                ensure!(
+                    path.starts_with(string(&d["path"])?) && path.is_dir(),
+                    "Check the USB drive"
+                );
+                ensure!(
+                    !list.iter().any(|v| v["device"] == d["device"]
+                        && v["id"] != d["id"]
+                        && v["status"] == "Mounted"),
+                    "Eject the other volumes first"
+                );
+            }
             for v in list
                 .iter()
                 .filter(|v| v["device"] == d["device"] && v["status"] == "Mounted")
@@ -273,6 +295,15 @@ pub fn usb(s: &mut V, method: &str, p: &V, root: &Path, exports: &Path) -> Resul
             _ => bail!("Unsupported system"),
         };
         list = drives()?;
+        if eject && s["job"]["drive"] == p["drive"] && s["job"]["status"] == "Completed" {
+            ensure!(
+                !list
+                    .iter()
+                    .any(|v| v["id"] == p["drive"] && v["status"] == "Mounted"),
+                "Drive still mounted"
+            );
+            s["job"]["ejected"] = true.into();
+        }
     } else if d["status"] == "Mounted" {
         let path = folder(d, p)?;
         if method == "usb.mkdir" {

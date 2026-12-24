@@ -129,6 +129,7 @@ function openSocket(firstAttempt) {
     clearTimeout(timeout);
     client.onopen = client.onclose = client.onmessage = null;
     socket = undefined;
+    ejectRequest = null;
     client.close();
     if (firstAttempt && stage === 'WebSocket failed') {
       openSocket(false);
@@ -175,6 +176,10 @@ function openSocket(firstAttempt) {
       return;
     }
     if (msg.error) {
+      if (msg.id === ejectRequest) {
+        ejectRequest = null;
+        drawProjects();
+      }
       finishAuto();
       $('usbPicker').close();
       return show('Command failed', escapeText(msg.error.message));
@@ -829,6 +834,13 @@ bindHold(
   (id) => rpc('project.finish', { id }),
 );
 $('cancelJob').onclick = () => rpc('export.cancel', { start: state.job.start });
+let ejectRequest = null;
+$('ejectJob').onclick = () => {
+  if (!connected()) return;
+  rpc('usb.eject', { drive: state.job.drive, start: state.job.start });
+  ejectRequest = id;
+  drawProjects();
+};
 
 function drawStorage(ms) {
   const { storage, recording, projectId, used } = state;
@@ -971,6 +983,16 @@ function drawProjects() {
       $('jobInfo').textContent = job.error || job.path || projectLabel(job.id);
     }
     $('cancelJob').hidden = !running;
+    const eject = $('ejectJob');
+    const mounted = state.drives.some((d) => d.id === job.drive && d.status === 'Mounted');
+    eject.hidden = job.target !== 'usb' || !['Completed', 'Complete'].includes(job.status);
+    if (!mounted || job.ejected || eject.hidden) ejectRequest = null;
+    eject.disabled = !mounted || job.ejected || ejectRequest !== null;
+    eject.textContent = job.ejected
+      ? 'Done'
+      : ejectRequest !== null
+        ? 'Ejecting…'
+        : mounted ? 'Safe eject drive' : 'Unavailable';
     $('jobEta').hidden = $('jobProgress').hidden = !running;
   }
   if (!project) {

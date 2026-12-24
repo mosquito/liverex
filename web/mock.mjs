@@ -420,7 +420,10 @@ function command(method, p) {
         }
         d.status = 'Disconnected';
       } else if (method === 'demo.insert' && d.status === 'Disconnected') d.status = 'Mounted';
-      else if (method === 'usb.eject' && !busy && d.status === 'Mounted') d.status = 'Safe to remove';
+      else if (method === 'usb.eject' && !busy && d.status === 'Mounted') {
+        d.status = 'Safe to remove';
+        if (job?.drive === d.id && job.status === 'Complete') job.ejected = true;
+      }
       else if (method === 'usb.mount' && d.status === 'Safe to remove') d.status = 'Mounted';
       else throw invalid;
       log(d.name + ' · ' + d.status);
