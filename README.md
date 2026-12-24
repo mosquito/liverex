@@ -197,15 +197,14 @@ Origin headers. Set `LIVEREX_ORIGIN` to the exact public origin, for example
 `https://recorder.example.org`, without a final slash. The origin check
 does not authenticate users. Do not expose the Node port to the network.
 
-### LiveRex access point on Linux
+### HTTP access on Linux
 
 The optional `deploy/liverex-wifi.socket` and `deploy/liverex-wifi.service`
-units forward port 80 on `wlo1` to the local recorder. Set
-`LIVEREX_ORIGIN=http://172.24.0.1` and `LIVEREX_PASSWORD` in
+units forward port 80 on all IPv4 and IPv6 interfaces to the local recorder.
+Leave `LIVEREX_ORIGIN` unset for same-origin HTTP. Set `LIVEREX_PASSWORD` in
 `/etc/liverex.env`. Use a unique password. Only root must have access
 to this file (mode 0600). Sign in as `liverex`. HTTP Basic authentication
-does not encrypt credentials. Use this configuration only on a trusted
-Wi-Fi network. Install both units in `/etc/systemd/system`, reload systemd,
+does not encrypt credentials. Limit access to trusted networks. Install both units in `/etc/systemd/system`, reload systemd,
 and enable and start `liverex-wifi.socket` after the recorder is ready.
 
 ### Automatic USB mounts on Arch Linux

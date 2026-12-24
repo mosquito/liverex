@@ -1,5 +1,6 @@
 [Unit]
-Description=LiveRex Wi-Fi control proxy
+Description=LiveRex HTTP control proxy
+ConditionPathExists=/etc/liverex.env
 Requires=liverex.service
 After=liverex.service
 

@@ -1008,7 +1008,14 @@ test('require the configured password for HTTP and WebSocket requests', () => {
   assert(!authorized('Bearer test', 'test'));
 });
 
-test('allow local control and the configured proxy only', () => {
+test('allow the same HTTP host with a password or an explicit proxy', () => {
+  for (const host of ['192.168.16.171', '[fd16::1]', 'liverex.local']) {
+    assert(allowedOrigin('http://' + host, host, '', true));
+    assert(!allowedOrigin('http://' + host, host, '', false));
+    assert(!allowedOrigin('http://other', host, '', true));
+    assert(!allowedOrigin(undefined, host, '', true));
+    assert(!allowedOrigin('http://' + host, host, 'https://other', true));
+  }
   assert(allowedOrigin('http://172.24.0.1', '172.24.0.1', 'http://172.24.0.1'));
   assert(!allowedOrigin('http://172.24.0.1', 'other', 'http://172.24.0.1'));
   assert(allowedOrigin('http://127.0.0.1:8790', '127.0.0.1:8790'));

@@ -37,7 +37,13 @@ export const server = createServer((req, res) => {
   );
   res.end(readFileSync(new URL(name, import.meta.url)));
 });
-export function allowedOrigin(origin, host, proxy = process.env.LIVEREX_ORIGIN) {
+export function allowedOrigin(
+  origin,
+  host,
+  proxy = process.env.LIVEREX_ORIGIN,
+  protectedAccess = !!password,
+) {
+  if (!proxy && protectedAccess && host && origin === 'http://' + host) return true;
   if (proxy && origin === proxy && (proxy === 'https://' + host || proxy === 'http://' + host)) return true;
   return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) && origin === 'http://' + host;
 }
