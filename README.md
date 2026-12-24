@@ -84,9 +84,10 @@ complete audio blocks after a failure. Keep the original media.
 In Projects, select an archive to change the stereo layout or export.
 STEMS supports WAV and FLAC. RAW includes all stored audio. Without
 RAW, the export joins takes and inserts silence for disabled channels.
-RPP uses full WAV sources and positions items on the project timeline.
+RPP copies the original WavPack files to `media/<device>/`. Each item uses
+the local input channels and the start offset in its source file.
 Set `EXPORTS` to change the local export directory. Allow space for the
-uncompressed audio. USB operations require access to the selected volume.
+full source files, including audio between takes. USB operations require access to the selected volume.
 
 Settings shows the recorder time. Manual changes require the system
 permission to set time and confirmation that network time is off.

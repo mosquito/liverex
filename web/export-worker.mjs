@@ -27,8 +27,9 @@ function progress(fraction) {
 async function run({ dir, dest, job }) {
   const plan = loadTimeline(dir, job.format === 'RPP' || job.raw);
   const out = mkdtempSync(join(dest, job.id + '-' + job.format + '-'));
-  if (job.format === 'Copy') {
-    const files = ['project.sqlite3', ...plan.allSegments.map((s) => s.path)];
+  if (job.format !== 'STEMS') {
+    const files = plan.allSegments.map((s) => s.path);
+    if (job.format === 'Copy') files.unshift('project.sqlite3');
     const total = files.reduce((sum, f) => sum + statSync(join(dir, f)).size, 0);
     let bytes = 0;
     for (const file of files) {
@@ -41,6 +42,8 @@ async function run({ dir, dest, job }) {
   } else {
     for (const [i, part] of plan.plans.entries())
       await stems(dir, out, part, job.codec ?? 'WAV', signal, (f) => progress((i + f) / plan.plans.length));
+  }
+  if (job.format !== 'Copy') {
     const ports = exportMidi(dir, out, plan, job);
     if (job.format === 'RPP') writeRpp(out, plan, ports);
     for (const file of readdirSync(out, { recursive: true, withFileTypes: true })) {

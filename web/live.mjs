@@ -514,7 +514,7 @@ async function handle(method, p) {
         check(drive?.path, 'Select a mounted USB drive');
         dest = directory(drive, p.folder);
         const maxFile =
-          plan.format === 'Copy'
+          plan.format !== 'STEMS'
             ? project.maxFile
             : (plan.size * 1e9 * (project.channels.some((c) => c.partner !== null) ? 2 : 1)) /
                 project.channels.length +

@@ -36,14 +36,14 @@ export function writeRpp(out, raw, midi) {
     }
     lines.push('  >');
   }
-  function item(file, start, count, mode, pan, type) {
+  function item(file, start, count, mode, pan, type, skip) {
     lines.push(
       '    <ITEM',
       '      POSITION ' + seconds(start),
       '      LENGTH ' + seconds(count),
       '      LOOP 0',
-      '      BEATATTACHMODE 0',
-      '      SOFFS ' + seconds(start),
+      '      BEAT 0',
+      '      SOFFS ' + seconds(skip),
       '      PLAYRATE 1 1 0 -1 0 0.0025',
       '      VOLPAN 1 ' + pan + ' 1 -1',
       '      CHANMODE ' + mode,
@@ -72,7 +72,7 @@ export function writeRpp(out, raw, midi) {
       lines.push(
         '  <TRACK',
         '    NAME ' + quote(t.name),
-        '    ICON ' + quote(icon),
+        '    TRACKIMGFN ' + quote(icon),
         '    PEAKCOL ' + (0x1000000 + Buffer.from(hex.slice(1), 'hex').readUIntLE(0, 3)),
       );
       const [left, right] = t.indices;
@@ -82,14 +82,18 @@ export function writeRpp(out, raw, midi) {
           r = b.armed[right];
         if (!l && !r) continue;
         const side = right === undefined || l === r ? 0 : l ? -1 : 1;
-        item(t.file, b.start, b.count, side === 0 ? 0 : side < 0 ? 3 : 4, side, 'WAVE');
+        const channel = l ? left : right;
+        if (channel >= 128 || (l && r && right !== left + 1)) throw new Error('Unsupported channel pair');
+        // REAPER groups channel modes in banks of 64 mono and 64 stereo modes.
+        const mode = 3 + channel + (channel >= 64 ? 64 : 0) + (l && r ? 64 : 0);
+        item(b.path.replaceAll('\\', '/'), b.start, b.count, mode, side, 'WAVPACK', b.skip);
       }
       lines.push('  >');
     }
   }
   for (const { file, port } of midi) {
     lines.push('  <TRACK', '    NAME ' + quote('MIDI ' + port));
-    item(file, 0, raw.frames, 0, 0, 'MIDI');
+    item(file, 0, raw.frames, 0, 0, 'MIDI', 0);
     lines.push('  >');
   }
   lines.push('>');

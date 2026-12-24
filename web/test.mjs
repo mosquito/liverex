@@ -590,10 +590,16 @@ test(
         const saved = (await request(c, 'state.get')).result.archive.find((a) => a.id === project.id);
         assert.deepEqual(saved.exportOptions, opts);
       }
-      if (secondary.length && format !== 'cancel') {
+      if (format === 'RPP') {
         const dir = join(root, project.id);
-        const { plans, length } = loadTimeline(dir, format === 'RPP');
-        const ext = format === 'RPP' ? '.wav' : '.flac';
+        for (const { path } of loadTimeline(dir, true).allSegments)
+          assert.ok(readFileSync(join(job.path, path)).equals(readFileSync(join(dir, path))));
+        assert.ok(!readdirSync(job.path).some((name) => /\.wav$|project\.sqlite3/.test(name)));
+      }
+      if (secondary.length && format === 'STEMS') {
+        const dir = join(root, project.id);
+        const { plans, length } = loadTimeline(dir, false);
+        const ext = '.flac';
         const files = readdirSync(job.path).filter((name) => name.endsWith(ext));
         assert.equal(files.length, plans[0].tracks.length + plans[1].tracks.length);
         for (const name of files) {
@@ -830,7 +836,10 @@ test('reference full source positions for disarmed stereo sides', (t) => {
       frames: 40,
       rate: 10,
       takes: [{ start: 10, end: 30 }],
-      segments: [{ path: 'a', start_frame: 0, frame_count: 40 }],
+      segments: [
+        { path: 'media/a/one.wv', start_frame: 5, frame_count: 10 },
+        { path: 'media/a/two.wv', start_frame: 20, frame_count: 20 },
+      ],
       events: [
         { kind: 'channel.set', data, frame: 0 },
         { kind: 'marker.add', frame: 12 },
@@ -838,20 +847,58 @@ test('reference full source positions for disarmed stereo sides', (t) => {
     },
     true,
   );
-  raw.tracks[0].file = '01 Bass.wav';
   writeRpp(dir, raw, []);
   const text = readFileSync(join(dir, 'session.rpp'), 'utf8');
   for (const line of [
     'POSITION 1.0',
-    'SOFFS 1.0',
-    'LENGTH 2.0',
+    'SOFFS 0.5',
+    'LENGTH 0.5',
+    'POSITION 2.0',
+    'SOFFS 0.0',
+    'LENGTH 1.0',
     'CHANMODE 4',
     'MARKER 2 1.2',
-    'FILE "01 Bass.wav"',
-    'ICON "icons/1.png"',
+    '<SOURCE WAVPACK',
+    'FILE "media/a/one.wv"',
+    'FILE "media/a/two.wv"',
+    'TRACKIMGFN "icons/1.png"',
+    'BEAT 0',
   ])
     assert.ok(text.includes(line), line);
+  assert.doesNotMatch(text, /\b(?:ICON|BEATATTACHMODE)\b/);
+  assert.equal(text.match(/<ITEM/g).length, 2);
   assert.ok(readFileSync(join(dir, 'icons/1.png')).length > 80);
+});
+
+test('select local mono and stereo channels in each WavPack file', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'rpp-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = {
+    frames: 40,
+    rate: 10,
+    takes: [{ start: 0, end: 40 }],
+    events: [],
+  };
+  const pair = { preset: 'Bass', suffix: '$NUM' };
+  const data = [
+    { partner: null, arm: true, label: pair },
+    { partner: 2, arm: true, pairLabel: pair },
+    { partner: 1, arm: true },
+  ];
+  const plans = [3, 1].map((channels) =>
+    timeline(
+      {
+        ...project,
+        channels,
+        segments: [{ path: 'media/' + channels + '/input.wv', start_frame: 0, frame_count: 40 }],
+        events: [{ kind: 'channel.set', data: data.slice(0, channels), frame: 0 }],
+      },
+      true,
+    ),
+  );
+  writeRpp(dir, { ...project, plans }, []);
+  const text = readFileSync(join(dir, 'session.rpp'), 'utf8');
+  assert.deepEqual(text.match(/CHANMODE \d+/g), ['CHANMODE 3', 'CHANMODE 68', 'CHANMODE 3']);
 });
 
 import { directory, browse, inUse } from './usb.mjs';

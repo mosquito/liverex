@@ -93,8 +93,8 @@ test(
         '-i',
         'pipe:0',
         '-c:a',
-        'pcm_s24le',
-        join(dir, 'input.wav'),
+        'wavpack',
+        join(dir, 'input.wv'),
       ],
       { input: pcm },
     );
@@ -108,7 +108,7 @@ test(
         frames,
         rate: 48000,
         takes: [{ start: 12000, end: 36000 }],
-        segments: [{ path: 'a', start_frame: 0, frame_count: frames }],
+        segments: [{ path: 'input.wv', start_frame: 0, frame_count: frames }],
         events: [
           { kind: 'channel.set', data, frame: 0 },
           { kind: 'marker.add', frame: 12500 },
@@ -117,7 +117,6 @@ test(
       },
       true,
     );
-    raw.tracks[0].file = 'input.wav';
     writeRpp(dir, raw, []);
     const path = join(dir, 'session.rpp'),
       ini = join(dir, 'reaper.ini');

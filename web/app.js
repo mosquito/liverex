@@ -1024,7 +1024,7 @@ function exportDialog(project, copy) {
     $('explain').textContent = copy
       ? 'Copy the full LiveRex project, including audio between takes.'
       : !stems
-        ? 'REAPER project with complete source files, MIDI and icons. Includes audio between takes.'
+        ? 'REAPER project with original WavPack files, MIDI and icons. Includes audio between takes.'
         : options.raw
           ? 'Full session, including disarmed inputs and audio between takes.'
           : 'Join takes without pauses. Use silence for disarmed inputs.';
@@ -1042,10 +1042,11 @@ function exportDialog(project, copy) {
         state.live
           ? [
               {
-                size: copy
-                  ? project.maxFile / 1e9
-                  : (plan.size * (project.channels.some((c) => c.partner !== null) ? 2 : 1)) /
-                    project.channels.length,
+                size:
+                  plan.format !== 'STEMS'
+                    ? project.maxFile / 1e9
+                    : (plan.size * (project.channels.some((c) => c.partner !== null) ? 2 : 1)) /
+                      project.channels.length,
               },
             ]
           : usbFiles(project, plan),
