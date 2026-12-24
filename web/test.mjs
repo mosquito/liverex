@@ -438,7 +438,8 @@ test(
     const a = await connect(),
       b = await connect();
     const device = process.env.LIVEREX_TEST_INPUT;
-    const settings = await request(a, 'recording.set', { device, bits: 24 });
+    const midi=process.env.LIVEREX_TEST_MIDI?[process.env.LIVEREX_TEST_MIDI]:[];
+    const settings = await request(a, 'recording.set', { device, bits: 24, midi });
     assert.equal(settings.result.recording.bits, 24);
     const start = await request(a, 'project.start');
     const project = { id: start.result.projectId };
@@ -483,6 +484,7 @@ test(
       assert.equal(pair.result.archive[0].channels[1].arm, true);
     }
     const restored = (await request(c, 'project.resume', project)).result;
+    assert.deepEqual(restored.recording.midi,midi);
     assert.equal(restored.channels[0].label.custom, 'Bass DI');
     assert.equal(restored.channels[0].gate, -68);
     assert.equal(restored.channels[0].arm, false);

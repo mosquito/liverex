@@ -60,6 +60,19 @@ function connect() {
   socket.onmessage = ({ data }) => {
     if (typeof data !== 'string') return meters(new Uint8Array(data));
     const msg = JSON.parse(data);
+    if (msg.method === 'midi.activity') {
+      for (const row of $('midiMonitor').children) {
+        const mask = msg.params[row.dataset.port] ?? 0;
+        row.querySelectorAll('.channels span').forEach((cell, i) => {
+          if (mask & (1 << i)) {
+            cell.classList.add('active');
+            clearTimeout(cell.expiry);
+            cell.expiry = setTimeout(() => cell.classList.remove('active'), 180);
+          }
+        });
+      }
+      return;
+    }
     if (msg.method === 'storage.changed') {
       if (state?.projectId) {
         const low = state.storage.disk < 5;
@@ -674,19 +687,20 @@ function settings(index) {
 }
 $('close').onclick = () => $('panel').close();
 function drawMidi() {
-  const ports = midiPorts.filter((port) => state.recording.midi.includes(port.id));
+  const ports = (state.midiPorts ?? midiPorts).filter((port) => state.recording.midi.includes(port.id));
   $('midiMonitor').innerHTML =
     ports
       .map(
         (port) => `
     <div class="port">
-      <div><strong>${port.name}</strong> <span>${state.offline.includes(port.id) ? 'Offline' : port.type}</span></div>
-      <div class="channels" ${state.offline.includes(port.id) ? 'hidden' : ''} aria-label="${port.name} channels">
+      <div><strong>${escapeText(port.name)}</strong> <span>${state.offline.includes(port.id) ? 'Offline' : port.type}</span></div>
+      <div class="channels" ${state.offline.includes(port.id) ? 'hidden' : ''} aria-label="MIDI channels">
         ${Array.from({ length: 16 }, (_, i) => `<span>${i + 1}</span>`).join('')}
       </div>
     </div>`,
       )
       .join('') || '<p>No MIDI inputs selected. Tap Sources to select a port.</p>';
+  ports.forEach((port, i) => ($('midiMonitor').children[i].dataset.port = port.id));
 }
 const sizeLabel = (size) => (size < 0.1 ? Math.ceil(size * 1000) + ' MB' : size.toFixed(1) + ' GB');
 function escapeText(value) {
@@ -1045,7 +1059,7 @@ $('midiSetup').onclick = () => {
 };
 // Simulate channel activity for the demo.
 setInterval(() => {
-  if ($('midiMonitor').hidden || !connected()) return;
+  if (state?.live || $('midiMonitor').hidden || !connected()) return;
   for (const channels of document.querySelectorAll('.channels:not([hidden])')) {
     for (const cell of channels.children) cell.classList.remove('active');
     if (Math.random() < 0.8)
@@ -1141,7 +1155,7 @@ function recordingSettings() {
       </div>
       ${
         state.live
-          ? ''
+          ? '<div id="midiSettings"><strong>MIDI input ports</strong><div id="ports"></div></div>'
           : `<div id="midiSettings">
         <strong>MIDI input ports</strong>
         <div id="ports">${midiPorts
@@ -1164,13 +1178,21 @@ function recordingSettings() {
       }
     </div>`;
   if (state.live) {
+    for (const port of state.midiPorts ?? []) {
+      const button = document.createElement('button');
+      button.value = port.id;
+      button.textContent = port.name;
+      button.setAttribute('aria-pressed', midi.includes(port.id));
+      $('ports').append(button);
+    }
+    if (!$('ports').children.length) $('ports').textContent = 'No MIDI inputs available';
     $('inputHint').textContent = state.projectId
       ? 'Finish the project to change the input or sample format.'
       : 'Select one input. Its clock sets the recording rate. Resume uses the saved project settings.';
     $('saveSettings').disabled = !!state.projectId || !sourcesList.length;
   } else $('editClock').onclick = editClock;
   drawClock();
-  const ports = state.live ? [] : [...$('ports').children];
+  const ports = [...$('ports').children];
   for (const b of ports)
     b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
   const sources = [...$('sources').children];
@@ -1227,6 +1249,7 @@ function recordingSettings() {
   $('saveSettings').onclick = () => {
     if (state.live) {
       rpc('recording.set', {
+        midi: selected(ports),
         device: sourcesList.find((d) => selected().includes(d.name)).id,
         bits: floating ? 32 : +depth.value,
       });

@@ -7,6 +7,7 @@ macro_rules! report {
 }
 
 mod capture;
+mod midi;
 
 use anyhow::{Result, bail, ensure};
 use cpal::traits::{DeviceTrait, HostTrait};
@@ -20,6 +21,10 @@ fn main() -> Result<()> {
     let host = cpal::default_host();
     let args: Vec<_> = std::env::args().skip(1).collect();
     let (path, id, bits, saved) = match args.as_slice() {
+        [cmd] if cmd == "midi" => {
+            midi::list();
+            return Ok(());
+        }
         [cmd] if cmd == "inputs" => {
             for device in host.input_devices()? {
                 if let (Ok(id), Ok(name), Ok(input)) = (

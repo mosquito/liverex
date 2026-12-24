@@ -22,6 +22,12 @@ const inputs = execFileSync(exe, ['inputs'], { encoding: 'utf8' })
 for (const [i, d] of inputs.entries()) {
   if (inputs.some((other, j) => i !== j && other.name === d.name)) d.name += ' ' + (i + 1);
 }
+const midiPorts = execFileSync(exe, ['midi'], { encoding: 'utf8' })
+  .split(/\r?\n/)
+  .filter(Boolean)
+  .map((s) => JSON.parse(s));
+let midi = [],
+  offline = [];
 let source = inputs[0],
   bits = 18,
   child,
@@ -48,9 +54,14 @@ function readProject(id) {
       throw new Error('Invalid segment path');
     const takes = db.prepare('SELECT start_frame AS start,end_frame AS end FROM takes ORDER BY id').all();
     const ms = (frames) => Math.round((frames * 1000) / p.rate);
-    let channels = defaults(p.channels),
+    let ports = [],
+      channels = defaults(p.channels),
       markers = [];
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").get()) {
+      ports = JSON.parse(
+        db.prepare("SELECT data FROM events WHERE kind='midi.ports' ORDER BY id DESC LIMIT 1").get()?.data ??
+          '[]',
+      );
       const layout = db
         .prepare(
           "SELECT data FROM events WHERE kind IN ('channel.label','channel.set','channel.arm','gates.set','layout') ORDER BY id DESC LIMIT 1",
@@ -63,6 +74,7 @@ function readProject(id) {
         .map((row) => ms(row.frame));
     }
     return {
+      midi: ports,
       channels,
       markers,
       id,
@@ -106,13 +118,14 @@ function disk() {
 function snapshot() {
   return {
     live: true,
+    midiPorts,
     devices: inputs,
     projectId: current?.id ?? null,
     recording: {
       inputs: source ? [source.name] : [],
       clock: source?.name,
       bits,
-      midi: [],
+      midi,
       rate: source?.rate,
       count: source?.count,
     },
@@ -124,7 +137,7 @@ function snapshot() {
     periods: current?.periods ?? [],
     takes: current?.takes ?? [],
     ms: current?.duration ?? 0,
-    offline: [],
+    offline,
     markers: current?.markers ?? [],
     channels: current?.channels ?? [],
   };
@@ -145,9 +158,10 @@ function acknowledge(event) {
 }
 function start(project) {
   const args = project ? ['resume', join(root, project.id)] : ['new', root, source.id, String(bits)];
+  if (project) midi = project.midi;
   child = spawn(exe, args, {
     detached: process.platform !== 'win32',
-    env: { ...process.env, LIVEREX_METERS: '1' },
+    env: { ...process.env, LIVEREX_METERS: '1', LIVEREX_MIDI: JSON.stringify(midi) },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   child.on('error', console.error);
@@ -155,6 +169,19 @@ function start(project) {
   const lines = createInterface({ input: child.stdout });
   lines.on('line', (line) => {
     const [event, value, data] = line.split(' ');
+    if (event === 'PORTS') {
+      const connected = JSON.parse(line.slice(6));
+      const next = midi.filter((id) => !connected.includes(id));
+      if (next.join() !== offline.join()) {
+        offline = next;
+        if (current) notify('state.changed', snapshot());
+      }
+    }
+    if (event === 'MIDI_LOSS') {
+      fault = 'MIDI queue full';
+      notify('state.changed', snapshot());
+    }
+    if (event === 'MIDI') notify('midi.activity', JSON.parse(line.slice(5)));
     if (event === 'LEVEL' && current) {
       current.duration = Math.round((Number(value) * 1000) / source.rate);
       const levels = Buffer.from(JSON.parse(data));
@@ -187,6 +214,7 @@ function start(project) {
   child.once('close', (code) => {
     const finished = code === 0 && pending?.event === 'finish';
     child = current = null;
+    offline = [];
     stopLocked = false;
     if (finished) pending.resolve();
     else {
@@ -258,6 +286,13 @@ async function control(method, p) {
       check(!child, 'Finish the active project first');
       const device = inputs.find((d) => d.id === p.device);
       check(device && Number.isInteger(p.bits) && (p.bits === 32 || (p.bits >= 16 && p.bits <= 24)));
+      const ports = p.midi ?? [];
+      check(
+        Array.isArray(ports) &&
+          new Set(ports).size === ports.length &&
+          ports.every((id) => midiPorts.some((m) => m.id === id)),
+      );
+      midi = ports;
       source = device;
       bits = p.bits;
       return;

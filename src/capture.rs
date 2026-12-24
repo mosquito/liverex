@@ -10,7 +10,7 @@ use std::{
     io,
     sync::{
         Arc,
-        atomic::{AtomicU8, Ordering::Relaxed},
+        atomic::{AtomicU8, AtomicU64, Ordering::Relaxed},
         mpsc,
     },
     thread,
@@ -26,6 +26,7 @@ struct Input {
     queue: Producer<f32>,
     channels: usize,
     fault: Arc<AtomicU8>,
+    clock: Arc<AtomicU64>,
 }
 
 impl Input {
@@ -42,6 +43,8 @@ impl Input {
         }
         match self.queue.write_chunk_uninit(data.len()) {
             Ok(chunk) => {
+                self.clock
+                    .fetch_add((data.len() / self.channels) as u64, Relaxed);
                 chunk.fill_from_iter(data.iter().map(|s| s.to_sample::<f32>()));
             }
             Err(_) => self.fault.store(FULL, Relaxed),
@@ -161,7 +164,9 @@ pub fn run(
     let frames = (config.sample_rate() as usize * 5).min(64 * 1024 * 1024 / channels);
     let (queue, mut reader) = RingBuffer::new(frames * channels);
     let fault = Arc::new(AtomicU8::new(0));
+    let clock = Arc::new(AtomicU64::new(0));
     let input = Input {
+        clock: clock.clone(),
         queue,
         channels,
         fault: fault.clone(),
@@ -173,6 +178,9 @@ pub fn run(
         SampleFormat::I32 => input.stream::<i32>(&device, &config),
         other => bail!("Unsupported input format {other}"),
     }?;
+    let ids: Vec<String> =
+        serde_json::from_str(&std::env::var("LIVEREX_MIDI").unwrap_or_else(|_| "[]".into()))?;
+    let mut midi = crate::midi::Inputs::start(ids.clone(), clock);
     stream.play()?;
     let mut last = Instant::now();
     while reader.is_empty() {
@@ -183,6 +191,9 @@ pub fn run(
         thread::sleep(Duration::from_millis(5));
     }
     let mut project = open()?;
+    if std::env::var_os("LIVEREX_MIDI").is_some() {
+        project.event("midi.ports", &serde_json::to_string(&ids)?)?;
+    }
     let mut meter = std::env::var_os("LIVEREX_METERS").map(|_| Meter::new(channels));
     if meter.is_some() {
         report!(
@@ -212,6 +223,7 @@ pub fn run(
             fault.store(LOST, Relaxed);
             break;
         }
+        midi.flush(&mut project, false)?;
         match cmd {
             Ok(Err(_)) => {
                 fault.store(CONTROL, Relaxed);
@@ -248,6 +260,7 @@ pub fn run(
         }
     }
     drop(stream);
+    midi.flush(&mut project, true)?;
     finish(reader, project, fault.load(Relaxed))
 }
 
@@ -279,6 +292,7 @@ mod tests {
                 queue,
                 channels: 2,
                 fault: Arc::default(),
+                clock: Arc::default(),
             };
             input.push(&[1i16, 2, 3, 4]);
             assert!(drain(&mut reader, &mut project, None)?);

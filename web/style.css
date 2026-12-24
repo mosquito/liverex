@@ -1799,7 +1799,7 @@ progress {
 }
 
 .recorder .tempo,
-.recorder nav [value='midi'],
+.legacy nav [value='midi'],
 .recorder #usb {
   display: none;
 }

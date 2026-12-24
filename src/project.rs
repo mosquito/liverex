@@ -174,6 +174,24 @@ impl Project {
         Ok(())
     }
 
+    pub fn midi(&mut self, events: impl Iterator<Item = (u64, String, Vec<u8>)>) -> Result<()> {
+        let tx = self.db.transaction()?;
+        {
+            let mut insert =
+                tx.prepare("INSERT INTO midi(segment,frame,port,message) VALUES(?1,?2,?3,?4)")?;
+            for (offset, port, data) in events {
+                insert.execute(params![
+                    self.id,
+                    i64::try_from(self.start + offset)?,
+                    port,
+                    data
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn rec(&mut self) -> Result<()> {
         ensure!(self.take.is_none(), "A take is already open");
         self.db.execute(
@@ -244,6 +262,11 @@ mod tests {
         p.write(&samples[..2])?;
         p.rec()?;
         assert!(p.rec().is_err());
+        p.midi(
+            ["A", "B"]
+                .into_iter()
+                .map(|port| (1, port.into(), vec![0xb0, 0, 0])),
+        )?;
         p.event("marker.add", "null")?;
         p.event("channel.set", r#"[{"arm":false},{}]"#)?;
         p.event("marker.add", "null")?;
@@ -279,6 +302,7 @@ mod tests {
                 (1, "marker.add".into())
             ]
         );
+        assert_eq!(db.query_row("SELECT group_concat(port) FROM midi WHERE frame=1 AND segment=1 AND message=x'b00000'",[],|r|r.get::<_,String>(0))?,"A,B");
         let takes = db
             .prepare("SELECT start_frame,end_frame FROM takes ORDER BY id")?
             .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?
