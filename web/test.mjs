@@ -861,13 +861,13 @@ test('reference full source positions for disarmed stereo sides', (t) => {
     '<SOURCE WAVPACK',
     'FILE "media/a/one.wv"',
     'FILE "media/a/two.wv"',
-    'TRACKIMGFN "icons/1.png"',
+    'TRACKIMGFN "icons/Bass.png"',
     'BEAT 0',
   ])
     assert.ok(text.includes(line), line);
   assert.doesNotMatch(text, /\b(?:ICON|BEATATTACHMODE)\b/);
   assert.equal(text.match(/<ITEM/g).length, 2);
-  assert.ok(readFileSync(join(dir, 'icons/1.png')).length > 80);
+  assert.ok(readFileSync(join(dir, 'icons/Bass.png')).length > 80);
 });
 
 test('select local mono and stereo channels in each WavPack file', (t) => {
@@ -898,8 +898,8 @@ test('select local mono and stereo channels in each WavPack file', (t) => {
   );
   writeRpp(dir, { ...project, plans }, [], ['XR18', 'MacBook Microphone']);
   const text = readFileSync(join(dir, 'session.rpp'), 'utf8');
-  assert.deepEqual(readdirSync(join(dir, 'icons')), ['1.png']);
-  assert.equal(text.match(/TRACKIMGFN "icons\/1\.png"/g).length, 3);
+  assert.deepEqual(readdirSync(join(dir, 'icons')), ['Bass.png']);
+  assert.equal(text.match(/TRACKIMGFN "icons\/Bass\.png"/g).length, 3);
   assert.ok(text.includes('NAME "XR18 Bass 1"'));
   assert.ok(text.includes('NAME "MacBook Microphone Bass 1"'));
   assert.deepEqual(text.match(/CHANMODE \d+/g), ['CHANMODE 3', 'CHANMODE 68', 'CHANMODE 3']);

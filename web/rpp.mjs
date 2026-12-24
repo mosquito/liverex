@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Resvg } from '@resvg/resvg-js';
 import { instruments } from './instruments.mjs';
-import { color } from './palette.mjs';
+import { color, presets } from './palette.mjs';
 import { timeline } from './timeline.mjs';
 
 const quote = (text) => '"' + text.replace(/["\r\n]/g, "'") + '"';
@@ -60,6 +60,7 @@ export function writeRpp(out, raw, midi, deviceNames = []) {
     const edited = timeline(part, false);
     for (const t of part.tracks) {
       const preset = t.label.preset;
+      if (!presets.includes(preset)) throw new Error('Invalid icon preset');
       const hex = color(preset).replace('var(--mint)', '#82edbf');
       const svg =
         '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24"><path d="' +
@@ -69,7 +70,8 @@ export function writeRpp(out, raw, midi, deviceNames = []) {
         '" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
       let icon = icons.get(svg);
       if (!icon) {
-        icon = 'icons/' + (icons.size + 1) + '.png';
+        // Windows reserves the name AUX for a device.
+        icon = 'icons/' + (preset === 'Aux' ? 'Aux_' : preset) + '.png';
         writeFileSync(join(out, icon), new Resvg(svg).render().asPng(), { flag: 'wx' });
         icons.set(svg, icon);
       }
