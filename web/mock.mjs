@@ -341,15 +341,13 @@ function command(method, p) {
       if (
         !project ||
         project.incomplete ||
-        p.current !== projectId ||
-        state.stopLocked ||
-        state.takes.at(-1)?.end === null ||
+        projectId !== null ||
+        p.current != null ||
         (job?.status === 'Running' && job.id === p.id)
       )
         throw invalid;
       account();
       if (storage.disk <= 0) throw { code: -32002, message: 'Not enough free space.' };
-      if (projectId) finishProject();
       archive.splice(archive.indexOf(project), 1);
       state.fault = '';
       log('Resumed ' + project.id);

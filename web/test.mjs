@@ -213,7 +213,11 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   assert.equal((await resume(opened.projectId)).error.code, -32602);
   await request(38, 'stop.lock', { locked: false });
   await configure(zoom);
-  const resumed = (await resume(opened.projectId)).result;
+  assert.equal((await resume(opened.projectId)).error.code, -32602);
+  assert.equal((await resume()).error.code, -32602);
+  assert.equal((await request(34, 'state.get')).result.projectId, opened.projectId);
+  await request(34, 'project.finish', { id: opened.projectId });
+  const resumed = (await resume()).result;
   assert.equal(resumed.projectId, result.projectId);
   assert.equal(resumed.archive[0].id, opened.projectId);
   assert.ok(!resumed.archive.some((a) => a.id === resumed.projectId));

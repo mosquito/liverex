@@ -760,7 +760,7 @@ function drawProjects() {
     <p>${project.reason || ''}</p>
     ${project.incomplete ? '' : `<details class="period"><summary>Samba · Demo</summary><code>smb://liverex/recordings/${project.id}/</code></details>`}
     ${project.incomplete ? '<button id="recover">Recover project · Demo</button>' : ''}
-    <button id="resumeProject"></button>
+    <button id="resumeProject">Hold to resume</button>
     <p id="resumeHint"></p>
     <div class="projectActions"><button id="exportProject">Export</button><button id="copyProject">Copy to USB</button></div>
     <h3>Recording periods · ${project.periods.length}</h3>
@@ -788,19 +788,16 @@ function drawProjects() {
     ${project.markers.map((ms, i) => `<div class="row">${icon('flag')} Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('') || '<p>No markers</p>'}`;
   if ($('recover')) $('recover').onclick = () => rpc('demo.recover', { id: project.id });
   const resume = $('resumeProject');
-  const blocked = project.incomplete
-    ? 'Recover the project first.'
-    : running && job.id === project.id
-      ? 'Wait for the transfer to finish.'
-      : state.storage.disk <= 0
-        ? 'Not enough free space.'
-        : state.stopLocked
-          ? 'Unlock STOP to switch projects.'
-          : state.takes.at(-1)?.end === null
-            ? 'Stop the current take to switch projects.'
-            : '';
+  const blocked = projectId
+    ? 'Finish the active project in Projects before you resume this one.'
+    : project.incomplete
+      ? 'Recover the project first.'
+      : running && job.id === project.id
+        ? 'Wait for the transfer to finish.'
+        : state.storage.disk <= 0
+          ? 'Not enough free space.'
+          : '';
   resume.disabled = !!blocked;
-  resume.textContent = projectId ? 'Hold to finish current and resume' : 'Hold to resume';
   $('resumeHint').textContent =
     blocked ||
     'Continue at ' +
@@ -812,7 +809,7 @@ function drawProjects() {
   bindHold(
     resume,
     () => state.projectId,
-    (current) => rpc('project.resume', { id: project.id, current }),
+    () => rpc('project.resume', { id: project.id }),
   );
   $('exportProject').disabled = $('copyProject').disabled = running || project.incomplete;
   $('exportProject').onclick = () => exportDialog(project, false);
