@@ -164,6 +164,14 @@ Zero means silence. Values 1 through 255 map to −100 through 0 dBFS.
 
 ## Click samples
 
+Use these file names for the recorded clicks.
+
+| Click | Source | Playback file |
+| --- | --- | --- |
+| Accent | `click-main.flac` | `accent.wav` |
+| Beat | `click-sub.flac` | `beat.wav` |
+| Subdivision | `click-div.flac` | `sub.wav` |
+
 Put your recordings in `samples/beat.wav`, `samples/accent.wav` and
 `samples/sub.wav` before server startup. Use mono PCM16 files at the
 project rate, up to five seconds each. Set `LIVEREX_SAMPLES` for another
