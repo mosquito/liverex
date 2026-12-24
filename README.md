@@ -104,9 +104,10 @@ change on all inputs of the selected devices. Hold **Apply**, then save
 the template. Other parameters keep their values.
 
 You can start the metronome without a project. Templates store the tempo,
-time signature, accents, subdivisions, count-in, levels and output routing.
+time signature, accents, subdivisions, levels and output routing.
 Loading a template does not start the metronome.
 During playback, the white line shows the position in the two bars.
+Tempo changes keep the current beat position.
 You can hear changes as you make them. Select **Apply** to save them.
 Select **Cancel** or close the window to restore the previous settings.
 During capture, hold **Apply** to change the layout, gates and metronome

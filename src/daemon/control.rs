@@ -238,7 +238,7 @@ impl Recorder {
             })
             .or(r.outputs.first());
         let n = out.map(|d| num(&d["count"])).unwrap_or(2);
-        r.s["metro"] = json!({"signature":"4/4","division":1,"accents":[0],"countIn":0,"level":-18,"accentLevel":0,"beatLevel":-6,"subLevel":-12,"output":out.map(|d|&d["name"]).cloned().unwrap_or(json!("Visual")),"first":if n==18{17}else{1},"pair":n!=1});
+        r.s["metro"] = json!({"signature":"4/4","division":1,"accents":[0],"level":-18,"accentLevel":0,"beatLevel":-6,"subLevel":-12,"output":out.map(|d|&d["name"]).cloned().unwrap_or(json!("Visual")),"first":if n==18{17}else{1},"pair":n!=1});
         r.restore_tempo();
         for entry in fs::read_dir(&r.root)? {
             let entry = entry?;
@@ -689,25 +689,32 @@ impl Recorder {
     }
     fn play_tempo(&mut self, tempo: &V, preview: bool) -> Result<()> {
         let current = self.s.get("preview").unwrap_or(&self.s);
-        let mix_only = self.s["click"] == true
+        let old_bpm = current["bpm"].as_f64().unwrap_or_default();
+        let continuous = self.s["click"] == true
             && tempo["click"] == true
-            && current["bpm"] == tempo["bpm"]
             && ["signature", "division", "output", "first", "pair"]
                 .iter()
                 .all(|k| current["metro"][k] == tempo["metro"][k]);
         let kind = if preview { "preview" } else { "metro" };
 
+        if continuous {
+            let now = if let Some(cap) = &mut self.cap {
+                let frame = cap.send(&format!("EVENT {kind}.mix {tempo}"))?;
+                frame as f64 * 1000. / num(&self.s["recording"]["rate"]) as f64
+            } else {
+                let elapsed = self.idle_start.elapsed().as_secs_f64();
+                self.clicks.update(tempo, elapsed)?;
+                elapsed * 1000.
+            };
+            let origin = self.s["beatOrigin"].as_f64().unwrap_or_default();
+            self.s["beatOrigin"] =
+                crate::click::retime(origin, now, old_bpm, num(&tempo["bpm"]) as f64).into();
+            return Ok(());
+        }
         if let Some(cap) = &mut self.cap {
-            if mix_only {
-                cap.send(&format!("EVENT {kind}.mix {tempo}"))?;
-                return Ok(());
-            }
             let frame = cap.send(&format!("EVENT {kind} {tempo}"))?;
             self.s["beatOrigin"] = self.ms(frame).into();
         } else {
-            if mix_only && self.idle_output.is_some() {
-                return self.clicks.update(tempo);
-            }
             self.idle_output.take();
             self.idle_output = match crate::click::start(&mut self.clicks, &tempo.to_string(), None)
             {

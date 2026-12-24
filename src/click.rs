@@ -70,12 +70,16 @@ fn resample(mut input: Vec<f32>, from: u32, to: u32) -> Result<Vec<f32>> {
 
 #[derive(Default)]
 struct Mix {
+    bpm: f64,
+    origin: f64,
     gains: [f32; 3],
     pattern: Vec<usize>,
 }
 
 impl Samples {
-    pub fn update(&self, v: &Value) -> Result<()> {
+    pub fn update(&self, v: &Value, elapsed: f64) -> Result<()> {
+        let bpm = v["bpm"].as_f64().context("Missing tempo")?;
+        ensure!((40.0..=240.0).contains(&bpm), "Invalid tempo");
         let m = &v["metro"];
         let beats = m["signature"]
             .as_str()
@@ -110,7 +114,14 @@ impl Samples {
             })
             .collect();
 
-        *self.mix.lock().unwrap() = Mix { gains, pattern };
+        let mut mix = self.mix.lock().unwrap();
+        let origin = retime(mix.origin, elapsed, mix.bpm, bpm);
+        *mix = Mix {
+            gains,
+            pattern,
+            origin,
+            bpm,
+        };
         Ok(())
     }
 
@@ -179,10 +190,11 @@ pub fn start(
     );
     let period = step_frames(rate, bpm, unit, division);
     cache.mix = Arc::default();
-    cache.update(&v)?;
+    cache.update(&v, 0.)?;
     let mix = cache.mix.clone();
     let initial = mix.lock().unwrap();
     let mut player = Player {
+        origin: 0.,
         period,
         pattern: initial.pattern.clone(),
         pending: vec![0.; samples.iter().map(Vec::len).max().unwrap()],
@@ -203,6 +215,8 @@ pub fn start(
                 cfg.config(),
                 move |out: &mut [$sample], _| {
                     if let Ok(current) = mix.try_lock() {
+                        player.period = step_frames(rate, current.bpm, unit, division);
+                        player.origin = current.origin * rate as f64;
                         player.gains = current.gains;
                         player.pattern.copy_from_slice(&current.pattern);
                     }
@@ -237,7 +251,17 @@ pub fn start(
     Ok(Some(stream))
 }
 
+// Keep the number of elapsed beats, including the fraction of the current beat.
+pub fn retime(origin: f64, now: f64, old: f64, new: f64) -> f64 {
+    if old == new {
+        origin
+    } else {
+        now - (now - origin) * old / new
+    }
+}
+
 struct Player {
+    origin: f64,
     period: f64,
     pattern: Vec<usize>,
     samples: Arc<Vec<Vec<f32>>>,
@@ -259,7 +283,7 @@ impl Player {
     ) {
         if self.pos.abs_diff(target) > rate as usize / 10 {
             self.pos = target;
-            self.step = (target as f64 / self.period).ceil() as usize;
+            self.step = ((target as f64 - self.origin) / self.period).ceil() as usize;
             self.pending.fill(0.);
         } else if target > self.pos {
             self.pos += 1;
@@ -268,7 +292,7 @@ impl Player {
         }
         out.fill(T::EQUILIBRIUM);
         for frame in out.chunks_exact_mut(channels) {
-            if self.pos >= (self.step as f64 * self.period).round() as usize {
+            if self.pos >= (self.origin + self.step as f64 * self.period).round() as usize {
                 // Mix the full click with the tails of previous clicks.
                 let voice = self.pattern[self.step % self.pattern.len()];
                 let sample = &self.samples[voice];
@@ -288,6 +312,29 @@ impl Player {
 
 fn step_frames(rate: u32, bpm: f64, unit: u32, division: usize) -> f64 {
     rate as f64 * 60. / bpm * 4. / unit as f64 / division as f64
+}
+
+#[test]
+fn tempo_change_keeps_the_next_click_and_accent() {
+    // At 120 BPM, frame 750 is halfway through the second beat at 1 kHz.
+    let mut player = Player {
+        origin: retime(0., 750., 120., 60.),
+        period: step_frames(1000, 60., 4, 1),
+        pattern: vec![0, 1, 1],
+        samples: Arc::new(vec![vec![0.75], vec![0.25]]),
+        gains: [1.; 3],
+        pending: vec![0.],
+        cursor: 0,
+        pos: 750,
+        step: 2,
+        route: 0..1,
+    };
+    let mut out = [0f32; 1501];
+    player.render(&mut out, 1, 750, 1000);
+    assert_eq!(out.iter().filter(|x| **x != 0.).count(), 2);
+    assert_eq!(out[500], 0.25);
+    assert_eq!(out[1500], 0.75);
+    assert_eq!(retime(player.origin, 2250., 60., 120.), 750.);
 }
 
 #[test]
@@ -327,6 +374,7 @@ fn route_complete_clicks_to_the_selected_channels() {
         gains: [1., 1., 1.],
         pending: vec![0.; 2],
         cursor: 0,
+        origin: 0.,
         period: 1.,
         pattern: vec![0, 1],
         step: 0,

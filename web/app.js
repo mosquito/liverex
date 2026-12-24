@@ -1726,8 +1726,7 @@ $('meterConfig').onclick = () => {
     <div class="accentBar">Accented beats<button id="noAccents">None</button></div>
     <div id="accents"></div>
     <label>Steps per beat<select id="division">${options([1, 2, 3, 4], m.division)}</select></label>
-    <label>Count-in (bars)<select id="countIn">${options([0, 1, 2, 4], m.countIn)}</select></label>
-    <small>One step turns subdivisions off. Count-in does not delay REC.</small>
+    <small>One step turns subdivisions off.</small>
    </div>
    <div class="controls">
     <strong>Click</strong>
@@ -1822,7 +1821,6 @@ $('meterConfig').onclick = () => {
       accents: [...$('accents').children].flatMap((b, i) =>
         b.getAttribute('aria-pressed') === 'true' ? [i] : [],
       ),
-      countIn: +$('countIn').value,
       ...Object.fromEntries(
         clickControls.map(([key]) => [key, +$(key === 'level' ? 'clickLevel' : key).value]),
       ),
@@ -1868,8 +1866,7 @@ function showBeat(now) {
   const position = (now - beatOrigin) / beatMs;
   moveHead?.(position);
   const beat = Math.floor(position);
-  const lead = m.countIn * count - beat;
-  $('meterValue').textContent = click && lead > 0 ? 'In ' + lead : m.signature;
+  $('meterValue').textContent = m.signature;
   const step = position * m.division;
   const stepMs = beatMs / m.division;
   const sub = Math.floor(step) % m.division !== 0;

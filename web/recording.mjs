@@ -53,13 +53,12 @@ export function tapTempo(taps, now) {
 }
 
 export function metroSettings(p, outputs) {
-  const { signature, accents, division, countIn, output, first, pair } = p;
+  const { signature, accents, division, output, first, pair } = p;
   if (
     !validSignature(signature) ||
     !Array.isArray(accents) ||
     !accents.every((i) => Number.isInteger(i) && i >= 0 && i < parseInt(signature)) ||
     ![1, 2, 3, 4].includes(division) ||
-    ![0, 1, 2, 4].includes(countIn) ||
     !clickControls.every(([key, , min, max]) => Number.isInteger(p[key]) && p[key] >= min && p[key] <= max) ||
     !Object.hasOwn(outputs, output) ||
     typeof output !== 'string' ||
@@ -75,7 +74,6 @@ export function metroSettings(p, outputs) {
     signature,
     accents,
     division,
-    countIn,
     output,
     first,
     pair,

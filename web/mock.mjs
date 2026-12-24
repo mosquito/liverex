@@ -62,7 +62,6 @@ const state = {
     accents: [0],
     division: 1,
     ...Object.fromEntries(clickControls.map(([key, , , , value]) => [key, value])),
-    countIn: 0,
     output: 'XR18',
     first: 17,
     pair: true,
@@ -255,11 +254,14 @@ function finishProject(reason = '') {
   state.markers = [];
 }
 const invalid = { code: -32602, message: 'Invalid parameters' };
-function setBpm(bpm) {
+function setBpm(bpm, preview = false) {
   if (!Number.isInteger(bpm) || bpm < 40 || bpm > 240) throw invalid;
   const now = Date.now();
-  state.beatOrigin = now - ((now - state.beatOrigin) * state.bpm) / bpm;
-  state.bpm = bpm;
+  state.beatOrigin = now - ((now - state.beatOrigin) * (state.preview?.bpm ?? state.bpm)) / bpm;
+  if (!preview) {
+    state.bpm = bpm;
+    delete state.preview;
+  }
 }
 function command(method, p) {
   if (!projectId && ['take.start', 'marker.add', 'stop.lock'].includes(method)) throw invalid;
@@ -516,29 +518,30 @@ function command(method, p) {
       updateChannels(state.channels, method, p, (a, b) => a < 18 === b < 18);
       break;
     case 'metro.cancel':
-      delete state.preview;
+      if (state.preview) setBpm(state.bpm);
       break;
     case 'metro.preview':
     case 'metro.set': {
       if (state.offline.includes(p.output)) throw invalid;
       const next = metroSettings(p, outputs);
       if (method === 'metro.preview') {
-        if (state.click) state.preview = { metro: next, bpm: p.bpm };
+        if (state.click) {
+          setBpm(p.bpm, true);
+          state.preview = { metro: next, bpm: p.bpm };
+        }
         break;
       }
-      delete state.preview;
-      if (p.bpm !== undefined) setBpm(p.bpm);
+      if (p.bpm !== undefined || state.preview) setBpm(p.bpm ?? state.bpm);
       state.metro = next;
       break;
     }
     case 'tempo.set':
-      delete state.preview;
-      if (p.bpm !== undefined) setBpm(p.bpm);
-      else if (typeof p.click === 'boolean') {
+      if (p.bpm !== undefined || state.preview) setBpm(p.bpm ?? state.bpm);
+      if (typeof p.click === 'boolean') {
         if (!state.click && p.click) state.beatOrigin = Date.now();
         if (p.click && state.offline.includes(state.metro.output)) throw invalid;
         state.click = p.click;
-      } else throw invalid;
+      } else if (p.bpm === undefined) throw invalid;
       break;
     default:
       throw { code: -32601, message: 'Method not found' };

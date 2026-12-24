@@ -149,7 +149,6 @@ pub fn tempo(s: &V, outputs: &[V], method: &str, p: &V) -> Result<V> {
                 && array(&p["accents"])
                     .iter()
                     .all(|v| v.as_u64().is_some_and(|i| i < n))
-                && matches!(p["countIn"].as_u64(), Some(0 | 1 | 2 | 4))
                 && (1..=4).contains(&num(&p["division"]))
                 && (1..=count).contains(&first)
                 && p["pair"].is_boolean()

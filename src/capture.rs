@@ -267,6 +267,7 @@ pub fn run(
         serde_json::from_str(&std::env::var("LIVEREX_MIDI").unwrap_or_else(|_| "[]".into()))?;
     let mut midi = crate::midi::Inputs::start(ids.clone(), clock.clone());
     let mut output = None;
+    let mut click_start = 0;
     let mut clicks = crate::click::Samples::default();
     stream.play()?;
     let mut last = Instant::now();
@@ -403,16 +404,19 @@ pub fn run(
             Ok(Ok(line)) if meter.is_some() && line.starts_with("EVENT ") => {
                 if let Some((kind, data)) = line[6..].split_once(' ') {
                     if matches!(kind, "metro.mix" | "preview.mix") {
-                        clicks.update(&serde_json::from_str(data)?)?;
+                        let elapsed =
+                            (project.frame() - click_start) as f64 / config.sample_rate() as f64;
+                        clicks.update(&serde_json::from_str(data)?, elapsed)?;
                     } else if matches!(kind, "metro" | "preview") {
                         drop(output.take());
+                        click_start = project.frame();
                         match crate::click::start(
                             &mut clicks,
                             data,
                             Some((
                                 clock.clone(),
                                 config.sample_rate(),
-                                project.frame() - start_frame,
+                                click_start - start_frame,
                             )),
                         ) {
                             Ok(stream) => output = stream,
