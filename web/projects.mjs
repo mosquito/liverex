@@ -8,7 +8,13 @@ export const gigabytesPerHour = ({ inputs, bits }) =>
   ((channelCount(inputs) * 48000 * 3600 * bits) / 8 / 1e9) * 0.55;
 
 export function exportPlan(project, options) {
-  const { format, raw, codec, target } = options;
+  const { format, raw, codec, target, metronome = false, markers = false } = options;
+  if (
+    typeof metronome !== 'boolean' ||
+    typeof markers !== 'boolean' ||
+    (format !== 'STEMS' && (markers || metronome))
+  )
+    return null;
   if (!project || !['disk', 'usb'].includes(target)) return null;
   if (format === 'Copy' || format === 'RPP') {
     if ((format === 'Copy' && target !== 'usb') || raw !== undefined || codec !== undefined) return null;
@@ -19,5 +25,64 @@ export function exportPlan(project, options) {
   const bytes = project.bits === 32 ? 4 : 3;
   if (!duration || (bytes === 4 && codec === 'FLAC')) return null;
   const size = ((channelCount(project.inputs) * duration * 48 * bytes) / 1e9) * (codec === 'FLAC' ? 0.65 : 1);
-  return { format, target, raw, codec, duration, size };
+  const midi = [];
+  if (metronome || markers) {
+    const changes = [],
+      points = [];
+    let offset = 0;
+    const map = project.tempoMap ?? [];
+    for (const { start, end } of raw ? [{ start: 0, end: duration }] : project.takes) {
+      if (markers)
+        for (const ms of project.markers) if (ms >= start && ms < end) points.push(offset + (ms - start));
+      if (metronome) {
+        const initial = map.findLast((t) => t.frame <= start * 48);
+        if (initial) changes.push({ ...initial, frame: Math.round(offset * 48) });
+        for (const t of map)
+          if (t.frame > start * 48 && t.frame < end * 48)
+            changes.push({ ...t, frame: t.frame + Math.round((offset - start) * 48) });
+      }
+      offset += end - start;
+    }
+    if (metronome) midi.push({ name: 'metronome.mid', changes });
+    if (markers) midi.push({ name: 'markers.mid', points });
+  }
+  return { format, target, raw, codec, duration, size, midi };
+}
+
+// Estimate file sizes for the demo. Check actual file sizes on the recorder.
+export function usbFiles(project, plan) {
+  const files = [];
+  const add = (path, size = 0) => files.push({ path, size });
+  if (plan.format === 'STEMS') {
+    const count = channelCount(project.inputs);
+    for (let i = 1; i <= count; i++)
+      add('Input ' + String(i).padStart(2, '0') + '.' + plan.codec.toLowerCase(), plan.size / count);
+    for (const item of plan.midi) add(item.name);
+  } else {
+    add(plan.format === 'Copy' ? 'project.sqlite3' : 'session.rpp');
+    for (const [i, p] of project.periods.entries()) {
+      const end = project.periods[i + 1]?.start ?? project.duration;
+      for (const name of p.inputs) {
+        const gaps = (p.gaps ?? []).filter((g) => g.name === name);
+        let start = p.start,
+          file = p.file;
+        for (const gap of [...gaps, { start: end }]) {
+          if (file)
+            add(
+              'media/' + name + '/' + file,
+              (((plan.size * (gap.start - start)) / project.duration) * channelCount([name])) /
+                channelCount(p.inputs),
+            );
+          start = gap.end;
+          file = gap.file;
+        }
+      }
+    }
+  }
+  return files;
+}
+export function usbError(drive, files) {
+  if (drive.status !== 'Mounted') return 'Mount the drive first.';
+  if (drive.fs === 'FAT32' && files.some((f) => f.size * 1e9 >= 2 ** 32))
+    return 'A file exceeds the FAT32 limit. Select another drive.';
 }

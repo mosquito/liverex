@@ -22,3 +22,14 @@ export const gateControls = [
   ['hysteresis', 'Hysteresis', 0, 24, 4],
   ['preRoll', 'Pre-roll', 0, 500, 40],
 ];
+
+// Average intervals before converting to BPM. Ignore double taps.
+export function tapTempo(taps, now) {
+  const gap = now - taps.at(-1);
+  if (gap < 200) return;
+  if (gap > 1750) taps.length = 0;
+  taps.push(now);
+  if (taps.length > 9) taps.shift();
+  if (taps.length < 2) return;
+  return Math.round((60000 * (taps.length - 1)) / (now - taps[0]));
+}

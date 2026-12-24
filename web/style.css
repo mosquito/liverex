@@ -1483,3 +1483,72 @@ progress {
   overflow: auto;
   overflow-wrap: anywhere;
 }
+#browser:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+#browser label,
+.location,
+#entries > * {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+#volume,
+#newFolder {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 10px;
+}
+#newFolder {
+  flex: 1;
+  background: #15191e;
+  color: inherit;
+  border: 1px solid #444b57;
+  border-radius: 8px;
+  font-size: 16px;
+}
+#usbPath,
+#entries span,
+#jobInfo {
+  overflow-wrap: anywhere;
+}
+#entries {
+  max-height: 200px;
+  overflow: auto;
+  display: grid;
+  gap: 5px;
+  color: #bcc3cf;
+}
+#entries > * {
+  padding: 8px 12px;
+  min-height: 44px;
+  text-align: left;
+}
+#entries button {
+  color: var(--mint);
+}
+#exportForm {
+  grid-template-columns: minmax(0, 1fr);
+}
+#midiStems label {
+  min-height: 44px;
+}
+#midiStems input {
+  width: 23px;
+  height: 23px;
+  accent-color: var(--mint);
+}
+@media (max-width: 600px) {
+  #usb {
+    padding: 0 6px;
+    font-size: 13px;
+  }
+  #status {
+    font-size: 11px;
+    padding: 0 4px;
+    max-width: 80px;
+  }
+}

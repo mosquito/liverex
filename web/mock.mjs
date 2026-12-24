@@ -1,4 +1,4 @@
-import { exportPlan, gigabytesPerHour } from './projects.mjs';
+import { usbError, usbFiles, exportPlan, gigabytesPerHour } from './projects.mjs';
 import { signatures, outputs, gateControls, devices, midiPorts } from './recording.mjs';
 import { presets, suffixes } from './palette.mjs';
 import { createServer } from 'node:http';
@@ -133,6 +133,7 @@ function demoProject(days, hour, minutes, inputs) {
     ...recording,
     periods: [period(stamp(date), 0, inputs)],
     duration,
+    tempoMap: [{ frame: 0, bpm: 120, signature: '4/4', click: true, accents: [0], division: 1 }],
     size: (duration / 3600000) * gigabytesPerHour(recording),
     takes: [
       { start: 60000, end: 660000 },
@@ -151,13 +152,28 @@ let projectId = stamp(recorderNow());
 let periods = [period(projectId, 0, state.recording.inputs)];
 let projectBits = state.recording.bits;
 function tempo(frame) {
-  return { frame, bpm: state.bpm, signature: state.metro.signature };
+  const { signature, accents, division } = state.metro;
+  return { frame, bpm: state.bpm, signature, accents, division, click: state.click };
 }
 let tempoMap = [tempo(0)];
 let used = 0,
   measuredAt = 0;
-const storage = { total: 256, disk: 138.2, usb: 16 };
-let job, jobTimer;
+const storage = { total: 256, disk: 138.2 };
+const drives = [
+  { id: 'usb1', name: 'Studio', fs: 'exFAT', total: 64, free: 16 },
+  { id: 'usb2', name: 'Backup', fs: 'FAT32', total: 128, free: 105 },
+].map((d) => ({
+  ...d,
+  status: 'Mounted',
+  entries: [{ path: 'Sessions' }, { path: 'Sessions/Live' }, { path: 'Readme.txt', size: 0.00001 }],
+}));
+function isFolder(d, path) {
+  return path === '' || d.entries.some((e) => e.path === path && e.size === undefined);
+}
+function exists(d, path) {
+  return d.entries.some((e) => e.path.toLowerCase() === path.toLowerCase());
+}
+let job, jobTimer, pendingFiles;
 function account() {
   const ms = elapsed();
   if (projectId) {
@@ -180,16 +196,34 @@ function snapshot() {
     used,
     archive,
     storage,
+    drives,
     job,
   };
 }
 function completeJob() {
   account();
-  if (storage[job.target] < job.size) job.status = 'No space';
+  const drive = drives.find((d) => d.id === job.drive);
+  if (drive) {
+    const base = job.folder ? job.folder + '/' : '';
+    let dir = base + job.id + ' ' + job.format;
+    for (let i = 1; exists(drive, dir); i++) dir = base + job.id + ' ' + job.format + '_' + i;
+    for (const file of pendingFiles) {
+      let path = dir;
+      for (const part of file.path.split('/')) {
+        if (!isFolder(drive, path)) drive.entries.push({ path });
+        path += '/' + part;
+      }
+      drive.entries.push({ path, size: file.size });
+    }
+    drive.free -= job.size;
+    job.path = dir;
+    job.status = 'Complete';
+  } else if (storage.disk < job.size) job.status = 'No space';
   else {
-    storage[job.target] -= job.size;
+    storage.disk -= job.size;
     job.status = 'Complete';
   }
+  log(job.format + ' · ' + job.status);
   broadcast(JSON.stringify({ jsonrpc: '2.0', method: 'state.changed', params: snapshot() }));
 }
 
@@ -346,15 +380,61 @@ function command(method, p) {
       used = measuredAt = 0;
       break;
     }
+    case 'usb.mkdir':
+    case 'usb.eject':
+    case 'usb.mount':
+    case 'demo.remove':
+    case 'demo.insert': {
+      const d = drives.find((d) => d.id === p.drive);
+      if (!d) throw invalid;
+      const busy = job?.status === 'Running' && job.drive === d.id;
+      if (method === 'usb.mkdir') {
+        if (
+          d.status !== 'Mounted' ||
+          !isFolder(d, p.folder) ||
+          typeof p.name !== 'string' ||
+          !/^([\p{L}\p{N}_ -]){1,48}$/u.test(p.name) ||
+          !p.name.trim() ||
+          p.name !== p.name.trim()
+        )
+          throw invalid;
+        const path = (p.folder ? p.folder + '/' : '') + p.name;
+        if (exists(d, path) || path.length > 240)
+          throw { code: -32602, message: 'Select a shorter or different folder name.' };
+        d.entries.push({ path });
+        break;
+      }
+      if (method === 'demo.remove' && d.status !== 'Disconnected') {
+        if (busy) {
+          clearTimeout(jobTimer);
+          job.status = 'Interrupted';
+        }
+        d.status = 'Disconnected';
+      } else if (method === 'demo.insert' && d.status === 'Disconnected') d.status = 'Mounted';
+      else if (method === 'usb.eject' && !busy && d.status === 'Mounted') d.status = 'Safe to remove';
+      else if (method === 'usb.mount' && d.status === 'Safe to remove') d.status = 'Mounted';
+      else throw invalid;
+      log(d.name + ' · ' + d.status);
+      break;
+    }
     case 'export.start': {
       if (job?.status === 'Running') throw invalid;
-      const plan = exportPlan(
-        archive.find((a) => a.id === p.id),
-        p,
-      );
-      if (!plan || archive.find((a) => a.id === p.id).incomplete) throw invalid;
+      const source = archive.find((a) => a.id === p.id);
+      const plan = exportPlan(source, p);
+      if (!plan || source.incomplete) throw invalid;
       account();
-      if (plan.size > storage[plan.target]) throw { code: -32002, message: 'Not enough free space.' };
+      let free = storage.disk;
+      if (plan.target === 'usb') {
+        const drive = drives.find((d) => d.id === (p.drive ?? 'usb1'));
+        const folder = p.folder ?? '';
+        if (!drive || !isFolder(drive, folder)) throw invalid;
+        pendingFiles = usbFiles(source, plan);
+        const message = usbError(drive, pendingFiles);
+        if (message) throw { code: -32005, message };
+        free = drive.free;
+        Object.assign(plan, { drive: drive.id, folder });
+      }
+      if (plan.size > free) throw { code: -32002, message: 'Not enough free space.' };
       job = { ...plan, id: p.id, status: 'Running', start: Date.now(), length: 6000 };
       jobTimer = setTimeout(completeJob, job.length);
       break;
@@ -538,7 +618,14 @@ ws.on('connection', (socket) => {
       id = req.id;
       const before = tempo(0);
       command(req.method, req.params ?? {});
-      if (projectId && (before.bpm !== state.bpm || before.signature !== state.metro.signature))
+      if (
+        projectId &&
+        (before.bpm !== state.bpm ||
+          before.signature !== state.metro.signature ||
+          before.click !== state.click ||
+          before.division !== state.metro.division ||
+          before.accents.join() !== state.metro.accents.join())
+      )
         tempoMap.push(tempo(Math.round(elapsed() * 48)));
       const result = snapshot();
       if (id !== undefined) socket.send(JSON.stringify({ jsonrpc: '2.0', id, result }));

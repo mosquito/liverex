@@ -1,5 +1,5 @@
-import { exportPlan, gigabytesPerHour } from './projects.mjs';
-import { signatures, outputs, gateControls, devices, midiPorts, zeroLevel } from './recording.mjs';
+import { usbFiles, usbError, exportPlan, gigabytesPerHour } from './projects.mjs';
+import { tapTempo, signatures, outputs, gateControls, devices, midiPorts, zeroLevel } from './recording.mjs';
 import { levelDb, GateHistory } from './gate.mjs';
 import { categories, suffixes, number, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
@@ -116,6 +116,7 @@ function connect() {
     $('status').textContent = warning || (state.projectId ? 'Demo capture' : 'Idle');
     $('status').classList.toggle('warn', !!warning);
     if ($('panel').open && $('health')) health();
+    if ($('panel').open && $('browser')) refreshDrive();
     render();
   };
 }
@@ -438,6 +439,7 @@ function render() {
   $('beats').innerHTML = Array.from({ length: parseInt(state.metro.signature) }, (_, i) =>
     state.metro.accents.includes(i) ? '<i class="accent"></i>' : '<i></i>',
   ).join('');
+  $('play').disabled = state.offline.includes(state.metro.output);
   $('play').innerHTML = icon(state.click ? 'stop' : 'play') + (state.click ? 'Stop' : 'Start');
   $('total').textContent = state.markers.length;
   $('markers').innerHTML = rows();
@@ -531,7 +533,8 @@ function syncGate() {
   if (!$('panel').open || !$('gateEnabled') || calibration) return;
   const ch = state.channels[+$('inputMeter').dataset.channel];
   $('gateEnabled').checked = ch.dynamics.enabled;
-  $('autoGate').disabled = $('threshold').disabled = !ch.dynamics.enabled;
+  $('threshold').disabled = !ch.dynamics.enabled;
+  $('autoGate').disabled = !ch.dynamics.enabled || state.offline.includes($('device').value);
   $('inputMeter').classList.toggle('bypass', !ch.dynamics.enabled);
   $('db').value = ch.dynamics.enabled ? ch.gate + ' dBFS' : 'Off';
   if (document.activeElement !== $('threshold')) {
@@ -722,10 +725,11 @@ function drawProjects() {
     $('jobInfo').textContent =
       projectLabel(job.id) +
       ' · ' +
-      (job.target === 'usb' ? 'USB' : 'Disk') +
+      (job.target === 'usb'
+        ? state.drives.find((d) => d.id === job.drive).name + ' / ' + (job.path ?? job.folder)
+        : 'Disk') +
       ' · ' +
-      sizeLabel(job.size) +
-      (job.target === 'usb' && job.status === 'Complete' ? ' · Safe to remove' : '');
+      sizeLabel(job.size);
     $('cancelJob').hidden = !running;
     $('jobProgress').hidden = !running;
   }
@@ -752,6 +756,7 @@ function drawProjects() {
     <h2>${projectLabel(project.id)}</h2>
     <p>${project.inputs.join(' + ')} · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
     <p>${project.reason || ''}</p>
+    ${project.incomplete ? '' : `<details class="period"><summary>Samba · Demo</summary><code>smb://liverex/recordings/${project.id}/</code></details>`}
     ${project.incomplete ? '<button id="recover">Recover project · Demo</button>' : ''}
     <button id="resumeProject"></button>
     <p id="resumeHint"></p>
@@ -823,11 +828,15 @@ function exportDialog(project, copy) {
           ? ''
           : `<div id="formatsOut"><button>STEMS</button><button>RPP</button></div>
         <label id="codecRow">Audio format<select id="codec"><option>WAV</option>${project.bits === 32 ? '' : '<option>FLAC</option>'}</select></label>
-        <label id="rawRow"><input id="raw" type="checkbox" checked>RAW Export</label>`
+        <label id="rawRow"><input id="raw" type="checkbox" checked>RAW Export</label>
+        <div id="midiStems">
+        <label><input id="metroStem" type="checkbox">Metronome · metronome.mid</label>
+        <label><input id="markerStem" type="checkbox">Markers · markers.mid</label>
+        </div>`
       }
       <div id="explain"></div>
       <label>Destination<select id="target">${copy ? '' : '<option value="disk">Local exports</option>'}<option value="usb">USB drive</option></select></label>
-      <div id="capacity"></div>
+      <div id="browser" hidden></div><div id="capacity"></div>
       <strong id="estimate" role="status"></strong>
       <button id="sendJob">${copy ? 'Copy' : 'Export'} · Demo</button>
       <small>Simulation only. No files will be written.</small>
@@ -838,9 +847,15 @@ function exportDialog(project, copy) {
     const stems = format === 'STEMS';
     const options = { id: project.id, target: $('target').value, format };
     if (!copy) {
-      $('rawRow').hidden = $('codecRow').hidden = !stems;
+      $('midiStems').hidden = $('rawRow').hidden = $('codecRow').hidden = !stems;
       for (const b of $('formatsOut').children) b.setAttribute('aria-pressed', b.textContent === format);
-      if (stems) Object.assign(options, { raw: $('raw').checked, codec: $('codec').value });
+      if (stems)
+        Object.assign(options, {
+          metronome: $('metroStem').checked,
+          markers: $('markerStem').checked,
+          raw: $('raw').checked,
+          codec: $('codec').value,
+        });
     }
     $('explain').textContent = copy
       ? 'Copy the full LiveRex project, including audio between takes.'
@@ -850,16 +865,22 @@ function exportDialog(project, copy) {
           ? 'Full session, including disarmed inputs and audio between takes.'
           : 'Join takes without pauses. Use silence for disarmed inputs.';
     const plan = exportPlan(project, options);
-    const free = state.storage[options.target];
+    const usb = options.target === 'usb';
+    $('browser').hidden = !usb;
+    const drive = currentDrive();
+    if (usb) Object.assign(options, { drive: drive.id, folder });
+    const warning = usb && plan && usbError(drive, usbFiles(project, plan));
+    const free = usb ? drive.free : state.storage.disk;
     const fits = plan && plan.size <= free;
     $('capacity').textContent =
       sizeLabel(free) + ' free · ' + (plan ? '≈ ' + sizeLabel(plan.size) + ' required' : 'No marked takes');
     $('estimate').textContent = fits
-      ? time(plan.duration) + ' · ' + format
+      ? time(plan.duration) + ' · ' + format + (plan.midi?.length ? ' + ' + plan.midi.length + ' MIDI' : '')
       : plan
         ? 'Not enough space'
         : 'Select RAW Export to include the full session.';
-    $('sendJob').disabled = !fits || state.job?.status === 'Running';
+    if (warning) $('estimate').textContent = warning;
+    $('sendJob').disabled = !!warning || !fits || state.job?.status === 'Running';
     $('sendJob').onclick = () => {
       rpc('export.start', options);
       $('panel').close();
@@ -873,7 +894,7 @@ function exportDialog(project, copy) {
         preview();
       };
   $('exportForm').onchange = preview;
-  preview();
+  browse(preview);
 }
 let lastMonitor = 'projects';
 function selectView(view) {
@@ -884,7 +905,7 @@ function selectView(view) {
     $(id).hidden = view !== 'audio';
   for (const id of ['midiTitle', 'midiSetup', 'midiMonitor']) $(id).hidden = view !== 'midi';
   for (const id of ['settingsTitle', 'settingsView', 'saveSettings']) $(id).hidden = view !== 'settings';
-  for (const id of ['projectsTitle', 'deviceFilter', 'projectsView', 'backList'])
+  for (const id of ['projectsTitle', 'usb', 'deviceFilter', 'projectsView', 'backList'])
     $(id).hidden = view !== 'projects';
   if (view === 'projects') {
     lastMonitor = view;
@@ -1211,17 +1232,22 @@ function showBeat(now) {
 }
 $('play').onclick = () => rpc('tempo.set', { click: !state.click });
 const tempo = (bpm) => rpc('tempo.set', { bpm: Math.max(40, Math.min(240, bpm)) });
-$('minus').onclick = () => tempo(state.bpm - 1);
-$('plus').onclick = () => tempo(state.bpm + 1);
+$('minus').onclick = () => {
+  taps.length = 0;
+  tempo(state.bpm - 1);
+};
+$('plus').onclick = () => {
+  taps.length = 0;
+  tempo(state.bpm + 1);
+};
 setInterval(() => {
   if (connected() && state) drawClock();
   if (connected() && state?.projectId) drawStorage(state.ms + performance.now() - received);
 }, 1000);
-let lastTap;
-$('tap').onclick = () => {
-  const now = performance.now();
-  if (now - lastTap <= 1500) tempo(Math.round(60000 / (now - lastTap)));
-  lastTap = now;
+const taps = [];
+$('tap').onclick = (event) => {
+  const bpm = tapTempo(taps, event.timeStamp);
+  if (bpm && bpm !== state.bpm) tempo(bpm);
 };
 setInterval(() => {
   if (!state || !connected()) return;
@@ -1271,4 +1297,80 @@ function health() {
     $('overrun').onclick = () => rpc('demo.overrun');
     $('diskError').onclick = () => rpc('demo.disk');
   }
+}
+let driveId,
+  folder = '',
+  refreshDrive;
+const currentDrive = () => state.drives.find((d) => d.id === driveId) ?? state.drives[0];
+$('usb').onclick = () => {
+  show('USB files · Demo', '<div id="browser"></div>');
+  browse();
+};
+function browse(preview) {
+  refreshDrive = () => {
+    const drive = currentDrive();
+    const mounted = drive.status === 'Mounted';
+    const busy = state.job?.status === 'Running' && state.job.drive === drive.id;
+    const removed = drive.status === 'Disconnected';
+    const prefix = folder ? folder + '/' : '';
+    const entries = drive.entries.filter(
+      (e) => e.path.startsWith(prefix) && !e.path.slice(prefix.length).includes('/'),
+    );
+    const draft = $('newFolder')?.value ?? '';
+    $('browser').innerHTML =
+      `<label>USB drive<select id="volume">${state.drives.map((d) => `<option value="${d.id}" ${d === drive ? 'selected' : ''}>${d.name} · ${d.fs}</option>`).join('')}</select></label>
+ <span>${drive.status} · ${sizeLabel(drive.free)} free of ${drive.total} GB</span>
+ ${
+   !preview
+     ? `<div class="projectActions">
+ ${removed ? '' : `<button id="mount" ${busy ? 'disabled' : ''}>${mounted ? 'Eject' : 'Mount'}</button>`}
+ <button id="remove">${removed ? 'Connect' : 'Disconnect'} · Demo</button></div>`
+     : ''
+ }
+ ${
+   mounted
+     ? `<div class="location"><button id="upDir" ${folder ? '' : 'disabled'}>Up</button><strong id="usbPath"></strong></div>
+ <div id="entries"></div>
+ <div class="location"><input id="newFolder" placeholder="New folder" aria-label="New folder name" maxlength="48"><button id="createDir">Create</button></div>`
+     : ''
+ }`;
+    $('volume').onchange = (e) => {
+      driveId = e.target.value;
+      folder = '';
+      refreshDrive();
+    };
+    const send = (method, params = {}) => rpc(method, { drive: drive.id, ...params });
+    if ($('mount')) $('mount').onclick = () => send(mounted ? 'usb.eject' : 'usb.mount');
+    if ($('remove')) $('remove').onclick = () => send(removed ? 'demo.insert' : 'demo.remove');
+    if (mounted) {
+      $('usbPath').textContent = '/' + folder;
+      $('upDir').onclick = () => {
+        folder = folder.split('/').slice(0, -1).join('/');
+        refreshDrive();
+      };
+      $('newFolder').value = draft;
+      $('createDir').onclick = () => {
+        const name = $('newFolder').value.trim();
+        if (!name) return $('newFolder').focus();
+        send('usb.mkdir', { folder, name });
+        $('newFolder').value = '';
+      };
+      for (const entry of entries) {
+        const dir = entry.size === undefined;
+        const row = document.createElement(dir ? 'button' : 'div');
+        const label = document.createElement('span');
+        label.textContent = entry.path.slice(prefix.length);
+        row.append(label, dir ? '›' : entry.size ? sizeLabel(entry.size) : '<1 MB');
+        if (dir)
+          row.onclick = () => {
+            folder = entry.path;
+            refreshDrive();
+          };
+        $('entries').append(row);
+      }
+      if (!entries.length) $('entries').textContent = 'Empty folder';
+    }
+    preview?.();
+  };
+  refreshDrive();
 }

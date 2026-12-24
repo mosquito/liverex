@@ -1,5 +1,5 @@
 import { exportPlan } from './projects.mjs';
-import { zeroLevel } from './recording.mjs';
+import { tapTempo, zeroLevel } from './recording.mjs';
 import { GateHistory } from './gate.mjs';
 import { presets, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
@@ -59,7 +59,18 @@ test('plan full and joined exports without changing the source', () => {
       { start: 5000, end: 8000 },
     ],
   };
+  project.markers = [700, 3000, 5000, 8000];
+  project.tempoMap = [
+    { frame: 0, bpm: 120 },
+    { frame: 48000 * 3, bpm: 90 },
+  ];
   const options = { format: 'STEMS', target: 'disk', codec: 'WAV', raw: false };
+  const [click, markers] = exportPlan(project, { ...options, metronome: true, markers: true }).midi;
+  assert.deepEqual(markers.points, [200, 1000]);
+  assert.deepEqual(click.changes, [
+    { frame: 0, bpm: 120 },
+    { frame: 48000, bpm: 90 },
+  ]);
   assert.equal(exportPlan(project, options).duration, 4000);
   assert.equal(exportPlan(project, { ...options, raw: true }).duration, 10000);
   assert.equal(exportPlan({ ...project, takes: [] }, options), null);
@@ -295,4 +306,37 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   const broken = (await request(65, 'demo.disk')).result.archive[0];
   assert.ok(broken.incomplete);
   assert.equal((await request(66, 'demo.recover', { id: broken.id })).result.archive[0].incomplete, false);
+
+  const drive = 'usb1',
+    folder = 'Sessions';
+  const create = (name) => request(67, 'usb.mkdir', { drive, folder, name });
+  assert.equal((await create('../bad')).error.code, -32602);
+  assert.ok((await create('Группа')).result);
+  assert.equal((await create('ГРУППА')).error.code, -32602);
+  const copy = { id: broken.id, format: 'Copy', target: 'usb', drive, folder: 'Sessions/Группа' };
+  assert.equal((await request(68, 'export.start', { ...copy, folder: 'Readme.txt' })).error.code, -32602);
+  const active = (await request(69, 'project.start')).result;
+  assert.equal((await request(70, 'export.start', copy)).result.job.folder, copy.folder);
+  assert.equal((await request(71, 'usb.eject', { drive })).error.code, -32602);
+  const interrupted = (await request(72, 'demo.remove', { drive })).result;
+  assert.equal(interrupted.job.status, 'Interrupted');
+  assert.equal(interrupted.projectId, active.projectId);
+  assert.equal(interrupted.drives[0].free, active.drives[0].free);
+  await request(73, 'demo.insert', { drive });
+  assert.equal((await request(74, 'usb.eject', { drive })).result.drives[0].status, 'Safe to remove');
+  assert.equal((await request(75, 'export.start', copy)).error.code, -32005);
+  assert.equal(
+    (await request(76, 'export.start', { ...copy, drive: 'usb2', folder: '', id: job.id })).error.code,
+    -32005,
+  );
+});
+test('average tap intervals and reset after a pause', () => {
+  const taps = [];
+  assert.deepEqual(
+    [0, 450, 500, 1000, 3000, 4000].map((t) => tapTempo(taps, t)),
+    [undefined, 133, undefined, 120, undefined, 60],
+  );
+  for (let i = 1; i <= 9; i++) assert.equal(!!tapTempo(taps, 4000 + i * 500), true);
+  assert.equal(taps.length, 9);
+  assert.equal(tapTempo(taps, 9000), 120);
 });
