@@ -178,11 +178,11 @@ function layout(anchor) {
       <div class="meter">${track}${stereo ? track : ''}
       <i class="threshold"></i>
       <div class="scale">${[0, 6, 12, 24, 36, 48, 64, 80, 90, 100].map((v) => `<span style="top:${position(v)}">${v ? '−' + v : 0}</span>`).join('')}</div></div>
-      <button class="gate">Input Gate<span></span></button><button class="arm">ARM</button>`;
+      <button class="gate">Input Gate<span></span></button><button class="arm">REC</button>`;
     el.querySelector('b').textContent = name;
     const arm = el.querySelector('.arm');
-    arm.setAttribute('aria-label', 'Hold to toggle ARM for ' + name);
-    arm.title = 'Hold to change ARM';
+    arm.setAttribute('aria-label', 'Hold to toggle REC for ' + name);
+    arm.title = 'Hold to change REC';
     bindHold(
       arm,
       () => state.channels[index].arm,
@@ -297,7 +297,7 @@ function settings(index) {
     stereo
       ? 'Either input opens both gates.'
       : adjacent.length
-        ? 'Both inputs will use this channel’s ARM and gate settings.'
+        ? 'Both inputs will use this channel’s REC and gate settings.'
         : 'No adjacent input is available.',
   );
   $('threshold').oninput = (e) => {
