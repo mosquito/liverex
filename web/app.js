@@ -64,7 +64,6 @@ function connect() {
     render();
   };
 }
-const width = () => (innerWidth < 600 ? 4 : innerWidth < 900 ? 6 : 8);
 let cancelHold = () => {};
 window.addEventListener('blur', () => cancelHold());
 document.addEventListener('visibilitychange', () => cancelHold());
@@ -132,22 +131,33 @@ function layout(anchor) {
   if (!state) return;
   const zoom = $('device').selectedIndex;
   const count = zoom ? 8 : 18;
-  const size = width();
+  const available = $('strips').clientWidth;
   const offset = zoom * 18;
   const banks = [0];
-  while (banks.at(-1) + size < count) {
-    const boundary = banks.at(-1) + size;
-    banks.push(state.channels[offset + boundary].partner === offset + boundary - 1 ? boundary - 1 : boundary);
+  const mono = available < 400 ? 78 : 90;
+  const pair = mono + 42;
+  let used = 0;
+  for (let n = 0; n < count;) {
+    const stereo = state.channels[offset + n].partner != null;
+    const width = stereo ? pair : mono;
+    if (used && used + width > available) {
+      // Fit the last input if the controls still have room.
+      if (n === count - 1 && (used + width) * 0.9 <= available) break;
+      banks.push(n);
+      used = 0;
+    }
+    used += width;
+    n += stereo ? 2 : 1;
   }
   if (anchor !== undefined) page = banks.findLastIndex(first => first <= anchor - offset);
   page = Math.max(0, Math.min(page, banks.length - 1));
   const first = banks[page];
   const end = banks[page + 1] ?? count;
-  $('bank').textContent = pad(first + 1) + '–' + pad(end) + ' / ' + count;
+  const range = end === first + 1 ? pad(end) : pad(first + 1) + '–' + pad(end);
+  $('bank').textContent = range + ' / ' + count;
   $('prev').disabled = first === 0;
   $('next').disabled = end === count;
   $('strips').replaceChildren();
-  $('strips').style.setProperty('--count', size);
   strips = [];
   for (let n = first; n < end; n++) {
     const index = offset + n;
@@ -160,6 +170,7 @@ function layout(anchor) {
       index % 8
     ];
     const el = document.createElement('article');
+    el.style.flexBasis = (stereo ? pair : mono) + 'px';
     el.style.setProperty('--accent', color);
     const track = '<div class="track"><div></div><i></i></div>';
     el.classList.toggle('stereo', stereo);
