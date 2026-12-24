@@ -477,12 +477,14 @@ async function handle(method, p) {
       worker.on('error', (e) => {
         job.error = e.message;
       });
-      worker.on('message', (update) => {
+      let finalStatus = 'Failed';
+      worker.on('message', ({ status, ...update }) => {
+        if (status) finalStatus = status;
         Object.assign(job, update);
         if (update.progress !== undefined) notify('export.progress', update);
       });
       worker.on('close', () => {
-        if (job.status === 'Running') job.status = 'Failed';
+        job.status = finalStatus;
         worker = null;
         notify('state.changed', snapshot());
       });
