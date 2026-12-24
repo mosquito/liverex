@@ -1,0 +1,164 @@
+use super::*;
+pub fn channels(s: &V, method: &str, p: &V) -> Result<V> {
+    let mut c = s["channels"].clone();
+    let n = array(&c).len();
+    let index = |v: &V| {
+        v.as_u64()
+            .and_then(|i| usize::try_from(i).ok())
+            .filter(|i| *i < n)
+            .context("Invalid channel")
+    };
+    if method == "gates.set" {
+        let g = array(&p["gates"]);
+        ensure!(g.len() == n, "Invalid gate count");
+        for i in 0..n {
+            ensure!(
+                matches!(g[i].as_i64(), Some(-100..=0))
+                    && g[i] == g[index(&c[i]["partner"]).unwrap_or(i)],
+                "Invalid gate"
+            );
+            c[i]["gate"] = g[i].clone()
+        }
+        return Ok(c);
+    }
+    let i = index(&p["index"])?;
+    let j = index(&c[i]["partner"]).unwrap_or(i);
+    if method == "channel.label" {
+        let name = string(&p["custom"])?;
+        ensure!(
+            p.get("partner").is_some()
+                && p["partner"] == c[i]["partner"]
+                && j >= i
+                && name.chars().count() <= 40
+                && !name.chars().any(char::is_control)
+                && matches!(string(&p["suffix"])?, "$NUM" | "L" | "R" | "M" | "S"),
+            "Invalid label"
+        );
+        let preset = string(&p["preset"])?;
+        let color = icons()[preset][1].as_str().context("Invalid icon")?;
+        c[i][if j == i { "label" } else { "pairLabel" }] =
+            json!({"preset":preset,"color":color,"suffix":p["suffix"],"custom":name.trim()});
+    } else if method == "channel.set" && p["arm"].is_boolean() {
+        for k in [i, j] {
+            c[k]["arm"] = p["arm"].clone()
+        }
+    } else if method == "channel.set" && matches!(p["gate"].as_i64(), Some(-100..=0)) {
+        for k in [i, j] {
+            c[k]["gate"] = p["gate"].clone()
+        }
+    } else if method == "channel.set" && p["dynamics"].is_object() {
+        let d = &p["dynamics"];
+        ensure!(d["enabled"] == true, "Keep the gate on");
+        let mut settings = json!({"enabled":true});
+        for (key, max) in [
+            ("attack", 50),
+            ("hold", 1000),
+            ("release", 2000),
+            ("hysteresis", 24),
+            ("preRoll", 500),
+        ] {
+            ensure!(
+                d[key].as_u64().is_some_and(|v| v <= max),
+                "Invalid gate setting"
+            );
+            settings[key] = d[key].clone()
+        }
+        for k in [i, j] {
+            c[k]["dynamics"] = settings.clone()
+        }
+    } else if p.get("partner") == Some(&V::Null) {
+        for k in [i, j] {
+            c[k]["partner"] = V::Null;
+            c[k].as_object_mut().unwrap().remove("pairLabel");
+        }
+    } else {
+        let k = index(&p["partner"])?;
+        let left = i.min(k);
+        ensure!(
+            i.abs_diff(k) == 1
+                && j == i
+                && c[k]["partner"].is_null()
+                && array(&s["banks"]).iter().any(|b| {
+                    let a = num(&b["offset"]);
+                    a <= left as u64 && left as u64 + 1 < a + num(&b["count"])
+                }),
+            "Invalid pair"
+        );
+        c[i]["partner"] = k.into();
+        c[k]["partner"] = i.into();
+        let preset = string(&c[left]["label"]["preset"])?;
+        c[left]["pairLabel"] =
+            json!({"preset":preset,"suffix":"$NUM","custom":"","color":icons()[preset][1]});
+        if method != "layout.set" {
+            for key in ["arm", "gate", "dynamics"] {
+                c[k][key] = c[i][key].clone()
+            }
+        }
+    }
+    Ok(c)
+}
+pub fn tempo(s: &V, outputs: &[V], method: &str, p: &V) -> Result<V> {
+    let bpm = p.get("bpm").unwrap_or(&s["bpm"]);
+    let click = if method == "tempo.set" {
+        p.get("click").unwrap_or(&s["click"])
+    } else {
+        &s["click"]
+    };
+    ensure!(
+        (40..=240).contains(&num(bpm)) && click.is_boolean(),
+        "Invalid tempo"
+    );
+    let mut m = s["metro"].clone();
+    if method == "metro.set" {
+        let (n, d) = signature(string(&p["signature"])?)?;
+        let first = num(&p["first"]);
+        let count = num(&s["outputs"][string(&p["output"])?]);
+        ensure!(
+            (1..=32).contains(&n)
+                && matches!(d, 1 | 2 | 4 | 8 | 16 | 32)
+                && p["accents"].is_array()
+                && array(&p["accents"])
+                    .iter()
+                    .all(|v| v.as_u64().is_some_and(|i| i < n))
+                && matches!(p["countIn"].as_u64(), Some(0 | 1 | 2 | 4))
+                && (1..=4).contains(&num(&p["division"]))
+                && (1..=count).contains(&first)
+                && p["pair"].is_boolean()
+                && (p["pair"] == false || first < count && first % 2 == 1),
+            "Invalid rhythm or output"
+        );
+        for k in ["level", "accentLevel", "beatLevel", "subLevel"] {
+            ensure!(
+                p[k].as_i64()
+                    .is_some_and(|x| ((if k == "level" { -60 } else { -40 })..=0).contains(&x)),
+                "Invalid click level"
+            )
+        }
+        for (k, v) in m.as_object_mut().unwrap() {
+            *v = p[k].clone()
+        }
+    }
+    let device = outputs
+        .iter()
+        .find(|d| s["canPlay"] == true && d["name"] == m["output"])
+        .map(|d| &d["id"]);
+    Ok(json!({"bpm":bpm,"click":click,"metro":m,"device":device}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keep_pairs_inside_one_device() -> Result<()> {
+        let template: V = serde_json::from_str(include_str!("../../channel.json"))?;
+        assert!(icons()[string(&template["label"]["preset"])?][0].is_string());
+        let mut s = json!({"channels":[template,template,template],"banks":[{"offset":0,"count":2},{"offset":2,"count":1}]});
+        assert!(channels(&s, "channel.set", &json!({"index":1,"partner":2})).is_err());
+        s["channels"] = channels(&s, "channel.set", &json!({"index":0,"partner":1}))?;
+        assert!(channels(&s, "gates.set", &json!({"gates":[-70,-50,-100]})).is_err());
+        let next = channels(&s, "channel.set", &json!({"index":1,"gate":-67}))?;
+        assert_eq!(next[0]["gate"], -67);
+        assert_eq!(next[2]["gate"], -100);
+        Ok(())
+    }
+}

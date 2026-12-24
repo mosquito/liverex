@@ -62,7 +62,7 @@ fn stamp() -> String {
     Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()
 }
 
-fn folder_name(name: &str) -> String {
+pub fn folder_name(name: &str) -> String {
     let mut folder: String = name
         .trim()
         .chars()

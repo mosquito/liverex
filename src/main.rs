@@ -8,6 +8,7 @@ macro_rules! report {
 
 mod capture;
 mod click;
+mod daemon;
 mod midi;
 
 use anyhow::{Result, bail, ensure};
@@ -19,8 +20,11 @@ use liverex::{
 use std::path::Path;
 
 fn main() -> Result<()> {
-    let host = cpal::default_host();
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["serve"] {
+        return daemon::run();
+    }
+    let host = cpal::default_host();
     let (path, id, bits, saved) = match args.as_slice() {
         [cmd, path] if cmd == "recover" => return liverex::recovery::recover(Path::new(path)),
         [cmd] if cmd == "outputs" => return click::list(),

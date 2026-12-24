@@ -63,12 +63,12 @@ only projects that closed successfully.
 
 ## Browser control
 
-Install Node.js 24 or later. Install FFmpeg for audio export. Build the release binary first. From the
-repository root, run these commands.
+Build the Rust executable and start the server. It contains the browser files.
+Install FFmpeg for WAV and FLAC export.
 
 ```sh
-npm --prefix web ci
-npm --prefix web run live
+cargo build --release --bin liverex
+./target/release/liverex serve
 ```
 
 Open http://127.0.0.1:8790. Select audio inputs, the clock source, MIDI ports and precision in Settings.
@@ -104,11 +104,12 @@ Input Gate starts at −100 dBFS on each new channel. It stays on.
 Resume keeps saved thresholds and sets previously disabled gates to
 −100 dBFS. A closed gate writes silence even in a RAW export.
 
-The server reads the input list at startup. It uses the repository
+The server reads the input list at startup. It uses the current working
 `recordings` directory by default. Set `RECORDINGS` to change this path.
 Keep the server running during capture. You can close all browser tabs.
 Use the local address. By default, the server permits local access without a password.
 
+For the demo and tests only, install Node.js 24 and run `npm --prefix web ci`.
 Run `npm --prefix web start` for the separate demo at http://127.0.0.1:8787.
 Run `npm --prefix web test` for the web tests. Set `LIVEREX_TEST_INPUT`
 to an exact device ID to include a short capture in a temporary directory.
@@ -182,27 +183,17 @@ The server does not install or enable the SMB service.
 
 ## Headless operation
 
-On Linux, build in `/opt/liverex` and install the web dependencies.
-Use a dedicated `liverex` account with access to the audio devices.
-Check the Node path in `deploy/liverex.service`. Install the unit in
-`/etc/systemd/system`. Use `/etc/liverex.env` for local settings.
-Run `systemctl daemon-reload` and `systemctl enable --now liverex`.
-The unit runs the Node.js control server. It serves the web interface,
-handles WebSocket commands and manages exports. When an operator starts
-a project, the server starts the Rust recorder as a separate process.
-On macOS and Windows, run `node web/live.mjs` as the user with access
-to the audio devices. Use Finish before you stop the process.
-
-For tablet access, keep the server on loopback. Use a local HTTPS proxy
-with authentication for the page and the WebSocket. Preserve the Host and
-Origin headers. Set `LIVEREX_ORIGIN` to the exact public origin, for example
-`https://recorder.example.org`, without a final slash. The origin check
-does not authenticate users. Do not expose the Node port to the network.
+On Linux, install the executable as `/opt/liverex/liverex`. Give the
+`liverex` account access to the audio devices. The service uses
+`/var/lib/liverex` for data. It starts another copy of the same executable
+for capture. Use Finish before you stop the service. On macOS and Windows,
+run `liverex serve` as a user with access to the audio devices.
 
 ### HTTP access on Linux
 
-The optional `deploy/liverex-wifi.socket` and `deploy/liverex-wifi.service`
-units forward port 80 on all IPv4 and IPv6 interfaces to the local recorder.
+The unit listens on port 80. It requires a dual-stack IPv6 socket
+(`net.ipv6.bindv6only=0`) for IPv4 access. Set `LIVEREX_INPUT` to an
+input ID to select the initial clock source.
 Leave `LIVEREX_ORIGIN` unset for same-origin HTTP. Set `LIVEREX_PASSWORD` in
 `/etc/liverex.env`. Use a unique password. Only root must have access
 to this file (mode 0600). Enter the password in the sign-in dialog.
@@ -211,8 +202,24 @@ The server checks an HMAC-signed cookie on each WebSocket connection.
 After 24 hours or a server restart, the browser uses the saved password
 to sign in again. Clear the site data to remove the password and cookie.
 HTTP does not encrypt credentials. Use only trusted devices and networks.
-Install both units in `/etc/systemd/system`, reload systemd,
-and enable and start `liverex-wifi.socket` after the recorder is ready.
+For an upgrade, finish capture and exports. Stop and disable the old
+`liverex-wifi.socket` and stop `liverex-wifi.service`. Install
+`deploy/liverex.service` in `/etc/systemd/system`. Run
+`systemctl daemon-reload`, `systemctl enable liverex` and
+`systemctl restart liverex`. For an HTTPS proxy, bind to loopback
+with `HOST=127.0.0.1` and `PORT=8790`. Set `LIVEREX_ORIGIN` to the
+exact HTTPS origin and preserve the Host and Origin headers.
+
+### Check a WebSocket connection
+
+Run `journalctl -u liverex -o short-precise -f` and reload the page.
+Check for `session` with status 204, then `ws` with status 101.
+Use the peer address and port to match `ws.open`, `ws.first_request`
+and `ws.close`. The first request time is in milliseconds after open.
+For a 403 response, check `origin_ok` and `session_ok` in `ws.reject`.
+If there is no `ws` event, set `LIVEREX_TRACE_TCP=1` in the service
+environment to log each TCP connection. Restart only when capture
+and exports are idle. Remove the setting after the test.
 
 ### Automatic USB mounts on Arch Linux
 

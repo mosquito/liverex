@@ -3,7 +3,7 @@
   "scripts": {
     "start": "node mock.mjs",
     "test": "node --test test.mjs stems.test.mjs",
-    "live": "node live.mjs"
+    "live": "cd .. && cargo run --release --bin liverex -- serve"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",

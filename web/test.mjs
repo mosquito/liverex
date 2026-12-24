@@ -73,28 +73,36 @@ test('plan full and joined exports without changing the source', () => {
   assert.equal(exportPlan(project, { format: 'RPP', target: 'disk', raw: true }), null);
   assert.equal(exportPlan(project, { format: 'Copy', target: 'disk' }), null);
 });
-test('require a valid signed cookie and a matching WebSocket origin', { timeout: 5000 }, async (t) => {
+for (const live of [false, true]) {
+test('require a signed cookie and matching origin on ' + (live ? 'Rust' : 'demo'), {
+  timeout: 10000,
+  skip: live && !process.env.LIVEREX_TEST_INPUT && !process.env.LIVEREX_BIN,
+}, async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'liverex-login-'));
-  const child = spawn(process.execPath, ['mock.mjs'], {
+  const child = spawn(live ? process.env.LIVEREX_BIN ?? '../target/release/liverex' : process.execPath,
+    live ? ['serve'] : ['mock.mjs'], {
     env: {
       ...process.env,
       HOST: '127.0.0.1',
       PORT: '0',
       LIVEREX_PASSWORD: 'test',
       MOCK_RECORDINGS: root,
+      RECORDINGS: root,
       MOCK_NTP: '0',
     },
   });
-  t.after(() => {
-    child.kill();
+  t.after(async () => {
+    if (child.kill()) await once(child, 'exit');
     rmSync(root, { recursive: true, force: true });
   });
   const origin = String((await once(child.stdout, 'data'))[0]).trim();
+  assert.equal((await fetch(origin + '/app.js?v=2')).status, 200);
+  assert.equal((await fetch(origin + '/project.sqlite3')).status, 404);
   const url = origin.replace('http:', 'ws:') + '/ws';
   const login = (body) => fetch(origin + '/session', { method: 'POST', headers: { Origin: origin }, body });
   assert.equal((await fetch(origin + '/session')).status, 401);
   assert.equal((await login('wrong')).status, 401);
-  assert.equal((await login('test'.padEnd(1025))).status, 401);
+  assert.equal((await login('test'.padEnd(1025))).status, live ? 413 : 401);
   const page = await login('test');
   assert.equal(page.status, 204);
   const cookie = page.headers.get('set-cookie');
@@ -106,9 +114,11 @@ test('require a valid signed cookie and a matching WebSocket origin', { timeout:
   const socket = new WebSocket(url, options);
   t.after(() => socket.terminate());
   await once(socket, 'open');
-  await assert.rejects(once(new WebSocket(url, { origin }), 'open'), /401/);
-  await assert.rejects(once(new WebSocket(url, { ...options, origin: 'http://other' }), 'open'), /401/);
+  await assert.rejects(once(new WebSocket(url, { origin }), 'open'), live ? /403/ : /401/);
+  await assert.rejects(once(new WebSocket(url, { ...options, origin: 'http://other' }), 'open'), live ? /403/ : /401/);
 });
+
+}
 
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'liverex-'));
@@ -442,7 +452,7 @@ test(
   },
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'liverex-live-'));
-    const server = spawn(process.execPath, ['live.mjs'], {
+    const server = spawn(process.env.LIVEREX_BIN ?? '../target/release/liverex', ['serve'], {
       env: {
         ...process.env,
         LIVEREX_SMB: 'smb://test/recordings',
@@ -489,6 +499,7 @@ test(
     const start = await request(a, 'project.start');
     const project = { id: start.result.projectId };
     assert.ok(project.id);
+    assert.equal(start.result.channels[0].label.preset, 'Audio');
     assert.ok(start.result.channels.every((ch) => ch.dynamics.enabled && ch.gate === -100));
     const initial = new DatabaseSync(join(root, project.id, 'project.sqlite3'), { readOnly: true });
     try {

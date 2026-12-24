@@ -1,0 +1,293 @@
+use super::*;
+fn run(bin: &str, args: &[&str]) -> Result<String> {
+    let output = command(bin).args(args).output()?;
+    ensure!(
+        output.status.success(),
+        "Cannot run {bin}. Check permissions."
+    );
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+fn ps(script: &str) -> Result<String> {
+    run(
+        "powershell.exe",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("$ErrorActionPreference='Stop'; {script}"),
+        ],
+    )
+}
+pub fn ntp() -> Option<bool> {
+    let value = match env::consts::OS {
+        "linux" => run("timedatectl", &["show", "-p", "NTP", "--value"]),
+        "macos" => run("/usr/sbin/systemsetup", &["-getusingnetworktime"]),
+        "windows" => ps("(Get-Service W32Time).Status.ToString()"),
+        _ => return None,
+    }
+    .ok()?;
+    match value
+        .split_whitespace()
+        .last()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "on" | "yes" | "running" => Some(true),
+        "off" | "no" | "stopped" => Some(false),
+        _ => None,
+    }
+}
+pub fn set_time(local: &str) -> Result<()> {
+    let date = chrono::NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M:%S")?;
+    ensure!(
+        local.starts_with("20")
+            && date.format("%Y-%m-%dT%H:%M:%S").to_string() == local
+            && ntp() == Some(false),
+        "Check the date and disable network time"
+    );
+    match env::consts::OS {
+        "linux" => run(
+            "timedatectl",
+            &["--no-ask-password", "set-time", &local.replace('T', " ")],
+        ),
+        "macos" => run("/bin/date", &[&date.format("%m%d%H%M%Y.%S").to_string()]),
+        "windows" => ps(&format!(
+            "Set-Date -Date ([DateTime]::ParseExact('{local}','yyyy-MM-ddTHH:mm:ss',[cultureinfo]::InvariantCulture))"
+        )),
+        _ => bail!("Unsupported system"),
+    }?;
+    Ok(())
+}
+fn mac(args: &[&str]) -> Result<V> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let data = command("diskutil").args(args).output()?;
+    ensure!(data.status.success(), "Cannot list disks");
+    let mut child = command("plutil")
+        .args(["-convert", "json", "-o", "-", "--", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    child.stdin.take().unwrap().write_all(&data.stdout)?;
+    Ok(serde_json::from_slice(&child.wait_with_output()?.stdout)?)
+}
+pub fn drives() -> Result<Vec<V>> {
+    let mut list = vec![];
+    match env::consts::OS {
+        "linux" => {
+            let data: V = serde_json::from_str(&run(
+                "lsblk",
+                &[
+                    "-J",
+                    "--tree",
+                    "-o",
+                    "PATH,TYPE,TRAN,FSTYPE,LABEL,MOUNTPOINT",
+                ],
+            )?)?;
+            for disk in array(&data["blockdevices"])
+                .iter()
+                .filter(|d| d["tran"] == "usb")
+            {
+                for p in disk
+                    .get("children")
+                    .and_then(V::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or(std::slice::from_ref(disk))
+                {
+                    if p["fstype"].is_string()
+                        && !matches!(
+                            p["mountpoint"].as_str(),
+                            Some("/" | "/boot" | "/home" | "[SWAP]")
+                        )
+                    {
+                        list.push(json!({"id":p["path"],"device":disk["path"],"fs":p["fstype"],"name":p["label"],"path":p["mountpoint"]}))
+                    }
+                }
+            }
+        }
+        "macos" => {
+            for disk in
+                array(&mac(&["list", "-plist", "external", "physical"])?["AllDisksAndPartitions"])
+            {
+                let parts = array(&disk["Partitions"]);
+                for p in if parts.is_empty() {
+                    std::slice::from_ref(disk)
+                } else {
+                    parts
+                } {
+                    if p["Content"] == "EFI" {
+                        continue;
+                    }
+                    let info = mac(&["info", "-plist", string(&p["DeviceIdentifier"])?])?;
+                    if info["Internal"] == false && info["BusProtocol"] == "USB" {
+                        list.push(json!({"id":p["DeviceIdentifier"],"device":disk["DeviceIdentifier"],"fs":info["FilesystemName"],"name":info["VolumeName"],"path":info["MountPoint"]}))
+                    }
+                }
+            }
+        }
+        "windows" => {
+            list = serde_json::from_str(&ps(
+                r#"$v=@(Get-Disk | Where-Object { $_.BusType -eq 'USB' -and !$_.IsSystem -and !$_.IsBoot } | Get-Partition | ForEach-Object {
+ $p=$_; $vol=$p | Get-Volume; if($vol.FileSystem){[pscustomobject]@{id="$($p.DiskNumber)-$($p.PartitionNumber)";name=$vol.FileSystemLabel;path=if($vol.DriveLetter){"$($vol.DriveLetter):\"};fs=$vol.FileSystem;device=$p.DiskNumber}}
+ }); ConvertTo-Json -Compress -InputObject $v"#,
+            )?)?
+        }
+        _ => (),
+    }
+    for d in &mut list {
+        if d["name"].as_str().is_none_or(str::is_empty) {
+            d["name"] = d["id"].clone()
+        }
+        let path = d["path"].as_str().filter(|s| !s.is_empty());
+        let free = path
+            .and_then(|p| fs2::available_space(p).ok())
+            .unwrap_or_default();
+        d["status"] = if path.is_some() {
+            "Mounted"
+        } else {
+            "Unmounted"
+        }
+        .into();
+        d["free"] = (free as f64 / 1e9).into();
+        d["entries"] = json!([]);
+        if ["vfat", "fat32", "ms-dos"].iter().any(|prefix| {
+            d["fs"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .starts_with(prefix)
+        }) {
+            d["fs"] = "FAT32".into()
+        }
+    }
+    Ok(list)
+}
+fn component(name: &str) -> Result<&str> {
+    ensure!(
+        !name.trim().is_empty()
+            && name.len() <= 255
+            && !name.ends_with(['.', ' '])
+            && !name.contains(['/', ':', '\\'])
+            && !name.chars().any(char::is_control),
+        "Invalid folder"
+    );
+    Ok(name)
+}
+fn folder(d: &V, p: &V) -> Result<PathBuf> {
+    ensure!(d["status"] == "Mounted", "Select a mounted drive");
+    let mut path = PathBuf::from(string(&d["path"])?);
+    if let Some(v) = p.get("folder")
+        && !string(v)?.is_empty()
+    {
+        for part in string(v)?.split('/') {
+            path.push(component(part)?);
+            ensure!(path.symlink_metadata()?.is_dir(), "Invalid folder")
+        }
+    }
+    Ok(path)
+}
+pub fn destination(s: &mut V, p: &V) -> Result<PathBuf> {
+    s["drives"] = json!(drives()?);
+    folder(
+        array(&s["drives"])
+            .iter()
+            .find(|d| d["id"] == p["drive"])
+            .context("Drive unavailable")?,
+        p,
+    )
+}
+pub fn usb(s: &mut V, method: &str, p: &V, root: &Path, exports: &Path) -> Result<()> {
+    let mut list = drives()?;
+    let Some(i) = list
+        .iter()
+        .position(|v| v["id"] == p["drive"] || method == "usb.list" && p["drive"].is_null())
+    else {
+        ensure!(method == "usb.list", "Drive unavailable");
+        s["drives"] = json!(list);
+        return Ok(());
+    };
+    let d = &list[i];
+    if matches!(method, "usb.mount" | "usb.eject") {
+        let eject = method == "usb.eject";
+        let id = string(&d["id"])?;
+        ensure!(
+            eject == (d["status"] == "Mounted") && s["job"]["status"] != "Running",
+            "Check the drive and export"
+        );
+        if eject {
+            for v in list
+                .iter()
+                .filter(|v| v["device"] == d["device"] && v["status"] == "Mounted")
+            {
+                let mount = Path::new(string(&v["path"])?).canonicalize()?;
+                ensure!(
+                    !root.starts_with(&mount)
+                        && !exports
+                            .canonicalize()
+                            .is_ok_and(|dir| dir.starts_with(&mount)),
+                    "Recorder disk in use"
+                );
+            }
+        }
+        match env::consts::OS {
+            "linux" => {
+                if eject {
+                    run("udisksctl", &["unmount", "--no-user-interaction", "-b", id])?
+                } else {
+                    run(
+                        "udisksctl",
+                        &[
+                            "mount",
+                            "--no-user-interaction",
+                            "-b",
+                            id,
+                            "--options",
+                            "noexec,nosymfollow",
+                        ],
+                    )?
+                }
+            }
+            "macos" => {
+                if eject {
+                    run("diskutil", &["eject", string(&d["device"])?])?
+                } else {
+                    run("diskutil", &["mount", id])?
+                }
+            }
+            "windows" => {
+                if eject {
+                    let letter = string(&d["path"])?.chars().next().context("Missing disk")?;
+                    ensure!(letter.is_ascii_alphabetic(), "Invalid disk");
+                    ps(&format!(
+                        "(New-Object -ComObject Shell.Application).Namespace(17).ParseName('{letter}:').InvokeVerb('Eject')"
+                    ))?
+                } else {
+                    let (disk, part) = id.split_once('-').context("Invalid disk")?;
+                    ps(&format!(
+                        "Add-PartitionAccessPath -DiskNumber {} -PartitionNumber {} -AssignDriveLetter",
+                        disk.parse::<u32>()?,
+                        part.parse::<u32>()?
+                    ))?
+                }
+            }
+            _ => bail!("Unsupported system"),
+        };
+        list = drives()?;
+    } else if d["status"] == "Mounted" {
+        let path = folder(d, p)?;
+        if method == "usb.mkdir" {
+            fs::create_dir(path.join(component(string(&p["name"])?)?))?
+        }
+        let mut entries = vec![];
+        for item in fs::read_dir(path)? {
+            let item = item?;
+            let name = item.file_name().to_string_lossy().to_string();
+            if item.file_type()?.is_dir() && !name.starts_with('.') && component(&name).is_ok() {
+                entries.push(json!({"path":item.path().strip_prefix(string(&d["path"])?)?.to_string_lossy().replace('\\',"/")}))
+            }
+        }
+        list[i]["entries"] = json!(entries);
+    }
+    s["drives"] = json!(list);
+    Ok(())
+}

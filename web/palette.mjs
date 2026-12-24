@@ -1,3 +1,4 @@
+import { icons } from './instruments.mjs';
 export const categories = {
   Band: [
     'Audio',
@@ -31,9 +32,5 @@ export function title(label, index, partner, live = false) {
 }
 
 export function color(preset) {
-  if (['Guitar', 'Acoustic', 'Rhythm'].includes(preset)) return '#ffad75';
-  if (['Keys', 'Synth', 'Piano', 'Pads'].includes(preset)) return '#f4ce69';
-  if (preset === 'Bass' || categories.Classic.includes(preset)) return '#ba98ff';
-  if (categories.Mics.includes(preset) || ['Vocal', 'Backing'].includes(preset)) return 'var(--mint)';
-  return categories.Live.includes(preset) ? '#ff99b5' : '#74c1ff';
+  return icons[preset]?.[1] ?? '#74c1ff';
 }

@@ -1,0 +1,144 @@
+use super::*;
+use resvg::{tiny_skia, usvg};
+use std::fmt::Write;
+fn quote(s: &str) -> String {
+    format!("\"{}\"", s.replace(['"', '\n', '\r'], "'"))
+}
+fn item(
+    out: &mut String,
+    rate: f64,
+    pos: i64,
+    count: i64,
+    skip: i64,
+    source: (&str, &str),
+    channel: (usize, i8),
+) -> Result<()> {
+    writeln!(
+        out,
+        "    <ITEM\n      POSITION {:.10}\n      LENGTH {:.10}\n      LOOP 0\n      BEAT 0\n      SOFFS {:.10}\n      PLAYRATE 1 1 0 -1 0 0.0025\n      VOLPAN 1 {} 1 -1\n      CHANMODE {}\n      <SOURCE {}\n        FILE {}\n      >\n    >",
+        pos as f64 / rate,
+        count as f64 / rate,
+        skip as f64 / rate,
+        channel.1,
+        channel.0,
+        source.0,
+        quote(source.1)
+    )?;
+    Ok(())
+}
+pub(super) fn write(w: &Work, plan: &Plan, midi: Vec<(String, String)>) -> Result<()> {
+    let rate = plan.rate as f64;
+    let mut out = format!(
+        "<REAPER_PROJECT 0.1 \"7.0\" 0\n  TIMELOCKMODE 0\n  TEMPO 120 4 4\n  SAMPLERATE {} 1 0\n",
+        plan.rate
+    );
+    for (i, &(a, b)) in plan.takes.iter().enumerate() {
+        let id = i + 1;
+        writeln!(
+            out,
+            "  MARKER {id} {:.10} \"Take {id}\" 1 0 1\n  MARKER {id} {:.10} \"\" 1 0 1",
+            a as f64 / rate,
+            b as f64 / rate
+        )?
+    }
+    for (i, e) in plan
+        .events
+        .iter()
+        .filter(|e| e.kind == "marker.add")
+        .enumerate()
+    {
+        writeln!(
+            out,
+            "  MARKER {} {:.10} \"Marker {}\" 0 0 1",
+            plan.takes.len() + i + 1,
+            e.frame as f64 / rate,
+            i + 1
+        )?
+    }
+    let mut tempo = plan.events.iter().filter(|e| e.kind == "metro").peekable();
+    if let Some(first) = tempo.peek() {
+        out.push_str("  <TEMPOENVEX\n    ACT 1 -1\n");
+        if first.frame != 0 {
+            out.push_str("    PT 0 120 1 262148\n")
+        }
+        for e in tempo {
+            let (n, d) = signature(string(&e.data["metro"]["signature"])?)?;
+            writeln!(
+                out,
+                "    PT {:.10} {} 1 {}",
+                e.frame as f64 / rate,
+                e.data["bpm"],
+                65536 * d + n
+            )?
+        }
+        out.push_str("  >\n")
+    }
+    fs::create_dir(w.out.join("icons"))?;
+    let mut images = std::collections::HashMap::new();
+    for bank in array(&w.project["banks"]) {
+        for track in tracks(&w.project, bank)? {
+            w.check()?;
+            let preset = &track.preset;
+            let icon = &icons()[preset];
+            let path = string(&icon[0])?;
+            let color = string(&icon[1])?.replace("var(--mint)", "#82edbf");
+            let rgb = hex::decode(&color[1..])?;
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24"><path d="{path}" fill="none" stroke="{color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+            );
+            if !images.contains_key(&svg) {
+                let file = format!(
+                    "icons/{}.png",
+                    if preset == "Aux" { "Aux_" } else { preset }
+                );
+                let tree = usvg::Tree::from_str(&svg, &usvg::Options::default())?;
+                let mut image = tiny_skia::Pixmap::new(96, 96).context("Cannot allocate icon")?;
+                resvg::render(&tree, tiny_skia::Transform::default(), &mut image.as_mut());
+                w.write(&file, &image.encode_png()?)?;
+                images.insert(svg.clone(), file);
+            }
+            writeln!(
+                out,
+                "  <TRACK\n    NAME {}\n    TRACKIMGFN {}\n    PEAKCOL {}",
+                quote(&format!("{} {}", string(&bank["name"])?, track.name)),
+                quote(&images[&svg]),
+                u32::from_le_bytes([rgb[0], rgb[1], rgb[2], 1])
+            )?;
+            plan.blocks(bank, false, |pos, count, segment, armed| {
+                let Some(file) = segment else { return Ok(()) };
+                let l = armed[track.left];
+                let r = track.right.is_some_and(|j| armed[j]);
+                if !l && !r {
+                    return Ok(());
+                }
+                let side = if track.right.is_none() || l == r {
+                    0
+                } else if l {
+                    -1
+                } else {
+                    1
+                };
+                let channel = if l { track.left } else { track.left + 1 };
+                ensure!(channel < 128, "Unsupported REAPER channel");
+                let mode = 3 + channel + 64 * usize::from(channel >= 64) + 64 * usize::from(l && r);
+                item(
+                    &mut out,
+                    rate,
+                    pos,
+                    count,
+                    pos - file.start,
+                    ("WAVPACK", &file.target),
+                    (mode, side),
+                )
+            })?;
+            out.push_str("  >\n")
+        }
+    }
+    for (file, port) in midi {
+        writeln!(out, "  <TRACK\n    NAME {}", quote(&format!("MIDI {port}")))?;
+        item(&mut out, rate, 0, plan.frames, 0, ("MIDI", &file), (0, 0))?;
+        out.push_str("  >\n")
+    }
+    out.push_str(">\n");
+    w.write("session.rpp", out.as_bytes())
+}

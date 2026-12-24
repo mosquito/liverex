@@ -6,12 +6,15 @@ After=sound.target
 Nice=-20
 User=liverex
 SupplementaryGroups=audio
-WorkingDirectory=/opt/liverex/web
+WorkingDirectory=/opt/liverex
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Environment=HOST=::
+Environment=PORT=80
 StateDirectory=liverex
 Environment=RECORDINGS=/var/lib/liverex/recordings
 Environment=EXPORTS=/var/lib/liverex/exports
-EnvironmentFile=-/etc/liverex.env
-ExecStart=/usr/bin/node live.mjs
+EnvironmentFile=/etc/liverex.env
+ExecStart=/opt/liverex/liverex serve
 Restart=on-failure
 KillMode=mixed
 TimeoutStopSec=90

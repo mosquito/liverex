@@ -1,0 +1,762 @@
+use super::*;
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::{Child, Stdio},
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
+        mpsc,
+    },
+    thread,
+    time::Instant,
+};
+mod settings;
+struct Capture {
+    child: Child,
+    frames: Arc<AtomicU64>,
+    count: Arc<AtomicUsize>,
+    replies: mpsc::Receiver<String>,
+    events: mpsc::Receiver<String>,
+    base: (f64, u64),
+}
+impl Capture {
+    fn start(mut cmd: Command, bus: Events) -> Result<(Self, String)> {
+        let mut child = cmd
+            .env("LIVEREX_METERS", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let output = child.stdout.take().unwrap();
+        let (tx, replies) = mpsc::channel();
+        let (etx, events) = mpsc::channel();
+        let frames = Arc::new(AtomicU64::default());
+        let count = Arc::new(AtomicUsize::default());
+        let position = frames.clone();
+        let size = count.clone();
+        thread::spawn(move || {
+            let mut levels = vec![];
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                let (kind, data) = line.split_once(' ').unwrap_or((&line, ""));
+                match kind {
+                    "LEVEL" | "AUX" => {
+                        let Some((n, bytes)) = data.split_once(' ') else {
+                            continue;
+                        };
+                        let (Ok(n), Ok(bytes)) =
+                            (n.parse::<u64>(), serde_json::from_str::<Vec<u8>>(bytes))
+                        else {
+                            continue;
+                        };
+                        levels.resize(size.load(Relaxed), 0);
+                        let start = if kind == "LEVEL" { 0 } else { n as usize };
+                        if let Some(dst) = levels.get_mut(start..start + bytes.len()) {
+                            dst.copy_from_slice(&bytes)
+                        }
+                        if kind == "LEVEL" {
+                            position.store(n, Relaxed);
+                            let _ = bus.send(Message::Binary(levels.clone().into()));
+                        }
+                    }
+                    "MIDI" => {
+                        if let Ok(v) = serde_json::from_str(data) {
+                            notify(&bus, "midi.activity", &v)
+                        }
+                    }
+                    "READY" | "REC" | "STOP" | "CONFIG" | "EVENT" => {
+                        let _ = tx.send(line);
+                    }
+                    _ => {
+                        let _ = etx.send(line);
+                    }
+                }
+            }
+        });
+        let mut cap = Self {
+            child,
+            frames,
+            count,
+            replies,
+            events,
+            base: (0., 0),
+        };
+        let id = cap.ack("READY")?;
+        Ok((cap, id))
+    }
+    fn ack(&mut self, expected: &str) -> Result<String> {
+        let line = self
+            .replies
+            .recv_timeout(Duration::from_secs(15))
+            .context("Recorder did not reply")?;
+        let (kind, value) = line.split_once(' ').context("Invalid response")?;
+        ensure!(kind == expected, "Unexpected recorder response");
+        Ok(value.into())
+    }
+    fn send(&mut self, line: &str) -> Result<u64> {
+        writeln!(
+            self.child.stdin.as_mut().context("Recorder stopped")?,
+            "{line}"
+        )?;
+        Ok(self.ack(line.split_whitespace().next().unwrap())?.parse()?)
+    }
+}
+impl Drop for Capture {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+pub struct Recorder {
+    root: PathBuf,
+    exports: PathBuf,
+    s: V,
+    outputs: Vec<V>,
+    bus: Events,
+    cap: Option<Capture>,
+    tick: Instant,
+    job: Option<export::Job>,
+}
+fn list(kind: &str) -> Result<Vec<V>> {
+    let out = command(env::current_exe()?).arg(kind).output()?;
+    ensure!(out.status.success(), "Cannot list {kind}");
+    let mut list = Vec::<V>::new();
+    for line in String::from_utf8(out.stdout)?.lines() {
+        let v: V = serde_json::from_str(line)?;
+        if v["id"] != "alsa:null" {
+            list.push(v)
+        }
+    }
+    if kind == "inputs" {
+        for i in 0..list.len() {
+            if list
+                .iter()
+                .enumerate()
+                .any(|(j, d)| i != j && d["name"] == list[i]["name"])
+            {
+                list[i]["name"] = format!("{} {}", string(&list[i]["name"])?, i + 1).into();
+            }
+        }
+    }
+    Ok(list)
+}
+impl Recorder {
+    pub fn new(bus: Events) -> Result<Self> {
+        let root = PathBuf::from(env::var("RECORDINGS").unwrap_or("recordings".into()));
+        fs::create_dir_all(&root)?;
+        let root = root.canonicalize()?;
+        let exports = PathBuf::from(env::var("EXPORTS").unwrap_or("exports".into()));
+        let outputs = list("outputs").unwrap_or_default();
+        let mut destinations = json!({});
+        for d in &outputs {
+            destinations[string(&d["name"])?] = d["count"].clone()
+        }
+        if outputs.is_empty() {
+            destinations["Visual"] = 2.into()
+        }
+        let samples = PathBuf::from(env::var("LIVEREX_SAMPLES").unwrap_or("samples".into()));
+        let play = ["accent.wav", "beat.wav", "sub.wav"]
+            .iter()
+            .all(|n| samples.join(n).is_file());
+        let s = json!({
+            "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
+            "outputs": destinations, "midiPorts": [], "canPlay": play, "journal": [],
+            "stopLocked": false, "fault": "", "projectId": null, "offline": [],
+            "periods": [], "takes": [], "markers": [], "used": 0, "ms": 0,
+            "beatOrigin": 0, "bpm": 120, "click": false, "drives": [],
+            "recording": {"midi": [], "inputs": [], "bits": 18, "count": 0},
+            "clock": {"zone": iana_time_zone::get_timezone().unwrap_or("UTC".into()), "ntp": null}
+        });
+        let mut r = Self {
+            root,
+            exports,
+            s,
+            outputs,
+            bus,
+            cap: None,
+            tick: Instant::now(),
+            job: None,
+        };
+        r.refresh()?;
+        let out = r
+            .outputs
+            .iter()
+            .find(|d| d["id"] == r.s["banks"][0]["id"])
+            .or(r.outputs.first());
+        let n = out.map(|d| num(&d["count"])).unwrap_or(2);
+        r.s["metro"] = json!({"signature":"4/4","division":1,"accents":[0],"countIn":0,"level":-18,"accentLevel":0,"beatLevel":-6,"subLevel":-12,"output":out.map(|d|&d["name"]).cloned().unwrap_or(json!("Visual")),"first":if n==18{17}else{1},"pair":n!=1});
+        for entry in fs::read_dir(&r.root)? {
+            let entry = entry?;
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if entry.file_type()?.is_dir()
+                && archive::valid(&id)
+                && let Err(e) = r.reload(&id)
+            {
+                eprintln!("{id} {e}")
+            }
+        }
+        r.storage()?;
+        Ok(r)
+    }
+    fn refresh(&mut self) -> Result<()> {
+        let mut devices = list("inputs")?;
+        let mut midi = list("midi").unwrap_or_default();
+        for port in array(&self.s["midiPorts"]) {
+            if array(&self.s["recording"]["midi"]).contains(&port["id"])
+                && !midi.iter().any(|d| d["id"] == port["id"])
+            {
+                midi.push(port.clone())
+            }
+        }
+        self.s["midiPorts"] = json!(midi);
+        if self.cap.is_some() {
+            for bank in array(&self.s["banks"]) {
+                if !devices.iter().any(|d| d["id"] == bank["id"]) {
+                    devices.push(bank.clone())
+                }
+            }
+        } else {
+            let preferred = env::var("LIVEREX_INPUT").ok();
+            let first = devices
+                .iter()
+                .find(|d| d["id"] == self.s["banks"][0]["id"])
+                .or_else(|| {
+                    devices
+                        .iter()
+                        .find(|d| d["id"].as_str() == preferred.as_deref())
+                })
+                .or(devices.first());
+            let mut banks = vec![];
+            if let Some(d) = first {
+                banks.push(d.clone());
+                for b in array(&self.s["banks"]).iter().skip(1) {
+                    if let Some(extra) = devices
+                        .iter()
+                        .find(|x| x["id"] == b["id"] && x["id"] != d["id"])
+                    {
+                        banks.push(extra.clone())
+                    }
+                }
+            }
+            self.banks(banks, &[]);
+        }
+        self.s["devices"] = json!(devices);
+        Ok(())
+    }
+    fn banks(&mut self, mut banks: Vec<V>, inactive: &[V]) {
+        let mut total = 0;
+        let mut inputs = vec![];
+        for b in &mut banks {
+            b["offset"] = total.into();
+            total += num(&b["count"]);
+            if !inactive.contains(&b["id"]) {
+                inputs.push(b["name"].clone())
+            }
+        }
+        let rec = &mut self.s["recording"];
+        rec["inputs"] = json!(inputs);
+        rec["count"] = total.into();
+        rec["clock"] = banks.first().map(|b| b["name"].clone()).unwrap_or_default();
+        rec["rate"] = banks.first().map(|b| b["rate"].clone()).unwrap_or_default();
+        self.s["banks"] = json!(banks);
+        if let Some(cap) = &self.cap {
+            cap.count.store(total as usize, Relaxed)
+        }
+    }
+    fn reload(&mut self, id: &str) -> Result<()> {
+        let mut p = archive::read(&self.root, id, array(&self.s["devices"]))?;
+        if let Err(e) = archive::publish(&self.root, &mut p) {
+            eprintln!("Cannot publish {id} {e}")
+        }
+        let list = self.s["archive"].as_array_mut().unwrap();
+        list.retain(|v| v["id"] != id);
+        list.push(p);
+        list.sort_by(|a, b| b["id"].as_str().cmp(&a["id"].as_str()));
+        Ok(())
+    }
+    fn log(&mut self, message: String) {
+        let log = self.s["journal"].as_array_mut().unwrap();
+        log.insert(0, json!({"at":now(),"message":message}));
+        log.truncate(50);
+    }
+    fn storage(&mut self) -> Result<()> {
+        let mut storage = json!({"disk":fs2::available_space(&self.root)? as f64/1e9,"total":fs2::total_space(&self.root)? as f64/1e9});
+        if let Some(cap) = &self.cap {
+            let dir = self.root.join(string(&self.s["projectId"])?);
+            let mut bytes = dir.join("project.sqlite3").metadata()?.len();
+            let db = archive::db(&dir)?;
+            for path in db
+                .prepare("SELECT path FROM segments")?
+                .query_map([], |r| r.get::<_, String>(0))?
+            {
+                bytes += archive::media(&dir, &path?)?
+                    .metadata()
+                    .map(|m| m.len())
+                    .unwrap_or_default()
+            }
+            let size = bytes as f64 / 1e9;
+            self.s["used"] = size.into();
+            let elapsed = num(&self.s["ms"]).saturating_sub(cap.base.1);
+            if elapsed > 5000 && size > cap.base.0 {
+                storage["gbPerHour"] = ((size - cap.base.0) * 3600000. / elapsed as f64).into()
+            }
+        }
+        self.s["storage"] = storage;
+        Ok(())
+    }
+    fn update_time(&mut self) {
+        self.s["clock"]["now"] = now().into();
+        if let Some(cap) = &self.cap {
+            self.s["ms"] = self.ms(cap.frames.load(Relaxed)).into()
+        }
+        self.s["serverTime"] = self.s["ms"].clone()
+    }
+    fn ms(&self, f: u64) -> u64 {
+        let rate = num(&self.s["recording"]["rate"]).max(1);
+        (f * 1000 + rate / 2) / rate
+    }
+    pub fn set_ntp(&mut self, ntp: Option<bool>) {
+        let value = json!(ntp);
+        if self.s["clock"]["ntp"] != value {
+            self.s["clock"]["ntp"] = value;
+            self.update_time();
+            notify(&self.bus, "state.changed", &self.s);
+        }
+    }
+    pub fn poll(&mut self) {
+        self.update_time();
+        let mut changed = false;
+        if let Some(job) = &self.job {
+            let progress = job.progress();
+            if self.s["job"]["progress"] != progress {
+                self.s["job"]["progress"] = progress.into();
+                notify(&self.bus, "export.progress", &json!({"progress":progress}))
+            }
+            if job.finished() {
+                self.job.take().unwrap().finish(&mut self.s["job"]);
+                changed = true
+            }
+        }
+        if let Some(cap) = &mut self.cap {
+            if matches!(cap.child.try_wait(), Ok(Some(_))) {
+                let _ = self.finish(false);
+                changed = true
+            } else {
+                let before = self.s["offline"].clone();
+                for line in cap.events.try_iter() {
+                    if let Some(data) = line.strip_prefix("PORTS ") {
+                        if let Ok(ports) = serde_json::from_str::<Vec<V>>(data) {
+                            let mut offline: Vec<_> = array(&self.s["offline"])
+                                .iter()
+                                .filter(|v| !array(&self.s["recording"]["midi"]).contains(v))
+                                .cloned()
+                                .collect();
+                            offline.extend(
+                                array(&self.s["recording"]["midi"])
+                                    .iter()
+                                    .filter(|v| !ports.contains(v))
+                                    .cloned(),
+                            );
+                            self.s["offline"] = json!(offline)
+                        }
+                    } else if let Some((n, state)) =
+                        line.strip_prefix("SOURCE ").and_then(|v| v.split_once(' '))
+                    {
+                        if let Some(b) = array(&self.s["banks"])
+                            .iter()
+                            .find(|b| b["offset"] == n.parse::<u64>().unwrap_or(u64::MAX))
+                        {
+                            let name = b["name"].clone();
+                            let list = self.s["offline"].as_array_mut().unwrap();
+                            list.retain(|x| x != &name);
+                            if state == "false" {
+                                list.push(name)
+                            }
+                        }
+                    } else if matches!(line.as_str(), "CLICK_ERROR" | "MIDI_LOSS") {
+                        self.s["fault"] = line.into();
+                        changed = true
+                    }
+                }
+                changed |= before != self.s["offline"];
+                if self.tick.elapsed().as_secs() >= 2 {
+                    self.tick = Instant::now();
+                    if let Err(e) = self.storage() {
+                        eprintln!("{e}")
+                    }
+                    let s = &self.s;
+                    notify(
+                        &self.bus,
+                        "storage.changed",
+                        &json!({"clock":s["clock"],"storage":s["storage"],"used":s["used"],"ms":s["ms"]}),
+                    );
+                }
+            }
+        }
+        if changed {
+            notify(&self.bus, "state.changed", &self.s)
+        }
+    }
+    pub fn shutdown(&mut self) {
+        self.cap.take();
+        if let Some(job) = self.job.take() {
+            job.cancel();
+            job.finish(&mut self.s["job"])
+        }
+    }
+    fn finish(&mut self, requested: bool) -> Result<()> {
+        let mut cap = self.cap.take().context("No active project")?;
+        drop(cap.child.stdin.take());
+        let ok = cap.child.wait()?.success() && requested;
+        let id = string(&self.s["projectId"])?.to_owned();
+        let banks = array(&self.s["banks"])
+            .iter()
+            .filter(|b| array(&self.s["recording"]["inputs"]).contains(&b["name"]))
+            .cloned()
+            .collect();
+        self.banks(banks, &[]);
+        for key in ["channels", "markers", "periods", "takes", "offline"] {
+            self.s[key] = json!([])
+        }
+        for key in ["click", "stopLocked", "resumed"] {
+            self.s[key] = false.into()
+        }
+        for key in ["ms", "used", "beatOrigin"] {
+            self.s[key] = 0.into()
+        }
+        self.s["projectId"] = V::Null;
+        self.reload(&id)?;
+        self.storage()?;
+        if !ok {
+            self.s["fault"] = "Capture stopped. Check the input and disk.".into();
+            self.log(format!("Capture stopped {id}"));
+            bail!("Capture stopped")
+        }
+        self.log(format!("Finished {id}"));
+        Ok(())
+    }
+    fn start(&mut self, project: Option<&V>) -> Result<()> {
+        ensure!(
+            self.cap.is_none() && fs2::available_space(&self.root)? > 300000000,
+            "Check the active project and disk"
+        );
+        let mut cmd = command(env::current_exe()?);
+        let mut tempo = json!({"metro":self.s["metro"],"bpm":self.s["bpm"],"click":false});
+        let mut extra = json!(
+            array(&self.s["banks"])
+                .iter()
+                .skip(1)
+                .map(|d| json!([d["id"], d["count"]]))
+                .collect::<Vec<_>>()
+        );
+        let mut inactive = json!([]);
+        let mut midi = self.s["recording"]["midi"].clone();
+        if let Some(p) = project {
+            ensure!(
+                p["available"] == true && p["incomplete"] == false,
+                "Cannot resume project"
+            );
+            let id = string(&p["id"])?;
+            archive::revoke(&self.root, id)?;
+            cmd.arg("resume").arg(self.root.join(id));
+            extra = p["secondary"].clone();
+            inactive = p["inactive"].clone();
+            midi = p["midi"].clone();
+            if p["savedTempo"].is_object() {
+                tempo = p["savedTempo"].clone();
+                tempo["click"] = false.into()
+            }
+        } else {
+            cmd.arg("new")
+                .arg(&self.root)
+                .arg(string(&self.s["banks"][0]["id"])?)
+                .arg(self.s["recording"]["bits"].to_string());
+        }
+        cmd.env("LIVEREX_METRO", tempo.to_string())
+            .env("LIVEREX_INPUTS", extra.to_string())
+            .env("LIVEREX_INACTIVE", inactive.to_string())
+            .env("LIVEREX_MIDI", midi.to_string())
+            .env(
+                "LIVEREX_SAMPLES",
+                env::var("LIVEREX_SAMPLES").unwrap_or("samples".into()),
+            );
+        let (mut cap, id) = Capture::start(cmd, self.bus.clone())?;
+        let p = archive::read(&self.root, &id, array(&self.s["devices"]))?;
+        cap.base = (p["size"].as_f64().unwrap_or_default(), num(&p["duration"]));
+        cap.frames
+            .store(cap.base.1 * num(&p["rate"]) / 1000, Relaxed);
+        self.cap = Some(cap);
+        let mut banks = array(&p["banks"]).to_vec();
+        banks[0]["rate"] = p["rate"].clone();
+        self.banks(banks, array(&inactive));
+        self.s["archive"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|v| v["id"] != id);
+        self.s["projectId"] = id.clone().into();
+        self.s["recording"]["midi"] = midi;
+        self.s["recording"]["bits"] = p["currentBits"].clone();
+        self.s["fault"] = "".into();
+        self.s["used"] = p["size"].clone();
+        for k in ["takes", "markers", "channels", "resumed"] {
+            self.s[k] = p[k].clone()
+        }
+        self.s["periods"] = V::Array(
+            array(&p["periods"])
+                .iter()
+                .filter(|v| v["device"] == p["device"])
+                .cloned()
+                .collect(),
+        );
+        for k in ["metro", "bpm"] {
+            self.s[k] = tempo[k].clone()
+        }
+        self.log(format!(
+            "{} {id}",
+            if project.is_some() {
+                "Resumed"
+            } else {
+                "Started"
+            }
+        ));
+        Ok(())
+    }
+    fn handle(&mut self, method: &str, p: &V) -> Result<()> {
+        match method {
+            "state.get" => return self.storage(),
+            "devices.list" => return self.refresh(),
+            "clock.set" => return platform::set_time(string(&p["local"])?),
+            "usb.list" | "usb.mkdir" | "usb.mount" | "usb.eject" => {
+                return platform::usb(&mut self.s, method, p, &self.root, &self.exports);
+            }
+            "export.cancel" => {
+                ensure!(
+                    self.job.is_some() && p["start"] == self.s["job"]["start"],
+                    "No matching export"
+                );
+                self.job.as_ref().unwrap().cancel();
+                return Ok(());
+            }
+            "recording.set" => {
+                let bits = num(&p["bits"]);
+                ensure!(matches!(bits, 16..=24 | 32), "Invalid precision");
+                let devices = array(&self.s["devices"]);
+                let device = devices
+                    .iter()
+                    .find(|d| d["id"] == p["device"])
+                    .context("Invalid input")?;
+                let mut banks = vec![device.clone()];
+                for (key, options) in [
+                    ("secondary", devices),
+                    ("midi", array(&self.s["midiPorts"])),
+                ] {
+                    if let Some(ids) = p.get(key) {
+                        let ids = ids.as_array().context("Invalid selection")?;
+                        for (i, id) in ids.iter().enumerate() {
+                            ensure!(
+                                !ids[..i].contains(id) && options.iter().any(|d| d["id"] == *id),
+                                "Invalid device"
+                            )
+                        }
+                    }
+                }
+                let more = array(&p["secondary"]);
+                let ports = array(&p["midi"]);
+                ensure!(!more.contains(&device["id"]), "Duplicate device");
+                let mut inactive = vec![];
+                if self.cap.is_some() {
+                    ensure!(
+                        self.s["projectId"] == p["projectId"]
+                            && self.s["banks"][0]["id"] == device["id"],
+                        "Check the project and clock source"
+                    );
+                    banks = array(&self.s["banks"]).to_vec()
+                } else {
+                    ensure!(p["projectId"].is_null(), "Capture ended")
+                }
+                for id in more {
+                    if !banks.iter().any(|b| b["id"] == *id) {
+                        banks.push(devices.iter().find(|d| d["id"] == *id).unwrap().clone())
+                    }
+                }
+                if let Some(cap) = &mut self.cap {
+                    let extra: Vec<_> = banks
+                        .iter()
+                        .skip(1)
+                        .map(|d| json!([d["id"], d["count"]]))
+                        .collect();
+                    inactive = extra
+                        .iter()
+                        .filter(|v| !more.contains(&v[0]))
+                        .map(|v| v[0].clone())
+                        .collect();
+                    cap.send(&format!("CONFIG {}", json!([bits, extra, inactive, ports])))?;
+                    let count = banks.iter().map(|d| num(&d["count"]) as usize).sum();
+                    self.s["channels"].as_array_mut().unwrap().resize(
+                        count,
+                        serde_json::from_str(include_str!("../channel.json"))?,
+                    );
+                    self.s["offline"].as_array_mut().unwrap().retain(|v| {
+                        ports.contains(v)
+                            || banks
+                                .iter()
+                                .any(|d| d["name"] == *v && !inactive.contains(&d["id"]))
+                    });
+                }
+                self.banks(banks, &inactive);
+                self.s["recording"]["bits"] = bits.into();
+                self.s["recording"]["midi"] = json!(ports);
+                return Ok(());
+            }
+            "project.start" => return self.start(None),
+            "project.resume" | "project.recover" | "layout.set" | "export.start" => {
+                let id = string(&p["id"])?;
+                let mut project = array(&self.s["archive"])
+                    .iter()
+                    .find(|v| v["id"] == id)
+                    .context("Unknown project")?
+                    .clone();
+                ensure!(
+                    self.job.is_none() || self.s["job"]["id"] != id,
+                    "Wait for export"
+                );
+                if method == "project.recover" {
+                    ensure!(
+                        project["incomplete"] == true
+                            && command(env::current_exe()?)
+                                .arg("recover")
+                                .arg(self.root.join(id))
+                                .status()?
+                                .success(),
+                        "Recovery failed"
+                    );
+                    return self.reload(id);
+                }
+                ensure!(project["incomplete"] == false, "Project is open");
+                if method == "project.resume" {
+                    return self.start(Some(&project));
+                }
+                if method == "layout.set" {
+                    let ch = settings::channels(&project, method, p)?;
+                    archive::save(&self.root, id, "layout", &ch)?;
+                    return self.reload(id);
+                }
+                ensure!(self.job.is_none(), "Export busy");
+                let dest = if p["target"] == "usb" {
+                    let path = platform::destination(&mut self.s, p)?;
+                    project["destinationFs"] = array(&self.s["drives"])
+                        .iter()
+                        .find(|d| d["id"] == p["drive"])
+                        .context("Drive unavailable")?["fs"]
+                        .clone();
+                    path
+                } else {
+                    ensure!(p["target"] == "disk", "Invalid target");
+                    fs::create_dir_all(&self.exports)?;
+                    self.exports.clone()
+                };
+                let (job, info) = export::start(&self.root, &dest, &mut project, p)?;
+                self.job = Some(job);
+                self.s["job"] = info;
+                return self.reload(id);
+            }
+            _ => (),
+        }
+        let active = array(&self.s["takes"])
+            .last()
+            .is_some_and(|t| t["end"].is_null());
+        let unlocked = self.s["stopLocked"] == false;
+        let cap = self.cap.as_mut().context("No active project")?;
+        match method {
+            "stop.lock" => {
+                ensure!(p["locked"].is_boolean(), "Invalid lock");
+                self.s["stopLocked"] = p["locked"].clone()
+            }
+            "project.finish" => {
+                ensure!(
+                    p["id"] == self.s["projectId"] && unlocked && !active,
+                    "Stop and unlock first"
+                );
+                return self.finish(true);
+            }
+            "take.start" => {
+                ensure!(!active, "Take already active");
+                let frame = cap.send("REC")?;
+                let ms = self.ms(frame);
+                self.s["takes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"start":ms,"end":null}))
+            }
+            "take.stop" => {
+                ensure!(active && unlocked, "Stop is locked or no take is active");
+                let frame = cap.send("STOP")?;
+                let ms = self.ms(frame);
+                self.s["takes"].as_array_mut().unwrap().last_mut().unwrap()["end"] = ms.into()
+            }
+            "tempo.set" | "metro.set" => {
+                let tempo = settings::tempo(&self.s, &self.outputs, method, p)?;
+                let frame = cap.send(&format!("EVENT metro {tempo}"))?;
+                self.s["beatOrigin"] = self.ms(frame).into();
+                for k in ["bpm", "click", "metro"] {
+                    self.s[k] = tempo[k].clone()
+                }
+            }
+            "marker.add" => {
+                let f = cap.send("EVENT marker.add null")?;
+                let ms = self.ms(f);
+                self.s["markers"].as_array_mut().unwrap().push(ms.into())
+            }
+            "channel.set" | "channel.label" | "gates.set" => {
+                let channels = settings::channels(&self.s, method, p)?;
+                let kind = if method == "channel.set" && p["arm"].is_boolean() {
+                    "channel.arm"
+                } else {
+                    method
+                };
+                cap.send(&format!("EVENT {kind} {channels}"))?;
+                self.s["channels"] = channels;
+            }
+            _ => bail!("Method not found"),
+        }
+        Ok(())
+    }
+    pub fn rpc(&mut self, body: &str) -> Option<V> {
+        let error = |id: &V, code: i32, message: &str| {
+            Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
+        };
+        let Ok(req) = serde_json::from_str::<V>(body) else {
+            return error(&V::Null, -32700, "Parse error");
+        };
+        let id = &req["id"];
+        if req["jsonrpc"] != "2.0"
+            || !req["method"].is_string()
+            || !(id.is_null() || id.is_number() || id.is_string())
+        {
+            return error(&V::Null, -32600, "Invalid request");
+        }
+        let method = req["method"].as_str().unwrap();
+        let empty = json!({});
+        let p = req.get("params").unwrap_or(&empty);
+        if !p.is_object() {
+            return error(id, -32602, "Invalid parameters");
+        }
+        if let Err(e) = self.handle(method, p) {
+            eprintln!("{method} {e}");
+            return req.get("id").and_then(|id| {
+                error(
+                    id,
+                    if e.to_string() == "Method not found" {
+                        -32601
+                    } else {
+                        -32602
+                    },
+                    &e.to_string(),
+                )
+            });
+        }
+        self.update_time();
+        if method != "state.get" {
+            notify(&self.bus, "state.changed", &self.s)
+        }
+        req.get("id")
+            .map(|id| json!({"jsonrpc":"2.0","id":id,"result":self.s}))
+    }
+}
