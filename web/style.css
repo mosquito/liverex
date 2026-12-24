@@ -1213,6 +1213,13 @@ progress {
   display: block;
   margin-top: 4px;
 }
+#transfer #jobEta {
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
+}
+#transfer #jobEta[hidden] {
+  display: none;
+}
 #transfer progress {
   flex: 1;
   min-width: 100px;

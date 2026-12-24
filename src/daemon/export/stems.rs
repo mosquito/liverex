@@ -131,10 +131,9 @@ pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
                     encoder.0.stdin.as_mut().unwrap().write_all(data)?;
                     pos += n;
                     written += n;
-                    w.percent.store(
-                        ((index as i64 * length + written) * 99 / (length * banks.len() as i64))
-                            as u64,
-                        Relaxed,
+                    w.advance(
+                        (index as i64 * length + written) as u64,
+                        length as u64 * banks.len() as u64,
                     )
                 }
                 Ok(())

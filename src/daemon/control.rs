@@ -384,11 +384,9 @@ impl Recorder {
     pub fn poll(&mut self) {
         self.update_time();
         let mut changed = false;
-        if let Some(job) = &self.job {
-            let progress = job.progress();
-            if self.s["job"]["progress"] != progress {
-                self.s["job"]["progress"] = progress.into();
-                notify(&self.bus, "export.progress", &json!({"progress":progress}))
+        if let Some(job) = &mut self.job {
+            if let Some(progress) = job.progress(&mut self.s["job"]) {
+                notify(&self.bus, "export.progress", &progress)
             }
             if job.finished() {
                 self.job.take().unwrap().finish(&mut self.s["job"]);

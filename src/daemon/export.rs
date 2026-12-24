@@ -1,13 +1,52 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+const SCALE: u64 = 1_000_000;
+
+fn estimate(done: u64, elapsed: f64) -> Option<u64> {
+    if done >= SCALE {
+        return Some(0);
+    }
+    if done == 0 || elapsed < 2.0 {
+        return None;
+    }
+    Some((elapsed * (SCALE - done) as f64 / done as f64).ceil() as u64)
+}
+
+#[test]
+fn transfer_time() {
+    assert_eq!(estimate(0, 3.0), None);
+    assert_eq!(estimate(100, 1.0), None);
+    assert_eq!(estimate(250_000, 10.0), Some(30));
+    assert_eq!(estimate(999_999, 10.0), Some(1));
+    assert_eq!(estimate(SCALE, 1.0), Some(0));
+}
+
 pub struct Job {
+    started: Instant,
+    last_update: Option<u64>,
     cancel: Arc<AtomicBool>,
-    percent: Arc<AtomicU64>,
+    millionths: Arc<AtomicU64>,
     worker: std::thread::JoinHandle<Result<PathBuf>>,
 }
 impl Job {
-    pub fn progress(&self) -> u64 {
-        self.percent.load(Relaxed)
+    pub fn progress(&mut self, info: &mut V) -> Option<V> {
+        let elapsed = self.started.elapsed();
+        let done = self.millionths.load(Relaxed);
+        let percent = (done * 100 / SCALE).min(99);
+        if self.last_update == Some(elapsed.as_secs())
+            && info["progress"] == percent
+            && done < SCALE
+        {
+            return None;
+        }
+        self.last_update = Some(elapsed.as_secs());
+        let eta = json!(estimate(done, elapsed.as_secs_f64()));
+        if info["progress"] == percent && info["eta"] == eta {
+            return None;
+        }
+        info["progress"] = percent.into();
+        info["eta"] = eta;
+        Some(json!({"progress":percent,"eta":info["eta"],"start":info["start"]}))
     }
     pub fn finished(&self) -> bool {
         self.worker.is_finished()
@@ -16,6 +55,7 @@ impl Job {
         self.cancel.store(true, Relaxed)
     }
     pub fn finish(self, info: &mut V) {
+        info["eta"] = V::Null;
         match self
             .worker
             .join()
@@ -47,9 +87,14 @@ struct Work {
     project: V,
     options: V,
     cancel: Arc<AtomicBool>,
-    percent: Arc<AtomicU64>,
+    millionths: Arc<AtomicU64>,
 }
 impl Work {
+    fn advance(&self, done: u64, total: u64) {
+        let fraction = u128::from(done) * u128::from(SCALE) / u128::from(total.max(1));
+        self.millionths
+            .store(fraction.min(SCALE.into()) as u64, Relaxed);
+    }
     fn check(&self) -> Result<()> {
         ensure!(!self.cancel.load(Relaxed), "Canceled");
         Ok(())
@@ -77,7 +122,10 @@ impl Work {
             }
             let mut buf = vec![0; 262144];
             let mut bytes = 0u64;
-            let total = (self.project["size"].as_f64().unwrap_or_default() * 1e9) as u64;
+            let mut total = 0;
+            for (source, _) in &files {
+                total += self.dir.join(source).metadata()?.len();
+            }
             for (source, target) in files {
                 let dest = self.out.join(target);
                 fs::create_dir_all(dest.parent().unwrap())?;
@@ -91,7 +139,7 @@ impl Work {
                     }
                     output.write_all(&buf[..n])?;
                     bytes += n as u64;
-                    self.percent.store(bytes * 95 / total.max(1), Relaxed)
+                    self.advance(bytes, total)
                 }
                 output.sync_all()?;
             }
@@ -171,7 +219,7 @@ pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V
         }
     }
     let cancel = Arc::new(AtomicBool::new(false));
-    let percent = Arc::new(AtomicU64::default());
+    let millionths = Arc::new(AtomicU64::default());
     let mut info = options.clone();
     info.as_object_mut().unwrap().extend(json!({"start":now(),"status":"Running","progress":0,"id":id,"duration":duration,"size":bytes/1e9,"target":p["target"],"drive":p["drive"],"folder":p["folder"]}).as_object().unwrap().clone());
     let staging = tempfile::Builder::new()
@@ -183,16 +231,19 @@ pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V
         project: project.clone(),
         options,
         cancel: cancel.clone(),
-        percent: percent.clone(),
+        millionths: millionths.clone(),
     };
+    let started = Instant::now();
     let worker = std::thread::spawn(move || {
         work.run()?;
         Ok(staging.keep())
     });
     Ok((
         Job {
+            started,
+            last_update: None,
             cancel,
-            percent,
+            millionths,
             worker,
         },
         info,

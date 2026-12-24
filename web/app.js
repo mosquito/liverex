@@ -144,7 +144,10 @@ function openSocket(firstAttempt) {
     if (typeof data !== 'string') return meters(new Uint8Array(data));
     const msg = JSON.parse(data);
     if (msg.method === 'export.progress') {
-      $('jobProgress').value = msg.params.progress;
+      if (state?.job?.status === 'Running' && state.job.start === msg.params.start) {
+        Object.assign(state.job, msg.params);
+        drawProgress(state.job);
+      }
       return;
     }
     if (msg.method === 'midi.activity') {
@@ -906,6 +909,12 @@ function templates(project) {
 $('layouts').onclick = () => templates(state);
 $('defaultLayout').onchange = (e) =>
   rpc('template.default', { shape: layoutShape(state), name: e.target.value });
+function drawProgress({ progress, eta }) {
+  $('jobProgress').value = progress;
+  const label = eta == null ? 'Estimating…' : eta === 0 ? 'Finalizing…' : '≈ ' + time(eta * 1000) + ' left';
+  const text = Math.floor(progress) + '% · ' + label;
+  if ($('jobEta').textContent !== text) $('jobEta').textContent = text;
+}
 function drawProjects() {
   const { projectId, archive, recording, job } = state;
   const project = archive.find((p) => p.id === selectedProject);
@@ -958,11 +967,11 @@ function drawProjects() {
       ' · ' +
       sizeLabel(job.size);
     if (state.live) {
-      $('jobProgress').value = job.progress;
+      if (running) drawProgress(job);
       $('jobInfo').textContent = job.error || job.path || projectLabel(job.id);
     }
     $('cancelJob').hidden = !running;
-    $('jobProgress').hidden = !running;
+    $('jobEta').hidden = $('jobProgress').hidden = !running;
   }
   if (!project) {
     const projects = archive.filter(
@@ -1732,11 +1741,11 @@ $('tap').onclick = (event) => {
 setInterval(() => {
   if (!state || !connected()) return;
   const ms = state.projectId ? state.ms + performance.now() - received : 0;
-  if (!state.live && state.job?.status === 'Running')
-    $('jobProgress').value = Math.min(
-      99,
-      (100 * (state.serverTime + performance.now() - received - state.job.start)) / state.job.length,
-    );
+  if (!state.live && state.job?.status === 'Running') {
+    const elapsed = state.serverTime + performance.now() - received - state.job.start;
+    const remaining = Math.max(0, state.job.length - elapsed);
+    drawProgress({ progress: Math.min(99, (100 * elapsed) / state.job.length), eta: Math.ceil(remaining / 1000) });
+  }
   $('timer').textContent = time(ms);
   if (state.metro) showBeat((state.live ? state.ms : state.serverTime) + performance.now() - received);
 }, 40);

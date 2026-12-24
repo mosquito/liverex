@@ -697,7 +697,11 @@ test(
         }
       }
     }
-    const fresh = (await request(c, 'project.start')).result;
+    // Project names have one-second resolution.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const nextProject = await request(c, 'project.start');
+    assert.ok(nextProject.result, JSON.stringify(nextProject.error));
+    const fresh = nextProject.result;
     assert.equal(fresh.channels[0].label.custom, 'Bass DI');
     assert.equal(fresh.channels[0].arm, true);
     assert.equal(fresh.channels[0].gate, -100);
