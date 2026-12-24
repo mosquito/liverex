@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { exportPlan } from './projects.mjs';
 import { tapTempo, zeroLevel } from './recording.mjs';
 import { GateHistory } from './gate.mjs';
@@ -79,14 +82,28 @@ test('plan full and joined exports without changing the source', () => {
   assert.equal(exportPlan(project, { format: 'Copy', target: 'disk' }), null);
 });
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {
-  const server = spawn(process.execPath, ['mock.mjs'], {
-    env: { ...process.env, MOCK_NTP: '0', HOST: '127.0.0.1', PORT: '0' },
+  const root = mkdtempSync(join(tmpdir(), 'liverex-'));
+  let server, socket;
+  async function start() {
+    server = spawn(process.execPath, ['mock.mjs'], {
+      env: { ...process.env, MOCK_RECORDINGS: root, MOCK_NTP: '0', HOST: '127.0.0.1', PORT: '0' },
+    });
+    const origin = String((await once(server.stdout, 'data'))[0]).trim();
+    socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws', { origin });
+    await once(socket, 'open');
+  }
+  async function stop() {
+    socket?.terminate();
+    if (server.exitCode === null) {
+      server.kill();
+      await once(server, 'exit');
+    }
+  }
+  t.after(async () => {
+    await stop();
+    rmSync(root, { recursive: true, force: true });
   });
-  t.after(() => server.kill());
-  const origin = String((await once(server.stdout, 'data'))[0]).trim();
-  const socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws', { origin });
-  t.after(() => socket.terminate());
-  await once(socket, 'open');
+  await start();
 
   async function receive(binary) {
     for (;;) {
@@ -213,6 +230,9 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   assert.equal((await resume(opened.projectId)).error.code, -32602);
   await request(38, 'stop.lock', { locked: false });
   await configure(zoom);
+  await set(7, { partner: 8 });
+  await set(0, { gate: -15 });
+  await request(38, 'tempo.set', { bpm: 142 });
   assert.equal((await resume(opened.projectId)).error.code, -32602);
   assert.equal((await resume()).error.code, -32602);
   assert.equal((await request(34, 'state.get')).result.projectId, opened.projectId);
@@ -223,8 +243,11 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   assert.ok(!resumed.archive.some((a) => a.id === resumed.projectId));
   const original = closed.archive[0];
   assert.equal(resumed.periods.length, 2);
-  assert.deepEqual(resumed.periods[1].midi, zoom.midi);
-  assert.deepEqual(resumed.periods[1].inputs, zoom.inputs);
+  assert.deepEqual(resumed.recording, closed.recording);
+  assert.deepEqual(resumed.channels, closed.channels);
+  assert.equal(resumed.bpm, closed.bpm);
+  assert.deepEqual(resumed.periods[1].midi, closed.recording.midi);
+  assert.deepEqual(resumed.periods[1].inputs, closed.recording.inputs);
   assert.deepEqual(resumed.periods[0], original.periods[0]);
   assert.equal(resumed.periods[0].file, 'multitrack-' + result.projectId + '.wv');
   assert.equal(resumed.periods[1].start, original.duration);
@@ -348,6 +371,22 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
     (await request(76, 'export.start', { ...copy, drive: 'usb2', folder: '', id: job.id })).error.code,
     -32005,
   );
+
+  await set(1, { partner: 2 });
+  const checkpoint = (await request(77, 'tempo.set', { bpm: 173 })).result;
+  await stop();
+  await start();
+  const idle = (await request(78, 'state.get')).result;
+  assert.equal(idle.projectId, null);
+  assert.equal(idle.archive.find((p) => p.id === job.id).exportOptions.format, 'RPP');
+  await port('XR18', false);
+  assert.equal((await request(79, 'project.resume', { id: checkpoint.projectId })).error.code, -32004);
+  await port('XR18', true);
+  const reopened = (await request(80, 'project.resume', { id: checkpoint.projectId })).result;
+  for (const key of ['bpm', 'metro', 'channels', 'recording'])
+    assert.deepEqual(reopened[key], checkpoint[key]);
+  assert.equal(reopened.periods.length, 2);
+  assert.equal(reopened.tempoMap.length, checkpoint.tempoMap.length + 1);
 });
 test('average tap intervals and reset after a pause', () => {
   const taps = [];

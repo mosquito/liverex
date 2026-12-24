@@ -70,6 +70,8 @@ function connect() {
     const { inputs, bits } = next.recording;
     if (state && next.projectId !== state.projectId) {
       finishAuto();
+      taps.length = 0;
+      if ($('panel').open && ($('inputMeter') || $('picker') || $('metroForm'))) $('panel').close();
       historyLevels.frames.length = 0;
       if (selectedProject === next.projectId) {
         selectedProject = undefined;
@@ -102,7 +104,10 @@ function connect() {
     )
       finishAuto();
     const midiChanged = sourcesChanged || next.recording.midi.join() !== state.recording.midi.join();
-    const settingsChanged = !state || JSON.stringify(state.recording) !== JSON.stringify(next.recording);
+    const settingsChanged =
+      !state ||
+      state.projectId !== next.projectId ||
+      JSON.stringify(state.recording) !== JSON.stringify(next.recording);
     state = next;
     if (settingsChanged && $('recording')) recordingSettings();
     if (midiChanged) drawMidi();
@@ -767,6 +772,16 @@ function drawProjects() {
   $('projectDetail').innerHTML = `
     <h2>${projectLabel(project.id)}</h2>
     <p>${project.inputs.join(' + ')} · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
+    <details class="period"><summary>Saved settings</summary>
+      <p>${project.recording.inputs.join(' + ')} · Clock ${project.recording.clock} · ${project.recording.bits === 32 ? '32-bit float' : project.recording.bits + ' bit'}</p>
+      <p>MIDI · ${
+        midiPorts
+          .filter((port) => project.recording.midi.includes(port.id))
+          .map((port) => port.name)
+          .join(', ') || 'No ports'
+      }</p>
+      <p>Metronome · ${project.bpm} BPM · ${project.signature}</p>
+    </details>
     <p>${project.reason || ''}</p>
     ${project.incomplete ? '' : `<details class="period"><summary>Samba · Demo</summary><code>smb://liverex/recordings/${project.id}/</code></details>`}
     ${project.incomplete ? '<button id="recover">Recover project · Demo</button>' : ''}
@@ -807,16 +822,18 @@ function drawProjects() {
         : state.storage.disk <= 0
           ? 'Not enough free space.'
           : '';
-  resume.disabled = !!blocked;
+  const missing = project.recording.inputs.filter((name) => state.offline.includes(name));
+  resume.disabled = !!blocked || missing.length > 0;
   resume.textContent = projectId ? blocked : 'Hold to resume';
   $('resumeHint').hidden = !!projectId;
   $('resumeHint').textContent =
     blocked ||
+    (missing.length ? 'Reconnect ' + missing.join(' + ') + ' to resume.' : '') ||
     'Continue at ' +
       time(project.duration) +
       ' with ' +
-      recording.inputs.join(' + ') +
-      '. Existing takes and markers stay in place.';
+      project.recording.inputs.join(' + ') +
+      ' and the saved project settings.';
   resume.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
   bindHold(
     resume,
@@ -850,10 +867,17 @@ function exportDialog(project, copy) {
       <button id="destination" hidden></button><div id="capacity"></div>
       <strong id="estimate" role="status"></strong>
       <button id="sendJob">${copy ? 'Copy' : 'Export'} · Demo</button>
-      <small>Simulation only. No files will be written.</small>
+      <small>Demo only. No media files will be written.</small>
     </div>`,
   );
-  let format = copy ? 'Copy' : 'STEMS';
+  const saved = project.exportOptions;
+  let format = copy ? 'Copy' : (saved.format ?? 'STEMS');
+  if (!copy && saved.codec) {
+    if (project.bits !== 32) $('codec').value = saved.codec;
+    $('raw').checked = saved.raw;
+    $('metroStem').checked = saved.metronome;
+    $('markerStem').checked = saved.markers;
+  }
   function preview() {
     const stems = format === 'STEMS';
     const options = { id: project.id, target: $('target').value, format };
@@ -1354,7 +1378,8 @@ function showBeat(now) {
   const elapsedMs = (step % 1) * stepMs;
   for (const [i, bar] of [...$('beats').children].entries()) {
     bar.classList.toggle('on', click && beat % count === i);
-    bar.style.opacity = click && beat % count === i ? brightness * (0.55 + 0.45 * Math.exp(-elapsedMs / 75)) : 1;
+    bar.style.opacity =
+      click && beat % count === i ? brightness * (0.55 + 0.45 * Math.exp(-elapsedMs / 75)) : 1;
   }
 }
 $('play').onclick = () => rpc('tempo.set', { click: !state.click });

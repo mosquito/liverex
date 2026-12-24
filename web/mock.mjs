@@ -1,3 +1,4 @@
+import { loadProjects, saveProject } from './store.mjs';
 import { usbError, usbFiles, exportPlan, gigabytesPerHour } from './projects.mjs';
 import { validSignature, outputs, clickControls, gateControls, devices, midiPorts } from './recording.mjs';
 import { presets, suffixes } from './palette.mjs';
@@ -61,6 +62,7 @@ const names = [
   'Hall R',
 ];
 const state = {
+  exportOptions: {},
   offline: [],
   events: [],
   overruns: 0,
@@ -122,15 +124,24 @@ function period(timestamp, start, inputs, previous = []) {
     file,
   };
 }
+function projectSettings() {
+  const { recording, channels, bpm, metro, exportOptions } = state;
+  return structuredClone({ recording, channels, bpm, metro, exportOptions });
+}
 function demoProject(days, hour, minutes, inputs) {
   const date = new Date();
   date.setDate(date.getDate() - days);
   date.setHours(hour, 30, 0, 0);
   const duration = minutes * 60000;
+  const settings = projectSettings();
+  settings.recording.inputs = inputs;
+  settings.recording.clock = inputs[0];
   const recording = { inputs, bits: 18 };
   return {
     id: stamp(date),
     ...recording,
+    settings,
+    savedAt: date.getTime(),
     periods: [period(stamp(date), 0, inputs)],
     duration,
     tempoMap: [{ frame: 0, bpm: 120, signature: '4/4', click: true, accents: [0], division: 1 }],
@@ -142,20 +153,25 @@ function demoProject(days, hour, minutes, inputs) {
     markers: [90000, 740000, duration - 90000],
   };
 }
-const archive = [
-  demoProject(1, 19, 104, ['XR18', 'Zoom R16']),
-  demoProject(3, 14, 34, ['Zoom R16']),
-  demoProject(6, 18, 159, ['XR18']),
-  demoProject(10, 20, 76, ['XR18', 'Zoom R16']),
-];
-let projectId = stamp(recorderNow());
-let periods = [period(projectId, 0, state.recording.inputs)];
+const archive = loadProjects();
+const firstRun = !archive.length;
+if (firstRun) {
+  archive.push(
+    demoProject(1, 19, 104, ['XR18', 'Zoom R16']),
+    demoProject(3, 14, 34, ['Zoom R16']),
+    demoProject(6, 18, 159, ['XR18']),
+    demoProject(10, 20, 76, ['XR18', 'Zoom R16']),
+  );
+  for (const project of archive) saveProject(project);
+}
+let projectId = firstRun ? stamp(recorderNow()) : null;
+let periods = projectId ? [period(projectId, 0, state.recording.inputs)] : [];
 let projectBits = state.recording.bits;
 function tempo(frame) {
   const { signature, accents, division } = state.metro;
   return { frame, bpm: state.bpm, signature, accents, division, click: state.click };
 }
-let tempoMap = [tempo(0)];
+let tempoMap = projectId ? [tempo(0)] : [];
 let used = 0,
   measuredAt = 0;
 const storage = { total: 256, disk: 138.2 };
@@ -194,7 +210,13 @@ function snapshot() {
     periods,
     tempoMap,
     used,
-    archive,
+    archive: archive.map(({ settings, ...project }) => ({
+      ...project,
+      recording: settings.recording,
+      bpm: settings.bpm,
+      signature: settings.metro.signature,
+      exportOptions: settings.exportOptions,
+    })),
     storage,
     drives,
     job,
@@ -231,14 +253,12 @@ function log(message) {
   state.events.unshift(stamp(recorderNow()).slice(11).replaceAll('-', ':') + ' · ' + message);
   state.events.length = Math.min(60, state.events.length);
 }
-function finishProject(reason = '') {
-  if (state.takes.at(-1)?.end === null) state.takes.at(-1).end = elapsed();
-  state.stopLocked = false;
-  state.fault = reason;
-  log(reason || 'Capture finished');
+function checkpoint(reason = 'Interrupted') {
   account();
-  archive.unshift({
+  const project = {
     id: projectId,
+    settings: projectSettings(),
+    savedAt: Date.now(),
     reason,
     incomplete: reason === 'Disk write error',
     inputs: [...new Set(periods.flatMap((p) => p.inputs))],
@@ -247,9 +267,18 @@ function finishProject(reason = '') {
     bits: projectBits,
     duration: measuredAt,
     size: used,
-    takes: state.takes,
+    takes: state.takes.map((t) => ({ ...t, end: t.end ?? measuredAt })),
     markers: state.markers,
-  });
+  };
+  saveProject(project);
+  return project;
+}
+if (projectId) checkpoint();
+function finishProject(reason = '') {
+  archive.unshift(checkpoint(reason));
+  state.stopLocked = false;
+  state.fault = reason;
+  log(reason || 'Capture finished');
   projectId = null;
   periods = [];
   tempoMap = [];
@@ -265,10 +294,7 @@ function setBpm(bpm) {
 }
 function command(method, p) {
   if (!projectId && ['take.start', 'marker.add', 'stop.lock'].includes(method)) throw invalid;
-  if (
-    ['project.start', 'project.resume'].includes(method) &&
-    state.recording.inputs.some((name) => state.offline.includes(name))
-  )
+  if (method === 'project.start' && state.recording.inputs.some((name) => state.offline.includes(name)))
     throw { code: -32004, message: 'Reconnect offline audio devices or remove them in Settings.' };
   switch (method) {
     case 'demo.port': {
@@ -314,6 +340,7 @@ function command(method, p) {
     case 'demo.recover': {
       const source = archive.find((a) => a.id === p.id);
       if (!source?.incomplete) throw invalid;
+      saveProject({ ...source, incomplete: false, reason: 'Recovered' });
       source.incomplete = false;
       source.reason = 'Recovered';
       if (state.fault === 'Disk write error') state.fault = '';
@@ -354,6 +381,12 @@ function command(method, p) {
         throw invalid;
       account();
       if (storage.disk <= 0) throw { code: -32002, message: 'Not enough free space.' };
+      const settings = project.settings;
+      if (settings.recording.inputs.some((name) => state.offline.includes(name)))
+        throw { code: -32004, message: 'Reconnect the saved audio interfaces before you resume.' };
+      Object.assign(state, settings);
+      state.click = false;
+      state.beatOrigin = Date.now();
       archive.splice(archive.indexOf(project), 1);
       state.fault = '';
       log('Resumed ' + project.id);
@@ -375,6 +408,7 @@ function command(method, p) {
       const date = recorderNow();
       while (archive.some((a) => a.id === stamp(date))) date.setSeconds(date.getSeconds() + 1);
       state.fault = '';
+      state.exportOptions = {};
       log('Capture started');
       projectId = stamp(date);
       periods = [period(projectId, 0, state.recording.inputs)];
@@ -439,6 +473,19 @@ function command(method, p) {
         Object.assign(plan, { drive: drive.id, folder });
       }
       if (plan.size > free) throw { code: -32002, message: 'Not enough free space.' };
+      if (plan.format !== 'Copy') {
+        const exportOptions = { ...source.settings.exportOptions, format: plan.format };
+        if (plan.format === 'STEMS')
+          Object.assign(exportOptions, {
+            codec: plan.codec,
+            raw: plan.raw,
+            metronome: !!p.metronome,
+            markers: !!p.markers,
+          });
+        const settings = { ...source.settings, exportOptions };
+        saveProject({ ...source, settings });
+        source.settings = settings;
+      }
       job = { ...plan, id: p.id, status: 'Running', start: Date.now(), length: 6000 };
       jobTimer = setTimeout(completeJob, job.length);
       break;
@@ -628,9 +675,11 @@ ws.on('connection', (socket) => {
         throw { code: -32600, message: 'Invalid request' };
       id = req.id;
       const before = tempo(0);
+      const previousId = projectId;
       command(req.method, req.params ?? {});
       if (
         projectId &&
+        previousId === projectId &&
         (before.bpm !== state.bpm ||
           before.signature !== state.metro.signature ||
           before.click !== state.click ||
@@ -638,12 +687,36 @@ ws.on('connection', (socket) => {
           before.accents.join() !== state.metro.accents.join())
       )
         tempoMap.push(tempo(Math.round(elapsed() * 48)));
+      if (
+        projectId &&
+        [
+          'project.start',
+          'project.resume',
+          'recording.set',
+          'channel.set',
+          'channel.label',
+          'gates.set',
+          'metro.set',
+          'tempo.set',
+          'marker.add',
+          'take.start',
+          'take.stop',
+          'demo.port',
+        ].includes(req.method)
+      )
+        checkpoint();
       const result = snapshot();
       if (id !== undefined) socket.send(JSON.stringify({ jsonrpc: '2.0', id, result }));
       if (req.method !== 'state.get')
         broadcast(JSON.stringify({ jsonrpc: '2.0', method: 'state.changed', params: result }), socket);
     } catch (e) {
-      const error = e instanceof SyntaxError ? { code: -32700, message: 'Parse error' } : e;
+      const error =
+        e instanceof SyntaxError
+          ? { code: -32700, message: 'Parse error' }
+          : e instanceof Error
+            ? { code: -32603, message: 'The recorder could not complete the command.' }
+            : e;
+      if (e instanceof Error && !(e instanceof SyntaxError)) console.error(e);
       if (id !== undefined) socket.send(JSON.stringify({ jsonrpc: '2.0', id, error }));
     }
   });
@@ -674,6 +747,11 @@ const meters = meterFrames();
 setInterval(() => {
   if (ws.clients.size) broadcast(meters.next().value);
 }, 1000 / 30);
+for (const signal of ['SIGINT', 'SIGTERM'])
+  process.once(signal, () => {
+    if (projectId) checkpoint();
+    process.exit(0);
+  });
 server.listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? '127.0.0.1', () => {
   const { address, port } = server.address();
   console.log('http://' + address + ':' + port);
