@@ -99,8 +99,15 @@ templates manually in the original device order and save a new template.
 Select **Gate** on a channel to set its threshold, attack, hold, release,
 hysteresis and pre-roll. Templates save these settings for each device.
 For inputs linked after capture, the template uses the left input gate.
-During capture, hold **Apply** to change the layout and gates. A closed
-gate writes silence. Templates keep the current REC settings.
+In the template editor, select **All gates**. Select the parameters to
+change on all inputs of the selected devices. Hold **Apply**, then save
+the template. Other parameters keep their values.
+
+You can start the metronome without a project. Templates store the tempo,
+time signature, accents, subdivisions, count-in, levels and output routing.
+Loading a template does not start the metronome.
+During capture, hold **Apply** to change the layout, gates and metronome
+settings. A closed gate writes silence. Templates keep the current REC settings.
 Resume uses the layout saved in the project.
 The recorder stores templates in `.layouts.sqlite3` in the recordings directory.
 

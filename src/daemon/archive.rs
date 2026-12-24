@@ -118,7 +118,7 @@ pub fn read(root: &Path, id: &str, devices: &[V]) -> Result<V> {
                     p["bits"] = num(&p["bits"]).max(data.parse::<u64>()?).into();
                     continue;
                 }
-                "metro" => "savedTempo",
+                "metro" | "template.tempo" => "savedTempo",
                 "template" => "template",
                 "inputs" => "secondary",
                 "inactive" => "inactive",

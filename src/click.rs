@@ -9,7 +9,7 @@ use std::{
     io::Write,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
 };
 
@@ -34,6 +34,7 @@ const KEYS: [&str; 3] = ["accent", "beat", "sub"];
 
 #[derive(Default)]
 pub struct Samples {
+    pub failed: Arc<AtomicBool>,
     rate: u32,
     clips: Arc<Vec<Vec<f32>>>,
 }
@@ -69,7 +70,7 @@ fn resample(mut input: Vec<f32>, from: u32, to: u32) -> Result<Vec<f32>> {
 impl Samples {
     fn load(&mut self, rate: u32) -> Result<Arc<Vec<Vec<f32>>>> {
         if self.rate != rate {
-            let dir = std::env::var("LIVEREX_SAMPLES")?;
+            let dir = std::env::var("LIVEREX_SAMPLES").unwrap_or_else(|_| "samples".into());
             let mut clips = Vec::new();
             for key in KEYS {
                 let mut wav =
@@ -100,9 +101,7 @@ impl Samples {
 pub fn start(
     cache: &mut Samples,
     data: &str,
-    clock: Arc<AtomicU64>,
-    clock_rate: u32,
-    origin: u64,
+    capture: Option<(Arc<AtomicU64>, u32, u64)>,
 ) -> Result<Option<cpal::Stream>> {
     let v: Value = serde_json::from_str(data)?;
     if v["click"] != true || v["device"].is_null() {
@@ -165,18 +164,29 @@ pub fn start(
         step: 0,
         route: first - 1..first - 1 + width,
     };
+    let idle = capture.is_none();
+    let failed = cache.failed.clone();
+    failed.store(false, Relaxed);
     macro_rules! output {
         ($sample:ty) => {
             d.build_output_stream(
                 cfg.config(),
                 move |out: &mut [$sample], _| {
-                    let frames = clock.load(Relaxed).saturating_sub(origin);
-                    let target = (frames as f64 * rate as f64 / clock_rate as f64).round() as usize;
+                    let target = if let Some((clock, clock_rate, origin)) = &capture {
+                        let frames = clock.load(Relaxed).saturating_sub(*origin);
+                        (frames as f64 * rate as f64 / *clock_rate as f64).round() as usize
+                    } else {
+                        player.pos
+                    };
                     player.render(out, n, target, rate);
                 },
-                |e| {
+                move |e| {
                     eprintln!("Click output failed: {e}");
-                    report!("CLICK_ERROR");
+                    if idle {
+                        failed.store(true, Relaxed);
+                    } else {
+                        report!("CLICK_ERROR");
+                    }
                 },
                 None,
             )?

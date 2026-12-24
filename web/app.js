@@ -204,7 +204,7 @@ function openSocket(firstAttempt) {
     if (state && next.projectId !== state.projectId) {
       finishAuto();
       taps.length = 0;
-      if ($('panel').open && ($('inputMeter') || $('picker') || $('metroForm'))) $('panel').close();
+      if ($('panel').open && ($('inputMeter') || $('picker') || $('metroForm') || $('bulkGates'))) $('panel').close();
       if (selectedProject === next.projectId) {
         selectedProject = undefined;
         $('projectsView').scrollTop = 0;
@@ -348,7 +348,7 @@ function layout(anchor) {
   document.body.classList.toggle('editing', draft);
   $('audioTitle').textContent = draft ? 'Template' : 'Inputs';
   if (draft) {
-    $('saveDraft').disabled = !count;
+    $('allGates').disabled = $('saveDraft').disabled = !count;
     const list = $('draftList');
     const previous = list.value;
     const layouts = templateOptions(list, layoutShape(state), false);
@@ -626,12 +626,11 @@ function render() {
   $('total').textContent = state.markers.length;
   $('markers').innerHTML = rows();
   if (state.live && !state.metro) return;
-  if (state.live) for (const b of document.querySelectorAll('.tempo button')) b.disabled = !state.projectId;
   $('bpm').textContent = state.bpm;
   $('beats').innerHTML = Array.from({ length: parseInt(state.metro.signature) }, (_, i) =>
     state.metro.accents.includes(i) ? '<i class="accent"></i>' : '<i></i>',
   ).join('');
-  $('play').disabled = !state.click && ((state.live && !state.projectId) || state.offline.includes(state.metro.output));
+  $('play').disabled = !state.click && state.offline.includes(state.metro.output);
   $('play').innerHTML =
     icon(state.click ? 'stop' : 'play') +
     (state.click ? 'Stop' : state.live && !state.canPlay ? 'Visual only' : 'Start');
@@ -750,6 +749,47 @@ function syncGate() {
       $(key).oninput();
     }
 }
+$('allGates').onclick = () => {
+  const devices = state.banks.map((bank) => bank.id);
+  const fields = [['gate', 'Threshold', -100, 0], ...gateControls];
+  show('All input gates', `
+    <div class="controls" id="bulkGates">
+      <small>Apply selected settings to ${state.channels.length} inputs on all selected devices.</small>
+      ${fields.map(([key, label, min, max]) => {
+        const value = (ch) => key === 'gate' ? ch.gate : ch.dynamics[key];
+        const first = value(state.channels[0]);
+        const mixed = state.channels.some((ch) => value(ch) !== first);
+        const unit = key === 'gate' ? 'dBFS' : key === 'hysteresis' ? 'dB' : 'ms';
+        return `<div>
+          <label class="switch"><input type="checkbox" id="use-${key}">${label}
+            <output id="out-${key}">${mixed ? 'Mixed' : first + ' ' + unit}</output>
+          </label>
+          <input type="range" id="all-${key}" aria-label="${label}" min="${min}" max="${max}" value="${first}" data-unit="${unit}">
+        </div>`;
+      }).join('')}
+      <button class="primary" id="applyGates" disabled>Hold to apply to all inputs</button>
+    </div>`);
+  const changes = () => Object.fromEntries(fields.flatMap(([key]) =>
+    $('use-' + key).checked ? [[key, +$('all-' + key).value]] : []));
+  for (const [key] of fields) {
+    const input = $('all-' + key);
+    const check = $('use-' + key);
+    const output = $('out-' + key);
+    const initial = output.value;
+    check.onchange = () => {
+      output.value = check.checked ? input.value + ' ' + input.dataset.unit : initial;
+      $('applyGates').disabled = !Object.keys(changes()).length;
+    };
+    input.oninput = () => {
+      check.checked = true;
+      check.onchange();
+    };
+  }
+  bindHold($('applyGates'), () => JSON.stringify(changes()), () => {
+    rpc('template.gates', { devices, ...changes() });
+    $('panel').close();
+  });
+};
 function settings(index) {
   if (calibration) return;
   const ch = state.channels[index];
@@ -930,7 +970,7 @@ function templates(project) {
   show('Channel templates', `
     <div class="controls" id="templates">
       <strong>${escapeText(project.banks.map((b) => b.name + ' · ' + b.count).join(' + '))}</strong>
-      <p>Templates save names, icons, stereo links and all input gate settings. REC stays with the project.</p>
+      <p>Templates save the metronome, names, icons, stereo links and all input gate settings. REC stays with the project.</p>
       <form class="controls" id="saveLayout">
         <input id="templateName" placeholder="Template name" aria-label="Template name" maxlength="40" required>
         <label class="switch">Use by default for new projects<input type="checkbox" id="makeDefault"></label>
@@ -939,7 +979,7 @@ function templates(project) {
       <div class="controls" id="savedLayouts">
         <strong>Saved templates</strong>
         <select id="templateList" aria-label="Saved templates"></select>
-        <button id="applyLayout">${project.projectId ? 'Hold to apply layout and gates' : id ? 'Apply to this project' : 'Load template'}</button>
+        <button id="applyLayout">${project.projectId ? 'Hold to apply template' : id ? 'Apply to this project' : 'Load template'}</button>
         <div class="projectActions"><button id="replaceLayout">Hold to replace</button><button id="deleteLayout">Hold to delete</button></div>
       </div>
     </div>`);
@@ -1823,7 +1863,7 @@ setInterval(() => {
     drawProgress({ progress: Math.min(99, (100 * elapsed) / state.job.length), eta: Math.ceil(remaining / 1000) });
   }
   $('timer').textContent = time(ms);
-  if (state.metro) showBeat((state.live ? state.ms : state.serverTime) + performance.now() - received);
+  if (state.metro) showBeat((state.live && state.projectId ? state.ms : state.serverTime) + performance.now() - received);
 }, 40);
 connect();
 $('status').onclick = () => {

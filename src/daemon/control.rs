@@ -115,6 +115,9 @@ pub struct Recorder {
     outputs: Vec<V>,
     bus: Events,
     cap: Option<Capture>,
+    idle_output: Option<cpal::Stream>,
+    clicks: crate::click::Samples,
+    idle_start: Instant,
     tick: Instant,
     job: Option<export::Job>,
 }
@@ -215,6 +218,9 @@ impl Recorder {
             outputs: vec![],
             bus,
             cap: None,
+            idle_output: None,
+            clicks: Default::default(),
+            idle_start: Instant::now(),
             tick: Instant::now(),
             job: None,
         };
@@ -231,6 +237,7 @@ impl Recorder {
             .or(r.outputs.first());
         let n = out.map(|d| num(&d["count"])).unwrap_or(2);
         r.s["metro"] = json!({"signature":"4/4","division":1,"accents":[0],"countIn":0,"level":-18,"accentLevel":0,"beatLevel":-6,"subLevel":-12,"output":out.map(|d|&d["name"]).cloned().unwrap_or(json!("Visual")),"first":if n==18{17}else{1},"pair":n!=1});
+        r.restore_tempo();
         for entry in fs::read_dir(&r.root)? {
             let entry = entry?;
             let id = entry.file_name().to_string_lossy().into_owned();
@@ -406,7 +413,11 @@ impl Recorder {
         if let Some(cap) = &self.cap {
             self.s["ms"] = self.ms(cap.frames.load(Relaxed)).into()
         }
-        self.s["serverTime"] = self.s["ms"].clone()
+        self.s["serverTime"] = if self.cap.is_none() && self.s["click"] == true {
+            (self.idle_start.elapsed().as_millis() as u64).into()
+        } else {
+            self.s["ms"].clone()
+        }
     }
     fn ms(&self, f: u64) -> u64 {
         let rate = num(&self.s["recording"]["rate"]).max(1);
@@ -423,6 +434,12 @@ impl Recorder {
     pub fn poll(&mut self) {
         self.update_time();
         let mut changed = false;
+        if self.idle_output.is_some() && self.clicks.failed.swap(false, Relaxed) {
+            self.idle_output.take();
+            self.s["click"] = false.into();
+            self.s["fault"] = "CLICK_ERROR".into();
+            changed = true;
+        }
         if let Some(job) = &mut self.job {
             if let Some(progress) = job.progress(&mut self.s["job"]) {
                 notify(&self.bus, "export.progress", &progress)
@@ -524,6 +541,7 @@ impl Recorder {
         }
         self.s["projectId"] = V::Null;
         self.parts = self.default_layout()?;
+        self.restore_tempo();
         self.draft()?;
         self.reload(&id)?;
         self.storage()?;
@@ -572,6 +590,9 @@ impl Recorder {
             }
         } else {
             let parts = self.default_layout()?;
+            if parts["$tempo"].is_object() {
+                tempo = parts["$tempo"].clone();
+            }
             let layout = templates::assemble(array(&self.s["banks"]), &parts, &[])?;
             cmd.env("LIVEREX_LAYOUT", layout.to_string())
                 .env("LIVEREX_TEMPLATE", parts.to_string());
@@ -593,6 +614,10 @@ impl Recorder {
         cap.base = (p["size"].as_f64().unwrap_or_default(), num(&p["duration"]));
         cap.frames
             .store(cap.base.1 * num(&p["rate"]) / 1000, Relaxed);
+        let continue_click =
+            self.s["click"] == true && tempo["metro"] == self.s["metro"] && project.is_none();
+        self.idle_output.take();
+        self.s["click"] = false.into();
         self.cap = Some(cap);
         self.parts = p["template"].clone();
         let mut banks = array(&p["banks"]).to_vec();
@@ -623,6 +648,9 @@ impl Recorder {
         for k in ["metro", "bpm"] {
             self.s[k] = tempo[k].clone()
         }
+        if continue_click && let Err(e) = self.set_tempo("tempo.set", &json!({"click":true})) {
+            self.s["fault"] = e.to_string().into();
+        }
         self.log(format!(
             "{} {id}",
             if project.is_some() {
@@ -633,9 +661,39 @@ impl Recorder {
         ));
         Ok(())
     }
+    fn set_tempo(&mut self, method: &str, p: &V) -> Result<()> {
+        let tempo = settings::tempo(&self.s, &self.outputs, method, p)?;
+        if let Some(cap) = &mut self.cap {
+            let frame = cap.send(&format!("EVENT metro {tempo}"))?;
+            self.s["beatOrigin"] = self.ms(frame).into();
+        } else {
+            self.idle_output.take();
+            self.idle_output = match crate::click::start(&mut self.clicks, &tempo.to_string(), None)
+            {
+                Ok(stream) => stream,
+                Err(e) => {
+                    self.s["click"] = false.into();
+                    self.s["fault"] = "CLICK_ERROR".into();
+                    notify(&self.bus, "state.changed", &self.s);
+                    return Err(e);
+                }
+            };
+            self.idle_start = Instant::now();
+            self.s["beatOrigin"] = 0.into();
+        }
+        if self.s["fault"] == "CLICK_ERROR" && tempo["click"] == true {
+            self.s["fault"] = "".into();
+        }
+        for k in ["bpm", "click", "metro"] {
+            self.s[k] = tempo[k].clone()
+        }
+        Ok(())
+    }
     fn handle(&mut self, method: &str, p: &V) -> Result<()> {
         match method {
             "state.get" => return self.storage(),
+            "tempo.set" | "metro.set" => return self.set_tempo(method, p),
+            "template.gates" => return self.edit_draft(method, p),
             "template.label" => return self.edit_draft("channel.label", p),
             "template.gate" => {
                 return self.edit_draft("channel.set", &json!({
@@ -824,17 +882,6 @@ impl Recorder {
                 let frame = cap.send("STOP")?;
                 let ms = self.ms(frame);
                 self.s["takes"].as_array_mut().unwrap().last_mut().unwrap()["end"] = ms.into()
-            }
-            "tempo.set" | "metro.set" => {
-                let tempo = settings::tempo(&self.s, &self.outputs, method, p)?;
-                let frame = cap.send(&format!("EVENT metro {tempo}"))?;
-                if self.s["fault"] == "CLICK_ERROR" && tempo["click"] == true {
-                    self.s["fault"] = "".into();
-                }
-                self.s["beatOrigin"] = self.ms(frame).into();
-                for k in ["bpm", "click", "metro"] {
-                    self.s[k] = tempo[k].clone()
-                }
             }
             "marker.add" => {
                 let f = cap.send("EVENT marker.add null")?;

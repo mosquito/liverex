@@ -1889,13 +1889,34 @@ progress {
   color: var(--bg);
 }
 
+body:not(.editing) #allGates,
 body:not(.editing) #templateBar,
 .editing footer > :not(#templateBar),
-.editing :is(#prev, #next, #bank, #layouts, aside) {
+.editing :is(#prev, #next, #bank, #layouts, .log) {
   display: none;
 }
-.editing main {
+.editing aside {
   grid-template-columns: 1fr;
+}
+.editing #device {
+  min-width: 0;
+}
+#bulkGates .switch {
+  margin: 0;
+  justify-content: flex-start;
+}
+#bulkGates .switch input {
+  width: 22px;
+  height: 22px;
+}
+#bulkGates output {
+  margin-left: auto;
+  color: var(--mint);
+}
+#bulkGates input[type=range] {
+  width: 100%;
+  height: 40px;
+  margin: 0;
 }
 .editing #strips {
   display: grid;

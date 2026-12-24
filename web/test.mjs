@@ -526,9 +526,27 @@ test(
     assert.ok((await request(a, 'template.gate', { ...gate, gate: 1 })).error);
     assert.ok((await request(a, 'template.gate', gate)).result);
     assert.ok((await request(a, 'template.gate', { device, index: 0, dynamics })).result);
+    const devices = settings.result.banks.map((bank) => bank.id);
+    const all = { devices, gate: -61, hold: 590 };
+    assert.ok((await request(a, 'template.gates', { ...all, hold: -1 })).error);
+    const rhythm = { ...settings.result.metro, signature: '7/8', accents: [0, 4], division: 3, countIn: 2, level: -60 };
+    assert.ok((await request(a, 'metro.set', { ...rhythm, bpm: 132 })).result);
+    const idle = (await request(a, 'tempo.set', { click: true })).result;
+    assert.equal(idle.click, true);
+    assert.equal(idle.projectId, null);
+    assert.equal(idle.archive.length, 0);
     assert.ok((await request(a, 'template.save', draft)).result);
+    await request(a, 'tempo.set', { click: false, bpm: 111 });
+    const updated = (await request(a, 'template.gates', all)).result.channels;
+    assert.ok(updated.every((ch) => ch.gate === -61 && ch.dynamics.hold === 590));
+    assert.equal(updated[0].dynamics.attack, dynamics.attack);
+    if (secondary.length) assert.equal(updated.at(-1).dynamics.attack, 2);
     await request(a, 'template.gate', { ...gate, gate: -100 });
-    const loaded = (await request(a, 'template.apply', draft)).result.channels;
+    const draftState = (await request(a, 'template.apply', draft)).result;
+    assert.deepEqual(draftState.metro, rhythm);
+    assert.equal(draftState.bpm, 132);
+    assert.equal(draftState.click, false);
+    const loaded = draftState.channels;
     for (const ch of loaded.slice(0, Math.min(2, settings.result.banks[0].count))) {
       assert.equal(ch.gate, -54);
       assert.deepEqual(ch.dynamics, dynamics);
@@ -538,6 +556,7 @@ test(
     const project = { id: start.result.projectId };
     assert.ok(project.id);
     assert.ok((await request(a, 'template.label', label)).error);
+    assert.ok((await request(a, 'template.gates', all)).error);
     if (secondary.length) {
       const index = start.result.banks[1].offset;
       assert.ok((await request(a, 'channel.label', { ...label, index, custom: 'Late' })).result);
@@ -757,9 +776,12 @@ test(
       await request(c, 'template.apply', partial);
       assert.ok((await request(c, 'template.save', { ...partial, replace: true })).result);
     }
+    await request(c, 'tempo.set', { bpm: 109 });
     const nextProject = await request(c, 'project.start');
     assert.ok(nextProject.result, JSON.stringify(nextProject.error));
     const fresh = nextProject.result;
+    assert.equal(fresh.bpm, 145);
+    assert.equal(fresh.metro.signature, '11/16');
     assert.equal(fresh.channels[0].label.custom, 'Bass DI');
     assert.equal(fresh.channels[0].arm, true);
     assert.equal(fresh.channels[0].gate, -68);
@@ -781,7 +803,9 @@ test(
     }
     const activeLayout = { ...layout, id: fresh.projectId };
     await request(c, 'channel.set', { index: 0, gate: -63 });
+    await request(c, 'tempo.set', { bpm: 119 });
     const applied = (await request(c, 'template.apply', activeLayout)).result;
+    assert.equal(applied.bpm, 145);
     assert.equal(applied.channels[0].gate, -68);
     assert.deepEqual(applied.channels[0].dynamics, dynamics);
     assert.equal(applied.channels[0].partner, fresh.channels[0].partner);

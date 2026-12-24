@@ -1,4 +1,39 @@
 use super::*;
+
+const DYNAMICS: [(&str, u64); 5] = [
+    ("attack", 50),
+    ("hold", 1000),
+    ("release", 2000),
+    ("hysteresis", 24),
+    ("preRoll", 500),
+];
+
+pub fn all_gates(s: &V, p: &V) -> Result<V> {
+    let mut channels = s["channels"].clone();
+    let mut changed = false;
+    if let Some(gate) = p.get("gate") {
+        ensure!(matches!(gate.as_i64(), Some(-100..=0)), "Invalid gate");
+        for ch in channels.as_array_mut().context("No channels")? {
+            ch["gate"] = gate.clone();
+        }
+        changed = true;
+    }
+    for (key, max) in DYNAMICS {
+        if let Some(value) = p.get(key) {
+            ensure!(
+                value.as_u64().is_some_and(|x| x <= max),
+                "Invalid gate setting"
+            );
+            for ch in channels.as_array_mut().context("No channels")? {
+                ch["dynamics"][key] = value.clone();
+            }
+            changed = true;
+        }
+    }
+    ensure!(changed, "Select a gate setting");
+    Ok(channels)
+}
+
 pub fn channels(s: &V, method: &str, p: &V) -> Result<V> {
     let mut c = s["channels"].clone();
     let n = array(&c).len();
@@ -50,13 +85,7 @@ pub fn channels(s: &V, method: &str, p: &V) -> Result<V> {
         let d = &p["dynamics"];
         ensure!(d["enabled"] == true, "Keep the gate on");
         let mut settings = json!({"enabled":true});
-        for (key, max) in [
-            ("attack", 50),
-            ("hold", 1000),
-            ("release", 2000),
-            ("hysteresis", 24),
-            ("preRoll", 500),
-        ] {
+        for (key, max) in DYNAMICS {
             ensure!(
                 d[key].as_u64().is_some_and(|v| v <= max),
                 "Invalid gate setting"
@@ -152,6 +181,7 @@ pub fn tempo(s: &V, outputs: &[V], method: &str, p: &V) -> Result<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn keep_pairs_inside_one_device() -> Result<()> {
         let template: V = serde_json::from_str(include_str!("../../channel.json"))?;

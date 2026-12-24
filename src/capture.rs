@@ -407,9 +407,11 @@ pub fn run(
                         match crate::click::start(
                             &mut clicks,
                             data,
-                            clock.clone(),
-                            config.sample_rate(),
-                            project.frame() - start_frame,
+                            Some((
+                                clock.clone(),
+                                config.sample_rate(),
+                                project.frame() - start_frame,
+                            )),
                         ) {
                             Ok(stream) => output = stream,
                             Err(e) => {

@@ -89,6 +89,17 @@ pub(super) fn assemble(banks: &[V], layout: &V, existing: &[V]) -> Result<V> {
 }
 
 impl Recorder {
+    pub(super) fn restore_tempo(&mut self) {
+        let saved = &self.parts["$tempo"];
+        if saved.is_object() {
+            self.idle_output.take();
+            self.s["click"] = false.into();
+            for key in ["bpm", "metro"] {
+                self.s[key] = saved[key].clone();
+            }
+        }
+    }
+
     pub(super) fn load_templates(&mut self) -> Result<()> {
         self.templates.execute_batch(
             "CREATE TABLE IF NOT EXISTS layouts (
@@ -124,19 +135,24 @@ impl Recorder {
     }
 
     pub(super) fn edit_draft(&mut self, method: &str, p: &V) -> Result<()> {
-        ensure!(
-            self.cap.is_none()
-                && p["device"]
-                    == array(&self.s["banks"])
-                        .iter()
-                        .find(|b| {
-                            let i = num(&p["index"]);
-                            i >= num(&b["offset"]) && i < num(&b["offset"]) + num(&b["count"])
-                        })
-                        .context("Invalid input")?["id"],
-            "Check the audio inputs"
-        );
-        let channels = settings::channels(&self.s, method, p)?;
+        ensure!(self.cap.is_none(), "Capture started");
+        let banks = array(&self.s["banks"]);
+        let channels = if method == "template.gates" {
+            ensure!(
+                p["devices"] == json!(banks.iter().map(|b| &b["id"]).collect::<Vec<_>>()),
+                "Check the audio inputs"
+            );
+            settings::all_gates(&self.s, p)?
+        } else {
+            let i = num(&p["index"]);
+            ensure!(
+                banks.iter().any(|b| p["device"] == b["id"]
+                    && i >= num(&b["offset"])
+                    && i < num(&b["offset"]) + num(&b["count"])),
+                "Check the audio inputs"
+            );
+            settings::channels(&self.s, method, p)?
+        };
         let changes = parts(array(&self.s["banks"]), array(&channels), true)?;
         self.parts
             .as_object_mut()
@@ -184,7 +200,17 @@ impl Recorder {
         );
         match method {
             "template.save" => {
-                let data = parts(banks, array(&project["channels"]), true)?.to_string();
+                let mut data = parts(banks, array(&project["channels"]), true)?;
+                let source = if project["savedTempo"].is_object() {
+                    &project["savedTempo"]
+                } else {
+                    project
+                };
+                if source["metro"].is_object() {
+                    data["$tempo"] =
+                        json!({"metro":source["metro"], "bpm":source["bpm"],"click":false});
+                }
+                let data = data.to_string();
                 let tx = self.templates.transaction()?;
                 let changed = if p["replace"] == true {
                     tx.execute(
@@ -246,6 +272,7 @@ impl Recorder {
                 };
                 if p["id"].is_null() {
                     self.parts = layout;
+                    self.restore_tempo();
                     return self.draft();
                 }
                 let mut value = assemble(banks, &layout, &[])?;
@@ -282,6 +309,11 @@ impl Recorder {
                     } else {
                         "channel.label"
                     };
+                    if layout["$tempo"].is_object() {
+                        let mut metro = layout["$tempo"]["metro"].clone();
+                        metro["bpm"] = layout["$tempo"]["bpm"].clone();
+                        self.set_tempo("metro.set", &metro)?;
+                    }
                     let cap = self.cap.as_mut().context("No active project")?;
                     cap.send(&format!("EVENT template {layout}"))?;
                     self.parts = layout;
@@ -294,6 +326,9 @@ impl Recorder {
                     "Wait for export"
                 );
                 archive::save(&self.root, id, "template", &layout)?;
+                if layout["$tempo"].is_object() {
+                    archive::save(&self.root, id, "template.tempo", &layout["$tempo"])?;
+                }
                 archive::save(&self.root, id, "layout", &value)?;
                 return self.reload(id);
             }
@@ -301,6 +336,7 @@ impl Recorder {
         }
         if self.cap.is_none() && method == "template.default" {
             self.parts = self.default_layout()?;
+            self.restore_tempo();
             self.draft()?;
         }
         self.load_templates()
