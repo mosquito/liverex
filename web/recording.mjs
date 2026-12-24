@@ -12,3 +12,13 @@ export const midiPorts = [
   { id: 'din-1', name: 'MIDI In 1', type: 'DIN' },
   { id: 'virtual-1', name: 'Virtual bus', type: 'Virtual' },
 ];
+
+export const signatures = ['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '9/8', '12/8'];
+export const outputs = { XR18: 18, 'Zoom R16': 2 };
+export const gateControls = [
+  ['attack', 'Attack', 0, 50, 2],
+  ['hold', 'Hold', 0, 1000, 120],
+  ['release', 'Release', 0, 2000, 250],
+  ['hysteresis', 'Hysteresis', 0, 24, 4],
+  ['preRoll', 'Pre-roll', 0, 500, 40],
+];

@@ -1,5 +1,5 @@
 import { exportPlan, gigabytesPerHour } from './projects.mjs';
-import { devices, midiPorts, zeroLevel } from './recording.mjs';
+import { signatures, outputs, gateControls, devices, midiPorts, zeroLevel } from './recording.mjs';
 import { levelDb, GateHistory } from './gate.mjs';
 import { categories, suffixes, number, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
@@ -76,7 +76,14 @@ function connect() {
       historyLevels.frames.length = 0;
     }
     const changed = sourcesChanged || next.channels.some((ch, i) => ch.partner !== state.channels[i].partner);
-    if (calibration && (changed || next.channels.some((ch, i) => ch.gate !== state.channels[i].gate)))
+    if (
+      calibration &&
+      (changed ||
+        next.channels.some(
+          (ch, i) =>
+            ch.gate !== state.channels[i].gate || ch.dynamics.enabled !== state.channels[i].dynamics.enabled,
+        ))
+    )
       finishAuto();
     const midiChanged = !state || next.recording.midi.join() !== state.recording.midi.join();
     const settingsChanged = !state || JSON.stringify(state.recording) !== JSON.stringify(next.recording);
@@ -91,6 +98,7 @@ function connect() {
     received = performance.now();
     drawClock();
     document.body.classList.add('online');
+    syncGate();
     $('status').textContent = state.projectId ? 'Demo capture' : 'Idle';
     render();
   };
@@ -264,7 +272,7 @@ function startAuto(index) {
     $('cancelAll').hidden = false;
     $('cancelAll').textContent = 'Auto Gate · 8 s · Cancel';
   } else {
-    $('threshold').disabled = $('autoAll').disabled = true;
+    $('gateEnabled').disabled = $('threshold').disabled = $('autoAll').disabled = true;
     $('autoGate').hidden = true;
     $('cancelGate').hidden = false;
     $('cancelGate').textContent = 'Auto · 5 s · Cancel';
@@ -292,7 +300,7 @@ function finishAuto(apply = false) {
       summaryTimer = setTimeout(() => (summary.hidden = true), 5000);
     }
   } else if ($('autoGate')) {
-    $('threshold').disabled = $('autoAll').disabled = false;
+    $('gateEnabled').disabled = $('threshold').disabled = $('autoAll').disabled = false;
     $('cancelGate').hidden = true;
     $('autoGate').hidden = false;
     const db = valid ? result.gates[index] : state.channels[index].gate;
@@ -323,7 +331,7 @@ function updateAuto(now) {
     for (const s of strips) {
       const estimate = estimates[s.index];
       threshold(s, gates[s.index]);
-      if (estimate.confidence === 'medium')
+      if (estimate.confidence === 'medium' && state.channels[s.index].dynamics.enabled)
         s.gate.querySelector('span').textContent = '≈' + estimate.db + ' dBFS';
     }
   } else {
@@ -361,19 +369,24 @@ function meters(bytes) {
       t.held = Math.min(depth, t.held + 0.35);
       t.peak.style.top = position(t.held);
     }
-    const open =
-      db >=
-      (input && +input.dataset.channel === s.index
+    const dynamics = state.channels[s.index].dynamics;
+    const limit =
+      input && +input.dataset.channel === s.index
         ? +$('threshold').value
-        : (calibration?.gates?.[s.index] ?? state.channels[s.index].gate));
+        : (calibration?.gates?.[s.index] ?? state.channels[s.index].gate);
+    if (db >= limit || (s.until >= now && db >= limit - dynamics.hysteresis)) s.until = now + dynamics.hold;
+    const open = !dynamics.enabled || s.until >= now;
     s.gate.classList.toggle('open', open);
     for (const t of s.tracks) t.track.classList.toggle('closed', !open);
   }
 }
 function threshold(s, db) {
+  const enabled = state.channels[s.index].dynamics.enabled;
+  s.threshold.hidden = !enabled;
+  if (!enabled) db = -100;
   s.threshold.style.top = position(-db);
   for (const t of s.tracks) t.track.style.setProperty('--gate', position(-db));
-  s.gate.querySelector('span').textContent = db + ' dBFS';
+  s.gate.querySelector('span').textContent = enabled ? db + ' dBFS' : 'Off';
 }
 const rows = () =>
   state.markers
@@ -405,6 +418,9 @@ function render() {
   $('take').textContent = active ? 'TAKE ' + pad(state.takes.length) : state.projectId ? 'SESSION' : 'IDLE';
   $('take').classList.toggle('live', active);
   $('bpm').textContent = state.bpm;
+  $('beats').innerHTML = Array.from({ length: parseInt(state.metro.signature) }, (_, i) =>
+    state.metro.accents.includes(i) ? '<i class="accent"></i>' : '<i></i>',
+  ).join('');
   $('play').innerHTML = icon(state.click ? 'stop' : 'play') + (state.click ? 'Stop' : 'Start');
   $('total').textContent = state.markers.length;
   $('markers').innerHTML = rows();
@@ -494,6 +510,23 @@ function pick(index) {
   $('link').disabled = !!calibration;
   $('link').onclick = () => settings(index);
 }
+function syncGate() {
+  if (!$('panel').open || !$('gateEnabled') || calibration) return;
+  const ch = state.channels[+$('inputMeter').dataset.channel];
+  $('gateEnabled').checked = ch.dynamics.enabled;
+  $('autoGate').disabled = $('threshold').disabled = !ch.dynamics.enabled;
+  $('inputMeter').classList.toggle('bypass', !ch.dynamics.enabled);
+  $('db').value = ch.dynamics.enabled ? ch.gate + ' dBFS' : 'Off';
+  if (document.activeElement !== $('threshold')) {
+    $('threshold').value = ch.gate;
+    $('inputMeter').style.setProperty('--limit', gatePosition(ch.gate));
+  }
+  for (const [key] of gateControls)
+    if (document.activeElement !== $(key)) {
+      $(key).value = ch.dynamics[key];
+      $(key).oninput();
+    }
+}
 function settings(index) {
   if (calibration) return;
   const ch = state.channels[index];
@@ -503,7 +536,8 @@ function settings(index) {
   );
   show(
     channelName(index) + ' · Input Gate',
-    `<label for="threshold">Threshold <output id="db">${ch.gate} dBFS</output></label>
+    `<label class="switch">Enable Input Gate<input type="checkbox" id="gateEnabled"></label>
+    <label for="threshold">Threshold <output id="db">${ch.gate} dBFS</output></label>
     <div id="inputMeter" data-channel="${index}" style="--limit:${gatePosition(ch.gate)}">
       <div data-channel="${index}"></div>${stereo ? `<div data-channel="${ch.partner}"></div>` : ''}
     </div>
@@ -515,8 +549,20 @@ function settings(index) {
       <div id="gateResult" role="status"></div>
       <p>Gray bars show levels below the threshold. When the gate closes, the recorder writes silence.</p>
     </div>
+    <details id="dynamics"><summary>Advanced gate settings</summary>
+      <div class="controls">${gateControls.map(([key, label, min, max]) => slider(key, label, min, max, ch.dynamics[key], key === 'hysteresis' ? 'dB' : 'ms')).join('')}</div>
+    </details>
     <h3>Stereo Link</h3><div id="links"></div>`,
   );
+  sliders();
+  function sendDynamics() {
+    const dynamics = { enabled: $('gateEnabled').checked };
+    for (const [key] of gateControls) dynamics[key] = +$(key).value;
+    rpc('channel.set', { index, dynamics });
+  }
+  $('gateEnabled').onchange = sendDynamics;
+  $('dynamics').onchange = sendDynamics;
+  syncGate();
   const links = $('links');
   for (const partner of stereo ? [null] : adjacent) {
     const button = document.createElement('button');
@@ -707,6 +753,8 @@ function drawProjects() {
     </details>`,
       )
       .join('')}
+    <details class="period"><summary>Tempo map · ${project.tempoMap?.length ?? 0}</summary>
+    ${project.tempoMap?.map((t) => `<p>${time(t.frame / 48)} · Frame ${t.frame} · ${t.bpm} BPM · ${t.signature}</p>`).join('') || 'No tempo data'}</details>
     <h3>Takes · ${project.takes.length}</h3>
     ${project.takes.map((t, i) => `<div class="row">Take ${pad(i + 1)}<time>${time(t.start)} – ${time(t.end)}</time></div>`).join('') || '<p>No takes</p>'}
     <h3>Markers · ${project.markers.length}</h3>
@@ -1058,6 +1106,87 @@ bindHold(
   (locked) => rpc('stop.lock', { locked: !locked }),
 );
 $('mark').onclick = () => rpc('marker.add');
+function options(values, selected) {
+  return values.map((v) => `<option ${v === selected ? 'selected' : ''}>${v}</option>`).join('');
+}
+function slider(id, label, min, max, value, unit) {
+  return `<label class="tune">${label}<output id="${id}Value">${value} ${unit}</output>
+    <input type="range" id="${id}" min="${min}" max="${max}" value="${value}" data-unit="${unit}"></label>`;
+}
+function sliders() {
+  for (const input of document.querySelectorAll('#content [data-unit]'))
+    input.oninput = () => ($(input.id + 'Value').value = input.value + ' ' + input.dataset.unit);
+}
+$('meterConfig').onclick = () => {
+  const m = state.metro;
+  show(
+    'Metronome',
+    `<div class="controls">
+    <label>Time signature<select id="signature">${options(signatures, m.signature)}</select></label>
+    <strong>Accented beats</strong><div id="accents"></div>
+    <label>Subdivision<select id="division">${options([1, 2, 3, 4], m.division)}</select></label>
+    <label>Count-in (bars)<select id="countIn">${options([0, 1, 2, 4], m.countIn)}</select></label>
+    ${slider('clickLevel', 'Click level', -60, 0, m.level, 'dB')}
+    <label>USB interface<select id="output">${options(Object.keys(outputs), m.output)}</select></label>
+    <label>USB output<select id="outPair"></select></label>
+    <span class="muted">Visual demo. BPM counts beats. Count-in starts with the metronome and does not delay REC.</span>
+    <button class="primary" id="applyMetro">Apply</button></div>`,
+  );
+  sliders();
+  function beats() {
+    const count = parseInt($('signature').value);
+    $('accents').innerHTML = Array.from(
+      { length: count },
+      (_, i) => `<button aria-pressed="${m.accents.includes(i)}">${i + 1}</button>`,
+    ).join('');
+    for (const b of $('accents').children)
+      b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
+  }
+  function pairs() {
+    const device = $('output').value;
+    $('outPair').replaceChildren();
+    for (const pair of [false, true]) {
+      for (let i = 1; i <= outputs[device]; i += pair ? 2 : 1) {
+        const label = pair ? i + '–' + (i + 1) : String(i);
+        $('outPair').add(
+          new Option(label, label, false, device === m.output && i === m.first && m.pair === pair),
+        );
+      }
+    }
+  }
+  $('signature').onchange = beats;
+  $('output').onchange = pairs;
+  beats();
+  pairs();
+  $('applyMetro').onclick = () => {
+    rpc('metro.set', {
+      signature: $('signature').value,
+      accents: [...$('accents').children].flatMap((b, i) =>
+        b.getAttribute('aria-pressed') === 'true' ? [i] : [],
+      ),
+      countIn: +$('countIn').value,
+      level: +$('clickLevel').value,
+      division: +$('division').value,
+      output: $('output').value,
+      first: parseInt($('outPair').value),
+      pair: $('outPair').value.includes('–'),
+    });
+    $('panel').close();
+  };
+};
+function showBeat(now) {
+  const { metro: m, bpm, click, beatOrigin } = state;
+  const count = parseInt(m.signature);
+  const position = ((now - beatOrigin) * bpm) / 60000;
+  const beat = Math.floor(position);
+  const lead = m.countIn * count - beat;
+  $('meterConfig').textContent = click && lead > 0 ? 'In ' + lead : m.signature;
+  const pulse = (position * m.division) % 1;
+  for (const [i, bar] of [...$('beats').children].entries()) {
+    bar.classList.toggle('on', click && beat % count === i);
+    bar.style.opacity = click && beat % count === i ? 1 - pulse * 0.65 : 1;
+  }
+}
 $('play').onclick = () => rpc('tempo.set', { click: !state.click });
 const tempo = (bpm) => rpc('tempo.set', { bpm: Math.max(40, Math.min(240, bpm)) });
 $('minus').onclick = () => tempo(state.bpm - 1);
@@ -1081,12 +1210,6 @@ setInterval(() => {
       (100 * (state.serverTime + performance.now() - received - state.job.start)) / state.job.length,
     );
   $('timer').textContent = time(ms);
-  [...$('beats').children].forEach((el, i) =>
-    el.classList.toggle(
-      'on',
-      state.click &&
-        Math.floor(((state.serverTime + performance.now() - received) * state.bpm) / 60000) % 4 === i,
-    ),
-  );
-}, 60);
+  showBeat(state.serverTime + performance.now() - received);
+}, 40);
 connect();

@@ -1,5 +1,5 @@
 import { exportPlan, gigabytesPerHour } from './projects.mjs';
-import { devices, midiPorts } from './recording.mjs';
+import { signatures, outputs, gateControls, devices, midiPorts } from './recording.mjs';
 import { presets, suffixes } from './palette.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -69,9 +69,29 @@ const state = {
   },
   channels: names.map((name, i) => {
     const [preset, suffix = '$NUM'] = name.split(' ');
-    return { label: { preset, suffix, custom: '' }, arm: i % 8 !== 3, gate: -54, partner: null };
+    return {
+      label: { preset, suffix, custom: '' },
+      arm: i % 8 !== 3,
+      gate: -54,
+      dynamics: {
+        enabled: true,
+        ...Object.fromEntries(gateControls.map(([key, , , , value]) => [key, value])),
+      },
+      partner: null,
+    };
   }),
   bpm: 120,
+  beatOrigin: Date.now(),
+  metro: {
+    signature: '4/4',
+    accents: [0],
+    division: 1,
+    level: -18,
+    countIn: 0,
+    output: 'XR18',
+    first: 17,
+    pair: true,
+  },
   click: false,
   stopLocked: false,
   markers: [],
@@ -126,6 +146,10 @@ const archive = [
 let projectId = stamp(recorderNow());
 let periods = [period(projectId, 0, state.recording.inputs)];
 let projectBits = state.recording.bits;
+function tempo(frame) {
+  return { frame, bpm: state.bpm, signature: state.metro.signature };
+}
+let tempoMap = [tempo(0)];
 let used = 0,
   measuredAt = 0;
 const storage = { total: 256, disk: 138.2, usb: 16 };
@@ -148,6 +172,7 @@ function snapshot() {
     ms: projectId ? measuredAt : 0,
     projectId,
     periods,
+    tempoMap,
     used,
     archive,
     storage,
@@ -170,6 +195,7 @@ function finishProject() {
     id: projectId,
     inputs: [...new Set(periods.flatMap((p) => p.inputs))],
     periods,
+    tempoMap,
     bits: projectBits,
     duration: measuredAt,
     size: used,
@@ -178,6 +204,7 @@ function finishProject() {
   });
   projectId = null;
   periods = [];
+  tempoMap = [];
   state.takes = [];
   state.markers = [];
 }
@@ -224,6 +251,8 @@ function command(method, p) {
       projectId = project.id;
       periods = project.periods;
       periods.push(period(stamp(recorderNow()), project.duration, state.recording.inputs, periods));
+      tempoMap = project.tempoMap ?? [];
+      tempoMap.push(tempo(Math.round(project.duration * 48)));
       projectBits = Math.max(project.bits, state.recording.bits);
       state.takes = project.takes;
       state.markers = project.markers;
@@ -240,6 +269,7 @@ function command(method, p) {
       periods = [period(projectId, 0, state.recording.inputs)];
       projectBits = state.recording.bits;
       started = performance.now();
+      tempoMap = [tempo(0)];
       used = measuredAt = 0;
       break;
     }
@@ -340,7 +370,21 @@ function command(method, p) {
       const other = state.channels[ch.partner] ?? ch;
       if (typeof p.arm === 'boolean') ch.arm = other.arm = p.arm;
       else if (Number.isInteger(p.gate) && p.gate >= -100 && p.gate <= 0) ch.gate = other.gate = p.gate;
-      else if (p.partner === null) {
+      else if (p.dynamics) {
+        const { enabled } = p.dynamics;
+        if (
+          typeof enabled !== 'boolean' ||
+          !gateControls.every(
+            ([key, , min, max]) =>
+              Number.isInteger(p.dynamics[key]) && p.dynamics[key] >= min && p.dynamics[key] <= max,
+          )
+        )
+          throw invalid;
+        ch.dynamics = other.dynamics = {
+          enabled,
+          ...Object.fromEntries(gateControls.map(([key]) => [key, p.dynamics[key]])),
+        };
+      } else if (p.partner === null) {
         ch.partner = other.partner = null;
         delete ch.pairLabel;
         delete other.pairLabel;
@@ -358,13 +402,42 @@ function command(method, p) {
         left.pairLabel = { preset: left.label.preset, suffix: '$NUM', custom: '' };
         partner.arm = ch.arm;
         partner.gate = ch.gate;
+        partner.dynamics = ch.dynamics;
       } else throw invalid;
       break;
     }
+    case 'metro.set': {
+      const { signature, accents, division, level, countIn, output, first, pair } = p;
+      if (
+        !signatures.includes(signature) ||
+        !Array.isArray(accents) ||
+        !accents.every((i) => Number.isInteger(i) && i >= 0 && i < parseInt(signature)) ||
+        ![1, 2, 3, 4].includes(division) ||
+        ![0, 1, 2, 4].includes(countIn) ||
+        !Number.isInteger(level) ||
+        level < -60 ||
+        level > 0 ||
+        !Object.hasOwn(outputs, output) ||
+        typeof output !== 'string' ||
+        !Number.isInteger(first) ||
+        first < 1 ||
+        typeof pair !== 'boolean' ||
+        first > outputs[output] ||
+        (pair && (first === outputs[output] || first % 2 !== 1))
+      )
+        throw invalid;
+      state.metro = { signature, accents, division, level, countIn, output, first, pair };
+      break;
+    }
     case 'tempo.set':
-      if (Number.isInteger(p.bpm) && p.bpm >= 40 && p.bpm <= 240) state.bpm = p.bpm;
-      else if (typeof p.click === 'boolean') state.click = p.click;
-      else throw invalid;
+      if (Number.isInteger(p.bpm) && p.bpm >= 40 && p.bpm <= 240) {
+        const now = Date.now();
+        state.beatOrigin = now - ((now - state.beatOrigin) * state.bpm) / p.bpm;
+        state.bpm = p.bpm;
+      } else if (typeof p.click === 'boolean') {
+        if (!state.click && p.click) state.beatOrigin = Date.now();
+        state.click = p.click;
+      } else throw invalid;
       break;
     default:
       throw { code: -32601, message: 'Method not found' };
@@ -387,7 +460,10 @@ ws.on('connection', (socket) => {
       if (binary || req?.jsonrpc !== '2.0' || typeof req.method !== 'string')
         throw { code: -32600, message: 'Invalid request' };
       id = req.id;
+      const before = tempo(0);
       command(req.method, req.params ?? {});
+      if (projectId && (before.bpm !== state.bpm || before.signature !== state.metro.signature))
+        tempoMap.push(tempo(Math.round(elapsed() * 48)));
       const result = snapshot();
       if (id !== undefined) socket.send(JSON.stringify({ jsonrpc: '2.0', id, result }));
       if (req.method !== 'state.get')

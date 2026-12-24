@@ -402,7 +402,7 @@ small {
 #beats .on {
   background: var(--mint);
 }
-#beats .on:first-child {
+#beats .on.accent {
   background: #ffc66b;
 }
 .buttons button {
@@ -1391,4 +1391,80 @@ progress {
   #editClock {
     grid-area: auto;
   }
+}
+.controls {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.controls label,
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+}
+.controls select {
+  padding: 0 12px;
+  min-width: 42%;
+}
+.controls label.tune {
+  flex-wrap: wrap;
+  gap: 0;
+}
+.tune input {
+  width: 100%;
+  height: 40px;
+  margin: 0;
+}
+.controls input,
+.switch input {
+  accent-color: var(--mint);
+}
+.tune output {
+  color: var(--mint);
+}
+#accents {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+  gap: 6px;
+}
+#accents [aria-pressed='true'] {
+  color: #ffd48c;
+  border-color: #ffc66b;
+  background: #463926;
+}
+.primary {
+  background: var(--mint);
+  color: #10241d;
+}
+#meterConfig {
+  min-width: 58px;
+  color: var(--mint);
+  font-size: 14px;
+}
+#beats {
+  gap: 5px;
+}
+#beats .accent {
+  background: #685537;
+}
+.switch input {
+  width: 24px;
+  height: 24px;
+}
+.switch {
+  margin-bottom: 14px;
+}
+#dynamics summary {
+  padding: 14px 0;
+  cursor: pointer;
+  color: var(--mint);
+}
+#inputMeter.bypass {
+  --limit: 0% !important;
+}
+#inputMeter.bypass::after {
+  display: none;
 }
