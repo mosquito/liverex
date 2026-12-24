@@ -212,6 +212,7 @@ function openSocket(firstAttempt) {
     }
     const sourcesChanged =
       !state ||
+      state.projectId !== next.projectId ||
       state.channels.length !== next.channels.length ||
       state.offline.join() !== next.offline.join() ||
       inputs.join() !== state.recording.inputs.join();
@@ -237,14 +238,11 @@ function openSocket(firstAttempt) {
       JSON.stringify(state.devices) !== JSON.stringify(next.devices) ||
       JSON.stringify(state.midiPorts) !== JSON.stringify(next.midiPorts) ||
       JSON.stringify(state.recording) !== JSON.stringify(next.recording);
+    const previousTemplates = state?.templates;
     state = next;
-    if (next.live) {
-      document.querySelector('nav [value=audio]').disabled = !next.projectId;
-      if (!next.projectId && !$('strips').hidden) selectView('projects');
-      if (changed || !next.projectId) {
-        strips = [];
-        $('strips').replaceChildren();
-      }
+    if (next.live && (changed || (editing() && JSON.stringify(next.templates) !== JSON.stringify(previousTemplates)))) {
+      strips = [];
+      $('strips').replaceChildren();
     }
     if (settingsChanged && $('recording')) recordingSettings();
     if (midiChanged) drawMidi();
@@ -340,12 +338,28 @@ function bindHold(button, read, commit) {
 function position(depth) {
   return (depth <= 36 ? depth * 1.5 : 54 + ((depth - 36) * 46) / 64) + '%';
 }
+const editing = () => state.live && !state.projectId;
 function layout(anchor) {
   if (!state || $('strips').hidden) return;
   const { count, offset } = state.live
     ? (state.banks?.find((d) => d.name === $('device').value) ?? { count: state.channels.length, offset: 0 })
     : devices.find((d) => d.name === $('device').value);
-  const available = $('strips').clientWidth;
+  const draft = editing();
+  document.body.classList.toggle('editing', draft);
+  $('audioTitle').textContent = draft ? 'Template' : 'Inputs';
+  if (draft) {
+    $('saveDraft').disabled = !count;
+    const list = $('draftList');
+    const previous = list.value;
+    const layouts = templateOptions(list, layoutShape(state), false);
+    if (layouts.some((t) => t.name === previous)) list.value = previous;
+    list.hidden = $('loadDraft').hidden = !layouts.length;
+    if (!count) {
+      $('strips').textContent = 'Select audio inputs in Settings.';
+      return;
+    }
+  }
+  const available = draft ? Infinity : $('strips').clientWidth;
 
   const banks = [0];
   const mono = available < 400 ? 78 : 90;
@@ -387,6 +401,21 @@ function layout(anchor) {
       <div class="scale">${[0, 6, 12, 24, 36, 48, 64, 80, 90, 100].map((v) => `<span style="top:${position(v)}">${v ? '−' + v : 0}</span>`).join('')}</div></div>
       <button class="gate">Input Gate<span></span></button><button class="arm">REC</button>`;
     const channel = el.querySelector('.channel');
+    channel.onclick = () => pick(index);
+    if (draft) {
+      el.replaceChildren(channel);
+      const link = document.createElement('button');
+      link.textContent = stereo ? 'Split' : 'Link →';
+      link.disabled = !stereo && (n + 1 === count || state.channels[index + 1].partner != null);
+      link.onclick = () => rpc('template.link', {
+        index, partner: stereo ? null : index + 1, device: state.banks.find((b) => b.offset === offset).id,
+      });
+      el.append(link);
+      $('strips').append(el);
+      strips.push({ index, channel, tracks: [] });
+      if (stereo) n++;
+      continue;
+    }
     const arm = el.querySelector('.arm');
     arm.title = 'Hold to change REC';
     bindHold(
@@ -397,8 +426,6 @@ function layout(anchor) {
     const gate = el.querySelector('.gate');
     gate.onclick = () => settings(index);
     channel.disabled = state.live && !state.markers;
-    channel.onclick = () => pick(index);
-
     $('strips').append(el);
     strips.push({
       index,
@@ -523,7 +550,7 @@ document.addEventListener('visibilitychange', () => {
 });
 const gatePosition = (db) => Math.max(0, 100 + db) + '%';
 function meters(bytes) {
-  if (bytes.length !== state?.channels.length) return;
+  if (bytes.length !== state?.channels.length || editing()) return;
   const now = performance.now();
   calibration?.add(bytes);
   if (calibration) updateAuto(now);
@@ -571,6 +598,7 @@ function render() {
     s.channel.style.setProperty('--accent', color(preset));
     s.channel.querySelector('b').textContent = name;
     s.channel.title = state.live ? name : 'Edit icon and name for ' + name;
+    if (!s.arm) continue;
     s.arm.setAttribute('aria-label', 'Hold to toggle REC for ' + name);
     s.arm.setAttribute('aria-pressed', state.channels[s.index].arm);
     s.gate.disabled =
@@ -692,9 +720,11 @@ function pick(index) {
   };
   custom.oninput = preview;
   $('apply').onclick = () => {
-    rpc('channel.label', { index, partner, ...draft });
+    const device = state.banks?.find((b) => b.name === $('device').value)?.id;
+    rpc(editing() ? 'template.label' : 'channel.label', { index, partner, ...draft, device });
     $('panel').close();
   };
+  if (editing()) $('link').style.display = 'none';
   $('link').disabled = !!calibration;
   $('link').onclick = () => settings(index);
 }
@@ -872,9 +902,14 @@ function drawStorage(ms) {
 }
 const layoutShape = (project) => project.banks?.map((b) => b.count).join('+');
 function templateOptions(select, shape, blank) {
-  const layouts = (state.templates ?? []).filter((t) => t.shape === shape);
+  const layouts = (state.templates ?? []).filter((t) => t.shape === 'devices' || (!blank && t.shape === shape));
   select.replaceChildren(...(blank ? [new Option('None', '')] : []));
-  for (const t of layouts) select.add(new Option(t.name, t.name, false, t.selected));
+  for (const t of layouts) {
+    const legacy = t.shape !== 'devices';
+    const option = new Option(t.name + (legacy ? ' (legacy)' : ''), t.name, false, !legacy && t.selected);
+    if (legacy) option.dataset.legacy = 'true';
+    select.add(option);
+  }
   return layouts;
 }
 function templates(project) {
@@ -892,7 +927,7 @@ function templates(project) {
       <div class="controls" id="savedLayouts">
         <strong>Saved templates</strong>
         <select id="templateList" aria-label="Saved templates"></select>
-        <button id="applyLayout">Apply to this project</button>
+        <button id="applyLayout">${id ? 'Apply to this project' : 'Load template'}</button>
         <div class="projectActions"><button id="replaceLayout">Hold to replace</button><button id="deleteLayout">Hold to delete</button></div>
       </div>
     </div>`);
@@ -900,7 +935,8 @@ function templates(project) {
   const layouts = templateOptions(list, shape, false);
   $('savedLayouts').hidden = !layouts.length;
   const send = (method, name, extra = {}) => {
-    rpc('template.' + method, { id, shape, name, ...extra });
+    const legacy = method !== 'save' && !!list.selectedOptions[0]?.dataset.legacy;
+    rpc('template.' + method, { id, shape, name, legacy, ...extra });
     $('panel').close();
   };
   const input = $('templateName');
@@ -914,11 +950,17 @@ function templates(project) {
     send('save', name, { selected: $('makeDefault').checked });
   };
   input.oninput = () => input.setCustomValidity('');
+  list.onchange = () => { $('replaceLayout').disabled = !!list.selectedOptions[0]?.dataset.legacy; };
+  list.onchange();
   $('applyLayout').onclick = () => send('apply', list.value);
   bindHold($('replaceLayout'), () => list.value, (name) => send('save', name, { replace: true }));
   bindHold($('deleteLayout'), () => list.value, (name) => send('delete', name));
 }
-$('layouts').onclick = () => templates(state);
+$('saveDraft').onclick = $('layouts').onclick = () => templates(state);
+$('loadDraft').onclick = () => {
+  const list = $('draftList');
+  rpc('template.apply', { shape: layoutShape(state), name: list.value, legacy: !!list.selectedOptions[0]?.dataset.legacy });
+};
 $('defaultLayout').onchange = (e) =>
   rpc('template.default', { shape: layoutShape(state), name: e.target.value });
 function drawProgress({ progress, eta }) {
@@ -1247,6 +1289,7 @@ function selectView(view) {
   if (!state || !connected()) return;
   for (const button of document.querySelectorAll('nav button'))
     button.setAttribute('aria-pressed', button.value === view);
+  document.body.classList.toggle('editing', view === 'audio' && editing());
   $('layouts').hidden = view !== 'audio' || !state.templates;
   for (const id of ['audioTitle', 'device', 'prev', 'bank', 'next', 'strips'])
     $(id).hidden = view !== 'audio';

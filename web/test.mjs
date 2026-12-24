@@ -496,9 +496,23 @@ test(
     const secondary = process.env.LIVEREX_TEST_SECONDARY ? [process.env.LIVEREX_TEST_SECONDARY] : [];
     const settings = await request(a, 'recording.set', { device, secondary, bits: 24, midi });
     assert.equal(settings.result.recording.bits, 24);
+    const draft = { name: 'Draft', shape: settings.result.banks.map((b) => b.count).join('+') };
+    const label = { device, index: 0, partner: null, preset: 'Bass', custom: 'Preview', suffix: '$NUM' };
+    assert.equal((await request(a, 'template.label', label)).result.channels[0].label.custom, 'Preview');
+    if (settings.result.banks[0].count > 1) {
+      const pair = { device, index: 0, partner: 1 };
+      assert.equal((await request(a, 'template.link', pair)).result.channels[1].partner, 0);
+    }
+    assert.ok((await request(a, 'template.save', draft)).result);
+    assert.ok((await request(a, 'template.delete', draft)).result);
     const start = await request(a, 'project.start');
     const project = { id: start.result.projectId };
     assert.ok(project.id);
+    assert.ok((await request(a, 'template.label', label)).error);
+    if (secondary.length) {
+      const index = start.result.banks[1].offset;
+      assert.ok((await request(a, 'channel.label', { ...label, index, custom: 'Late' })).result);
+    }
     assert.deepEqual(start.result.takes, [{ start: 0, end: null }]);
     assert.equal(start.result.channels[0].label.preset, 'Audio');
     assert.ok(start.result.channels.every((ch) => ch.dynamics.enabled && ch.gate === -100));
@@ -701,6 +715,12 @@ test(
     }
     // Project names have one-second resolution.
     await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (secondary.length) {
+      await request(c, 'recording.set', { device, bits: 24 });
+      const partial = { name: layout.name, shape: String(state.banks[0].count) };
+      await request(c, 'template.apply', partial);
+      assert.ok((await request(c, 'template.save', { ...partial, replace: true })).result);
+    }
     const nextProject = await request(c, 'project.start');
     assert.ok(nextProject.result, JSON.stringify(nextProject.error));
     const fresh = nextProject.result;
@@ -710,6 +730,14 @@ test(
     if (state.banks[0].count > 1) {
       assert.equal(fresh.channels[0].partner, 1);
       await request(c, 'channel.set', { index: 0, partner: null });
+    }
+    if (secondary.length) {
+      assert.equal(fresh.banks.length, 1);
+      const projectId = fresh.projectId;
+      await request(c, 'channel.label', { ...label, custom: 'Live' });
+      const added = (await request(c, 'recording.set', { device, secondary, bits: 24, projectId })).result;
+      assert.equal(added.channels[0].label.custom, 'Live');
+      assert.equal(added.channels[added.banks[1].offset].label.custom, 'Late');
     }
     const activeLayout = { ...layout, id: fresh.projectId };
     await request(c, 'channel.set', { index: 0, gate: -63 });
@@ -725,6 +753,8 @@ test(
     if (secondary.length) {
       assert.ok((await request(c, 'devices.list')).result);
       await request(c, 'recording.set', { device, bits: 24 });
+      // Keep consecutive project timestamps distinct.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
       const { projectId } = (await request(c, 'project.start')).result;
       const config = async (secondary, bits, midi = []) => {
         const reply = await request(c, 'recording.set', { projectId, device, bits, secondary, midi });

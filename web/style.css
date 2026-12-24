@@ -1888,3 +1888,48 @@ progress {
   background: var(--mint);
   color: var(--bg);
 }
+
+body:not(.editing) #templateBar,
+.editing footer > :not(#templateBar),
+.editing :is(#prev, #next, #bank, #layouts, aside) {
+  display: none;
+}
+.editing main {
+  grid-template-columns: 1fr;
+}
+.editing #strips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  align-content: start;
+  gap: 12px;
+  padding: 16px;
+  min-height: 0;
+  overflow: auto;
+}
+.editing article {
+  max-width: none;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #23262d;
+}
+.editing .channel {
+  height: 100px;
+}
+.editing article > button:last-child {
+  width: 100%;
+}
+#templateBar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+#templateBar select {
+  min-width: 0;
+  max-width: 45%;
+}
+#templateBar button {
+  min-width: max-content;
+}

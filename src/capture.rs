@@ -208,7 +208,13 @@ fn initial_layout(saved: Option<String>, count: usize) -> Result<String> {
 }
 
 type Sources = Vec<(String, u16)>;
-type Selection = (u8, Sources, Vec<String>, Vec<String>);
+type Selection = (
+    u8,
+    Sources,
+    Vec<String>,
+    Vec<String>,
+    Vec<serde_json::Value>,
+);
 fn add_inputs(
     others: &mut Vec<Option<secondary::Secondary>>,
     sources: &Sources,
@@ -277,6 +283,9 @@ pub fn run(
     if let Ok(data) = std::env::var("LIVEREX_METRO") {
         let _: serde_json::Value = serde_json::from_str(&data)?;
         project.event("metro", &data)?;
+    }
+    if new_project && let Ok(data) = std::env::var("LIVEREX_TEMPLATE") {
+        project.event("template", &data)?;
     }
     let start_frame = project.frame();
     let mut sources: Vec<(String, u16)> =
@@ -356,12 +365,15 @@ pub fn run(
                 break;
             }
             Ok(Ok(line)) if meter.is_some() && line.starts_with("CONFIG ") => {
-                let (bits, next, inactive, ports): Selection = serde_json::from_str(&line[7..])?;
+                let (bits, next, inactive, ports, layout): Selection =
+                    serde_json::from_str(&line[7..])?;
                 ensure!(next.starts_with(&sources), "Input slots changed");
-                let layout = initial_layout(
-                    project.layout()?,
-                    channels + next.iter().map(|(_, n)| usize::from(*n)).sum::<usize>(),
-                )?;
+                ensure!(
+                    layout.len()
+                        == channels + next.iter().map(|(_, n)| usize::from(*n)).sum::<usize>(),
+                    "Invalid layout size"
+                );
+                let layout = serde_json::to_string(&layout)?;
                 for (i, aux) in others.iter_mut().enumerate() {
                     if inactive.contains(&sources[i].0)
                         && let Some(mut input) = aux.take()

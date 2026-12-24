@@ -82,14 +82,21 @@ start a new segment after a disconnect. Verify the clock alignment
 with a common pulse before a long recording. Use **Recover** to keep
 complete audio blocks after a failure. Keep the original media.
 
-To save a channel layout, open the template button in **Audio** or select
+With no active project, select devices in **Settings**. Open **Audio**,
+select a channel to edit its name and icon, and use **Link** or **Split**
+to change stereo pairs. Select **Save template**. During capture, use
+the template button in **Audio**. You can also select
 **Templates** in an archived project. Enter a name and select **Save new
 template**. Select **Use by default for new projects** before saving to use
 this layout at startup. In **Projects**, change **Default template** or
 select **None** before you start a project.
 
-Templates include names, icons and stereo links for all inputs. Each device
-must have the same input count in the same order. Templates do not change
+Templates match each device by ID and input count. Device order can change.
+A new project can start with a subset of the devices. Add a missing device
+in **Settings** to load its channels from the project template. If you
+replace a template, it keeps the settings for absent devices. Load older
+templates manually in the original device order and save a new template.
+Templates do not change
 REC or gate settings. Resume uses the layout saved in the project.
 The recorder stores templates in `.layouts.sqlite3` in the recordings directory.
 

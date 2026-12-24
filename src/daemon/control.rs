@@ -108,6 +108,7 @@ impl Drop for Capture {
 pub struct Recorder {
     root: PathBuf,
     templates: rusqlite::Connection,
+    parts: V,
     exports: PathBuf,
     s: V,
     inputs: Vec<V>,
@@ -217,6 +218,7 @@ impl Recorder {
             "clock": {"zone": iana_time_zone::get_timezone().unwrap_or("UTC".into()), "ntp": null}
         });
         let mut r = Self {
+            parts: json!({}),
             templates: rusqlite::Connection::open(root.join(".layouts.sqlite3"))?,
             root,
             exports,
@@ -229,6 +231,7 @@ impl Recorder {
             job: None,
         };
         r.load_templates()?;
+        r.parts = r.default_layout()?;
         r.refresh()?;
         let out = r
             .outputs
@@ -275,28 +278,34 @@ impl Recorder {
         }
         self.s["midiPorts"] = json!(midi);
         if self.cap.is_none() {
-            let first = devices
+            let previous = array(&self.s["banks"]);
+            let mut banks: Vec<_> = previous
                 .iter()
-                .find(|d| d["id"] == self.s["banks"][0]["id"])
-                .or_else(|| {
+                .filter_map(|b| devices.iter().find(|d| d["id"] == b["id"]).cloned())
+                .collect();
+            if previous.is_empty() {
+                banks.extend(
                     devices
                         .iter()
-                        .find(|d| d["id"].as_str() == preferred.as_deref())
-                })
-                .or(devices.first());
-            let mut banks = vec![];
-            if let Some(d) = first {
+                        .filter(|d| {
+                            self.parts
+                                .get(endpoint(d["id"].as_str().unwrap_or_default()))
+                                .is_some()
+                        })
+                        .cloned(),
+                );
+                banks.sort_by_key(|d| d["id"].as_str() != preferred.as_deref());
+            }
+            if banks.is_empty()
+                && let Some(d) = devices
+                    .iter()
+                    .find(|d| d["id"].as_str() == preferred.as_deref())
+                    .or(devices.first())
+            {
                 banks.push(d.clone());
-                for b in array(&self.s["banks"]).iter().skip(1) {
-                    if let Some(extra) = devices
-                        .iter()
-                        .find(|x| x["id"] == b["id"] && x["id"] != d["id"])
-                    {
-                        banks.push(extra.clone())
-                    }
-                }
             }
             self.banks(banks, &[]);
+            self.draft()?;
         }
         self.s["devices"] = json!(devices);
         Ok(())
@@ -481,6 +490,8 @@ impl Recorder {
             self.s[key] = 0.into()
         }
         self.s["projectId"] = V::Null;
+        self.parts = self.default_layout()?;
+        self.draft()?;
         self.reload(&id)?;
         self.storage()?;
         if !ok {
@@ -496,6 +507,10 @@ impl Recorder {
             self.cap.is_none() && fs2::available_space(&self.root)? > 300000000,
             "Check the active project and disk"
         );
+        if project.is_none() {
+            self.refresh()?;
+            ensure!(!array(&self.s["banks"]).is_empty(), "No audio input");
+        }
         let mut cmd = command(env::current_exe()?);
         let mut tempo = json!({"metro":self.s["metro"],"bpm":self.s["bpm"],"click":false});
         let mut extra = json!(
@@ -523,9 +538,10 @@ impl Recorder {
                 tempo["click"] = false.into()
             }
         } else {
-            if let Some(layout) = self.default_layout()? {
-                cmd.env("LIVEREX_LAYOUT", layout);
-            }
+            let parts = self.default_layout()?;
+            let layout = templates::assemble(array(&self.s["banks"]), &parts, &[])?;
+            cmd.env("LIVEREX_LAYOUT", layout.to_string())
+                .env("LIVEREX_TEMPLATE", parts.to_string());
             cmd.arg("new")
                 .arg(&self.root)
                 .arg(string(&self.s["banks"][0]["id"])?)
@@ -545,6 +561,7 @@ impl Recorder {
         cap.frames
             .store(cap.base.1 * num(&p["rate"]) / 1000, Relaxed);
         self.cap = Some(cap);
+        self.parts = p["template"].clone();
         let mut banks = array(&p["banks"]).to_vec();
         banks[0]["rate"] = p["rate"].clone();
         if project.is_some() {
@@ -586,6 +603,13 @@ impl Recorder {
     fn handle(&mut self, method: &str, p: &V) -> Result<()> {
         match method {
             "state.get" => return self.storage(),
+            "template.label" => return self.edit_draft("channel.label", p),
+            "template.link" => {
+                return self.edit_draft(
+                    "channel.set",
+                    &json!({"index":p["index"],"partner":p["partner"],"device":p["device"]}),
+                );
+            }
             "template.save" | "template.apply" | "template.delete" | "template.default" => {
                 return self.template(method, p);
             }
@@ -655,12 +679,13 @@ impl Recorder {
                         .filter(|v| !more.contains(&v[0]))
                         .map(|v| v[0].clone())
                         .collect();
-                    cap.send(&format!("CONFIG {}", json!([bits, extra, inactive, ports])))?;
-                    let count = banks.iter().map(|d| num(&d["count"]) as usize).sum();
-                    self.s["channels"].as_array_mut().unwrap().resize(
-                        count,
-                        serde_json::from_str(include_str!("../channel.json"))?,
-                    );
+                    let channels =
+                        templates::assemble(&banks, &self.parts, array(&self.s["channels"]))?;
+                    cap.send(&format!(
+                        "CONFIG {}",
+                        json!([bits, extra, inactive, ports, channels])
+                    ))?;
+                    self.s["channels"] = channels;
                     self.s["offline"].as_array_mut().unwrap().retain(|v| {
                         ports.contains(v)
                             || banks
@@ -669,6 +694,9 @@ impl Recorder {
                     });
                 }
                 self.banks(banks, &inactive);
+                if self.cap.is_none() {
+                    self.draft()?;
+                }
                 self.s["recording"]["bits"] = bits.into();
                 self.s["recording"]["midi"] = json!(ports);
                 return Ok(());

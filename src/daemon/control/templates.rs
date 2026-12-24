@@ -9,20 +9,70 @@ fn shape(project: &V) -> String {
         .join("+")
 }
 
-fn layout(project: &V) -> Result<V> {
+fn parts(banks: &[V], channels: &[V]) -> Result<V> {
+    ensure!(!channels.is_empty(), "No channels");
+    let mut result = json!({});
+    for bank in banks {
+        let start = num(&bank["offset"]) as usize;
+        let count = num(&bank["count"]) as usize;
+        let mut local = vec![];
+        for ch in channels
+            .get(start..start + count)
+            .context("Invalid layout")?
+        {
+            let mut item = json!({"label":ch["label"], "partner":null});
+            if let Some(i) = ch["partner"].as_u64() {
+                ensure!(
+                    (start..start + count).contains(&(i as usize)),
+                    "Invalid link"
+                );
+                item["partner"] = (i as usize - start).into();
+                if let Some(label) = ch.get("pairLabel") {
+                    item["pairLabel"] = label.clone();
+                }
+            }
+            local.push(item);
+        }
+        result[endpoint(string(&bank["id"])?)] = V::Array(local);
+    }
+    Ok(result)
+}
+
+// Existing inputs keep their live settings when a device is added.
+pub(super) fn assemble(banks: &[V], layout: &V, existing: &[V]) -> Result<V> {
     let blank: V = serde_json::from_str(include_str!("../../channel.json"))?;
-    let mut channels = project["channels"].clone();
-    ensure!(!array(&channels).is_empty(), "No channels");
-    for channel in channels.as_array_mut().unwrap() {
-        let mut clean = blank.clone();
-        for key in ["label", "partner", "pairLabel"] {
-            if let Some(value) = channel.get(key) {
-                clean[key] = value.clone();
+    let mut channels = existing.to_vec();
+    let mut offset = 0;
+    for bank in banks {
+        let count = num(&bank["count"]) as usize;
+        if offset >= existing.len() {
+            let local = array(&layout[endpoint(string(&bank["id"])?)]);
+            for i in 0..count {
+                let mut ch = blank.clone();
+                if local.len() == count {
+                    let item = &local[i];
+                    ch["label"] = item["label"].clone();
+                    if let Some(j) = item["partner"].as_u64() {
+                        ensure!(
+                            i.abs_diff(j as usize) == 1
+                                && local
+                                    .get(j as usize)
+                                    .is_some_and(|other| other["partner"] == i),
+                            "Invalid link"
+                        );
+                        ch["partner"] = (offset + j as usize).into();
+                        if let Some(label) = item.get("pairLabel") {
+                            ch["pairLabel"] = label.clone();
+                        }
+                    }
+                }
+                channels.push(ch);
             }
         }
-        *channel = clean;
+        offset += count;
     }
-    Ok(channels)
+    ensure!(channels.len() == offset, "Invalid layout size");
+    Ok(V::Array(channels))
 }
 
 impl Recorder {
@@ -42,16 +92,45 @@ impl Recorder {
         Ok(())
     }
 
-    pub(super) fn default_layout(&self) -> Result<Option<String>> {
+    pub(super) fn default_layout(&self) -> Result<V> {
         use rusqlite::OptionalExtension;
-        Ok(self
+        let data: Option<String> = self
             .templates
             .query_row(
                 "SELECT channels FROM layouts WHERE shape=? AND selected=1",
-                [shape(&self.s)],
+                ["devices"],
                 |r| r.get(0),
             )
-            .optional()?)
+            .optional()?;
+        Ok(serde_json::from_str(data.as_deref().unwrap_or("{}"))?)
+    }
+
+    pub(super) fn draft(&mut self) -> Result<()> {
+        self.s["channels"] = assemble(array(&self.s["banks"]), &self.parts, &[])?;
+        Ok(())
+    }
+
+    pub(super) fn edit_draft(&mut self, method: &str, p: &V) -> Result<()> {
+        ensure!(
+            self.cap.is_none()
+                && p["device"]
+                    == array(&self.s["banks"])
+                        .iter()
+                        .find(|b| {
+                            let i = num(&p["index"]);
+                            i >= num(&b["offset"]) && i < num(&b["offset"]) + num(&b["count"])
+                        })
+                        .context("Invalid input")?["id"],
+            "Check the audio inputs"
+        );
+        let channels = settings::channels(&self.s, method, p)?;
+        let changes = parts(array(&self.s["banks"]), array(&channels))?;
+        self.parts
+            .as_object_mut()
+            .context("Invalid template")?
+            .extend(changes.as_object().unwrap().clone());
+        self.s["channels"] = channels;
+        Ok(())
     }
 
     pub(super) fn template(&mut self, method: &str, p: &V) -> Result<()> {
@@ -72,21 +151,31 @@ impl Recorder {
                     .context("Project unavailable")?
             }
         } else {
-            ensure!(method == "template.default", "Select a project");
+            ensure!(
+                method == "template.default" || self.cap.is_none(),
+                "Check the active project"
+            );
             &self.s
         };
-        let key = shape(project);
+        let counts = shape(project);
         ensure!(
-            !key.is_empty() && p["shape"] == key,
+            !counts.is_empty() && p["shape"] == counts,
             "Check the audio inputs"
+        );
+        let banks = array(&project["banks"]);
+        let legacy = p["legacy"] == true;
+        let key = if legacy { counts.as_str() } else { "devices" };
+        ensure!(
+            !legacy || matches!(method, "template.apply" | "template.delete"),
+            "Save a new device template"
         );
         match method {
             "template.save" => {
-                let data = layout(project)?.to_string();
+                let data = parts(banks, array(&project["channels"]))?.to_string();
                 let tx = self.templates.transaction()?;
                 let changed = if p["replace"] == true {
                     tx.execute(
-                        "UPDATE layouts SET channels=?3 WHERE shape=?1 AND name=?2",
+                        "UPDATE layouts SET channels=json_patch(channels,?3) WHERE shape=?1 AND name=?2",
                         params![key, name, data],
                     )?
                 } else {
@@ -136,9 +225,28 @@ impl Recorder {
                         |r| r.get(0),
                     )
                     .context("Unknown template")?;
-                let mut channels: Vec<V> = serde_json::from_str(&data)?;
+                let saved: V = serde_json::from_str(&data)?;
+                let layout = if legacy {
+                    parts(banks, array(&saved))?
+                } else {
+                    saved
+                };
+                if p["id"].is_null() {
+                    self.parts = layout;
+                    return self.draft();
+                }
+                let mut value = assemble(banks, &layout, &[])?;
+                let channels = value.as_array_mut().unwrap();
                 let current = array(&project["channels"]);
                 ensure!(channels.len() == current.len(), "Check the audio inputs");
+                for bank in banks {
+                    let start = num(&bank["offset"]) as usize;
+                    let count = num(&bank["count"]) as usize;
+                    if array(&layout[endpoint(string(&bank["id"])?)]).len() != count {
+                        channels[start..start + count]
+                            .clone_from_slice(&current[start..start + count]);
+                    }
+                }
                 for (ch, old) in channels.iter_mut().zip(current) {
                     for key in ["arm", "gate", "dynamics"] {
                         ch[key] = old[key].clone();
@@ -155,11 +263,10 @@ impl Recorder {
                     } else {
                         "channel.label"
                     };
-                    let value = V::Array(channels);
-                    self.cap
-                        .as_mut()
-                        .context("No active project")?
-                        .send(&format!("EVENT {kind} {value}"))?;
+                    let cap = self.cap.as_mut().context("No active project")?;
+                    cap.send(&format!("EVENT template {layout}"))?;
+                    self.parts = layout;
+                    cap.send(&format!("EVENT {kind} {value}"))?;
                     self.s["channels"] = value;
                     return Ok(());
                 }
@@ -167,11 +274,39 @@ impl Recorder {
                     self.job.is_none() || self.s["job"]["id"] != id,
                     "Wait for export"
                 );
-                archive::save(&self.root, id, "layout", &V::Array(channels))?;
+                archive::save(&self.root, id, "template", &layout)?;
+                archive::save(&self.root, id, "layout", &value)?;
                 return self.reload(id);
             }
             _ => bail!("Method not found"),
         }
+        if self.cap.is_none() && method == "template.default" {
+            self.parts = self.default_layout()?;
+            self.draft()?;
+        }
         self.load_templates()
     }
+}
+
+#[test]
+fn links_follow_the_device() -> Result<()> {
+    let a = json!({"id":"a","count":2,"offset":0});
+    let b = json!({"id":"b","count":2,"offset":2});
+    let banks = [a.clone(), b.clone()];
+    let mut channels = assemble(&banks, &json!({}), &[])?;
+    channels[2]["partner"] = json!(3);
+    channels[3]["partner"] = json!(2);
+    channels[2]["pairLabel"] = json!({"custom":"Keys"});
+    let layout = parts(&banks, array(&channels))?;
+    let swapped = assemble(&[b.clone(), a.clone()], &layout, &[])?;
+    assert_eq!(swapped[0]["pairLabel"]["custom"], "Keys");
+    assert_eq!(swapped[1]["partner"], 0);
+    assert!(swapped[2]["partner"].is_null());
+    let mut live = assemble(&[a], &layout, &[])?;
+    live[0]["gate"] = json!(-50);
+    let joined = assemble(&banks, &layout, array(&live))?;
+    assert_eq!(joined[0]["gate"], -50);
+    assert_eq!(joined[2]["partner"], 3);
+    assert_eq!(joined[3]["partner"], 2);
+    Ok(())
 }

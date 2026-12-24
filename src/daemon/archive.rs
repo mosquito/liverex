@@ -119,6 +119,7 @@ pub fn read(root: &Path, id: &str, devices: &[V]) -> Result<V> {
                     continue;
                 }
                 "metro" => "savedTempo",
+                "template" => "template",
                 "inputs" => "secondary",
                 "inactive" => "inactive",
                 "midi.ports" => "midi",
