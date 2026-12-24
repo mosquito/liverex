@@ -198,9 +198,6 @@ article:last-child {
 }
 .stereo {
   max-width: 154px;
-  background: #222931;
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 1px #42515b;
 }
 .stereo small {
   color: var(--mint);
