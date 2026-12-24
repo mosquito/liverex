@@ -140,7 +140,8 @@ function readProject(id) {
       throw new Error('Invalid segment path');
     const takes = db.prepare('SELECT start_frame AS start,end_frame AS end FROM takes ORDER BY id').all();
     const ms = (frames) => Math.round((frames * 1000) / p.rate);
-    let inactive = [],
+    let exportOptions = {},
+      inactive = [],
       maxBits = p.bits,
       rotations = 0,
       savedTempo,
@@ -149,6 +150,10 @@ function readProject(id) {
       channels = defaults(p.channels),
       markers = [];
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").get()) {
+      exportOptions = JSON.parse(
+        db.prepare("SELECT data FROM events WHERE kind='export.options' ORDER BY id DESC LIMIT 1").get()
+          ?.data ?? '{}',
+      );
       inactive = JSON.parse(
         db.prepare("SELECT data FROM events WHERE kind='inactive' ORDER BY id DESC LIMIT 1").get()?.data ??
           '[]',
@@ -191,6 +196,7 @@ function readProject(id) {
     const list = banks(device ?? { id: p.device, name: p.device, count: p.channels }, secondary);
     return {
       secondary,
+      exportOptions,
       inactive,
       banks: list,
       savedTempo,
@@ -217,6 +223,30 @@ function readProject(id) {
     db.close();
   }
 }
+function saveArchiveEvent(project, kind, data) {
+  const db = new DatabaseSync(join(root, project.id, 'project.sqlite3'));
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    db.exec(schema);
+    const row = db.prepare("SELECT frames FROM project WHERE status='finished'").get();
+    check(row, 'Project is open');
+    db.prepare('INSERT INTO events(frame,kind,data) VALUES(?,?,?)').run(
+      row.frames,
+      kind,
+      JSON.stringify(data),
+    );
+    db.exec('COMMIT');
+  } finally {
+    db.close();
+  }
+  if (share) {
+    share.revoke(project.id);
+    delete project.share;
+    publish(project);
+  }
+  Object.assign(project, readProject(project.id));
+}
+
 function scan() {
   const previous = archive;
   archive = [];
@@ -494,6 +524,13 @@ async function handle(method, p) {
       } else mkdirSync(dest, { recursive: true });
       const space = statfsSync(dest);
       check(plan.size * 1e9 + 1048576 < space.bavail * space.bsize, 'Not enough disk space');
+      if (plan.format !== 'Copy') {
+        const { format, codec, raw, markers, metronome } = plan;
+        const options = { ...project.exportOptions, format };
+        if (format === 'STEMS') Object.assign(options, { codec, raw, markers, metronome });
+        if (JSON.stringify(options) !== JSON.stringify(project.exportOptions))
+          saveArchiveEvent(project, 'export.options', options);
+      }
       job = { ...plan, id: p.id, start: Date.now(), status: 'Running', progress: 0 };
       worker = fork(new URL('./export-worker.mjs', import.meta.url));
       worker.on('error', (e) => {
@@ -553,39 +590,20 @@ async function handle(method, p) {
     case 'layout.set': {
       const project = archive.find((a) => a.id === p.id);
       check(project && !project.incomplete);
-      const db = new DatabaseSync(join(root, p.id, 'project.sqlite3'));
-      try {
-        db.exec('BEGIN IMMEDIATE');
-        db.exec(schema);
-        const row = db.prepare("SELECT frames FROM project WHERE status='finished'").get();
-        check(row, 'Project is open');
-        const channels = structuredClone(project.channels);
-        updateChannels(
-          channels,
-          'channel.set',
-          { index: p.index, partner: p.partner },
-          sameBank(project.banks),
-        );
-        for (const [i, ch] of channels.entries()) {
-          ch.arm = project.channels[i].arm;
-          ch.gate = project.channels[i].gate;
-          ch.dynamics = project.channels[i].dynamics;
-          if (ch.pairLabel) ch.pairLabel.color = color(ch.pairLabel.preset);
-        }
-        db.prepare("INSERT INTO events(frame,kind,data) VALUES(?,'layout',?)").run(
-          row.frames,
-          JSON.stringify(channels),
-        );
-        db.exec('COMMIT');
-        if (share) {
-          share.revoke(p.id);
-          delete project.share;
-          publish(project);
-        }
-        project.channels = channels;
-      } finally {
-        db.close();
+      const channels = structuredClone(project.channels);
+      updateChannels(
+        channels,
+        'channel.set',
+        { index: p.index, partner: p.partner },
+        sameBank(project.banks),
+      );
+      for (const [i, ch] of channels.entries()) {
+        ch.arm = project.channels[i].arm;
+        ch.gate = project.channels[i].gate;
+        ch.dynamics = project.channels[i].dynamics;
+        if (ch.pairLabel) ch.pairLabel.color = color(ch.pairLabel.preset);
       }
+      saveArchiveEvent(project, 'layout', channels);
       return;
     }
     case 'devices.list': {

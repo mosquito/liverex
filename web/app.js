@@ -964,7 +964,6 @@ function drawProjects() {
       }
       $('archivePairs').append(row);
     }
-    $('copyProject').hidden = !state.drives?.length;
   }
   $('exportProject').disabled = $('copyProject').disabled = running || project.incomplete;
   $('exportProject').onclick = () => exportDialog(project, false);
@@ -999,7 +998,6 @@ function exportDialog(project, copy) {
   if (state.live) {
     $('sendJob').textContent = copy ? 'Copy' : 'Export';
     $('exportForm').querySelector('small').textContent = 'Each export creates a new folder.';
-    if (!state.drives.length) $('target').querySelector('[value=usb]').disabled = true;
   }
   const saved = project.exportOptions ?? {};
   let format = copy ? 'Copy' : (saved.format ?? 'STEMS');

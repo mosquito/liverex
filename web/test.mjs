@@ -585,7 +585,11 @@ test(
       } while (job.status === 'Running');
       assert.equal(job.status, format === 'cancel' ? 'Canceled' : 'Completed', job.error);
       if (format === 'RPP') assert.ok(readFileSync(join(job.path, 'session.rpp'), 'utf8').includes('Bass'));
-      if (format === 'STEMS') assert.ok(readFileSync(join(job.path, 'markers.mid')).length > 22);
+      if (format === 'STEMS') {
+        assert.ok(readFileSync(join(job.path, 'markers.mid')).length > 22);
+        const saved = (await request(c, 'state.get')).result.archive.find((a) => a.id === project.id);
+        assert.deepEqual(saved.exportOptions, opts);
+      }
       if (secondary.length && format !== 'cancel') {
         const dir = join(root, project.id);
         const { plans, length } = loadTimeline(dir, format === 'RPP');
