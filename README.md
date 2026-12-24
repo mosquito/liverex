@@ -127,3 +127,23 @@ Compare the first and last offsets. The drift column compares elapsed
 sample time between corresponding pulses. A positive value means that
 the second device supplied more frames than expected. Repeat the test
 on the recorded files to measure the residual error after correction.
+
+## Archive access
+
+Set `LIVEREX_SMB=smb://liverex/recordings` before startup. Replace
+`liverex` with the recorder host name. Use a local disk that supports
+hard links. The server creates `.smb/recordings` under `RECORDINGS`.
+Reserve `.smb` for the recorder. Each visible folder contains a separate
+SQLite snapshot and hard links to closed WavPack files.
+
+Share **only** `.smb/recordings` as `recordings`. Require authentication
+and read-only access. Write access to a hard link can damage the original.
+On Linux, set the Samba share path to this directory, set `read only = yes`
+and `guest ok = no`, and restrict `valid users`. On macOS, use File Sharing
+with SMB and Read Only access. On Windows, give the reader group only
+Read permission on the SMB share. Do not share the parent directory.
+
+Use one server to control this archive. Resume projects through this
+server. It removes the visible path before capture and publishes a new
+snapshot after Finish. A client can retain data that it already read.
+The server does not install or enable the SMB service.

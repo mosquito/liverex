@@ -868,9 +868,10 @@ function drawProjects() {
   $('projectDetail').innerHTML = state.live
     ? `
     <h2>${projectLabel(project.id)}</h2>
-    <p>${escapeText(project.inputs[0])} · ${project.rate / 1000} kHz · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
+    <p>${escapeText(project.inputs.join(' + '))} · ${project.rate / 1000} kHz · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
     <button id="resumeProject"></button><p id="resumeHint"></p>
     <div class="projectActions"><button id="exportProject">Export</button><button id="copyProject">Copy to USB</button></div>
+    ${project.share ? `<details class="period"><summary>SMB</summary><code>${escapeText(project.share)}</code></details>` : ''}
     <p>${escapeText(project.reason ?? '')}</p>
     ${project.incomplete ? '<button id="recover">Recover complete audio blocks</button>' : ''}
     <h3>Markers · ${project.markers?.length ?? 0}</h3>

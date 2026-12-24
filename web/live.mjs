@@ -15,6 +15,7 @@ setInterval(async () => {
 }, 30000);
 import { server, ws } from './server.mjs';
 
+import { archiveShare } from './share.mjs';
 import { defaults, updateChannels } from './channels.mjs';
 import { color } from './palette.mjs';
 const schema = readFileSync(new URL('../src/events.sql', import.meta.url), 'utf8');
@@ -113,6 +114,14 @@ let tempo = {
   },
   beatOrigin = 0;
 let archive = [];
+const share = archiveShare(root, process.env.LIVEREX_SMB, logEvent);
+function publish(project) {
+  if (!share || project.incomplete || project.share) return;
+  share
+    .publish(project)
+    .catch(() => logEvent('Cannot publish ' + project.id))
+    .finally(() => notify('state.changed', snapshot()));
+}
 const valid = /^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$/;
 
 function readProject(id) {
@@ -195,11 +204,18 @@ function readProject(id) {
   }
 }
 function scan() {
+  const previous = archive;
   archive = [];
   for (const dir of readdirSync(root, { withFileTypes: true })) {
     if (!dir.isDirectory() || !valid.test(dir.name)) continue;
     try {
-      archive.push(readProject(dir.name));
+      const project = readProject(dir.name);
+      const old = previous.find((p) => p.id === dir.name);
+      if (old && !project.incomplete && !old.incomplete) archive.push(old);
+      else {
+        archive.push(project);
+        publish(project);
+      }
     } catch (e) {
       console.error(dir.name, e.message);
     }
@@ -394,7 +410,9 @@ async function control(method, p) {
       } catch {
         check(false, 'Recovery failed. Check free space and complete audio blocks.');
       }
-      archive[archive.indexOf(project)] = readProject(p.id);
+      const recovered = readProject(p.id);
+      archive[archive.indexOf(project)] = recovered;
+      publish(recovered);
       return;
     }
     case 'usb.list':
@@ -521,6 +539,11 @@ async function control(method, p) {
           JSON.stringify(channels),
         );
         db.exec('COMMIT');
+        if (share) {
+          share.revoke(p.id);
+          delete project.share;
+          publish(project);
+        }
         project.channels = channels;
       } finally {
         db.close();
@@ -556,6 +579,8 @@ async function control(method, p) {
       if (method === 'project.start') return start();
       const project = archive.find((a) => a.id === p.id);
       check(project?.available && !project.incomplete, 'Cannot resume this project');
+      share?.revoke(p.id);
+      delete project.share;
       return start(project);
     }
     case 'stop.lock':

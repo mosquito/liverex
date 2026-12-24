@@ -408,7 +408,14 @@ test(
   async (t) => {
     const root = mkdtempSync(join(tmpdir(), 'liverex-live-'));
     const server = spawn(process.execPath, ['live.mjs'], {
-      env: { ...process.env, EXPORTS: join(root, 'exports'), RECORDINGS: root, HOST: '127.0.0.1', PORT: '0' },
+      env: {
+        ...process.env,
+        LIVEREX_SMB: 'smb://test/recordings',
+        EXPORTS: join(root, 'exports'),
+        RECORDINGS: root,
+        HOST: '127.0.0.1',
+        PORT: '0',
+      },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     const clients = [];
@@ -482,11 +489,15 @@ test(
     assert.ok((await request(c, 'take.stop')).result.takes[0].end > 0);
     const archive = (await request(c, 'project.finish', project)).result.archive;
     assert.equal(archive[0].periods.length, 1);
+    const shared = join(root, '.smb', 'recordings', project.id);
+    for (let i = 0; i < 100 && !existsSync(shared); i++) await new Promise((r) => setTimeout(r, 10));
+    assert(existsSync(shared));
     if (state.channels.length > 1) {
       const pair = await request(c, 'layout.set', { ...project, index: 0, partner: 1 });
       assert.equal(pair.result.archive[0].channels[1].arm, true);
     }
     const restored = (await request(c, 'project.resume', project)).result;
+    assert(!existsSync(shared));
     assert.deepEqual(restored.recording.midi, midi);
     assert.equal(restored.metro.signature, '11/16');
     assert.equal(restored.channels[0].label.custom, 'Bass DI');
@@ -688,4 +699,35 @@ test('allow only valid local times when network time is off', async () => {
       { code: -32003 },
     );
   }
+});
+
+import { archiveShare } from './share.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+test('publish only closed media and revoke access before resume', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lr-share-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const id = '2026-12-24_18-30-00';
+  const path = 'media/input-1/multitrack-' + id + '.wv';
+  const visible = join(root, '.smb', 'recordings', id);
+  mkdirSync(join(root, id, 'media/input-1'), { recursive: true });
+  writeFileSync(join(root, id, path), 'data');
+  const db = new DatabaseSync(join(root, id, 'project.sqlite3'));
+  const archive = archiveShare(root, 'smb://test/recordings', assert.fail);
+  const p = { id, periods: [{ path }] };
+  db.exec("CREATE TABLE project(id INTEGER,status TEXT);INSERT INTO project VALUES(1,'active')");
+  await archive.publish(p);
+  assert(!existsSync(visible));
+  db.exec("UPDATE project SET status='finished'");
+  const interrupted = archive.publish(p);
+  archive.revoke(id);
+  await interrupted;
+  assert(!existsSync(visible));
+  await archive.publish(p);
+  assert.equal(readFileSync(join(visible, path), 'utf8'), 'data');
+  assert.equal(p.share, 'smb://test/recordings/' + id + '/');
+  archive.revoke(id);
+  db.close();
+  assert(!existsSync(visible));
+  assert.equal(readFileSync(join(root, id, path), 'utf8'), 'data');
 });
