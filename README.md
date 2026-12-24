@@ -235,6 +235,8 @@ udevadm control --reload
 ```
 
 Connect a USB drive. Check the mount path with `lsblk -o NAME,TRAN,FSTYPE,MOUNTPOINT`.
-The USB service requests a mount under `/media/` as the recorder user.
+The USB service mounts volumes under `/media/` as the recorder user.
+The udev rule sets a 16 MiB writeback limit for each USB disk on kernels
+that support `bdi/max_bytes` and `bdi/strict_limit`.
 File systems with Unix permissions must allow this user to write to the
 destination. Eject each volume in LiveRex before you remove the drive.
