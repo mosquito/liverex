@@ -326,7 +326,7 @@ function start(project) {
     if (event === 'MIDI') notify('midi.activity', JSON.parse(line.slice(5)));
     if (event === 'SOURCE' && current) {
       const bank = current.banks.find((d) => d.offset === Number(value));
-      if (bank) {
+      if (bank && absent.includes(bank.name) === (data === 'true')) {
         logEvent(bank.name + (data === 'false' ? ' offline' : ' connected'));
         absent = absent.filter((name) => name !== bank.name);
         if (data === 'false') {

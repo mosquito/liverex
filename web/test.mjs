@@ -753,3 +753,28 @@ test('allow local control and the configured HTTPS proxy only', () => {
   assert(!allowedOrigin('https://other', 'localhost', 'https://recorder'));
   assert(allowedOrigin('https://recorder', 'recorder', 'https://recorder'));
 });
+
+import { loadTimeline } from './timeline.mjs';
+test('end secondary audio at the clock boundary before resume', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-boundary-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = new DatabaseSync(join(dir, 'project.sqlite3'));
+  db.exec(`CREATE TABLE project(device,channels,frames,status);
+  INSERT INTO project VALUES('clock',1,20,'finished');
+  CREATE TABLE segments(id INTEGER PRIMARY KEY,device,path,start_frame,frame_count);
+  INSERT INTO segments VALUES(1,'clock','a',0,10),(2,'aux','b',3,15),(3,'clock','c',10,10),(4,'aux','d',12,8);
+  CREATE TABLE takes(id,start_frame,end_frame);
+  CREATE TABLE events(id,frame,kind,data);
+  INSERT INTO events VALUES(1,0,'inputs','[["aux",1]]');`);
+  db.close();
+  const part = loadTimeline(dir, true).plans[1];
+  assert.deepEqual(
+    part.blocks.map((b) => [b.path, b.start, b.count]),
+    [
+      [null, 0, 3],
+      ['b', 3, 7],
+      [null, 10, 2],
+      ['d', 12, 8],
+    ],
+  );
+});

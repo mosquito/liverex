@@ -9,7 +9,13 @@ export function loadTimeline(dir, raw) {
     db.exec('BEGIN');
     const project = db.prepare("SELECT * FROM project WHERE status='finished'").get();
     if (!project) throw new Error('Finish the project before export');
-    const segments = db.prepare('SELECT * FROM segments ORDER BY start_frame').all();
+    const segments = db.prepare('SELECT * FROM segments ORDER BY id').all();
+    // A resampler can flush past the clock boundary. Keep the next period independent.
+    let end = 0;
+    for (const segment of segments) {
+      if (segment.device === project.device) end = segment.start_frame + segment.frame_count;
+      else segment.frame_count = Math.max(0, Math.min(segment.frame_count, end - segment.start_frame));
+    }
     const takes = db.prepare('SELECT start_frame AS start,end_frame AS end FROM takes ORDER BY id').all();
     const events = db.prepare("SELECT 1 FROM sqlite_master WHERE name='events'").get()
       ? db
