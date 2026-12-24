@@ -140,6 +140,8 @@ function connect() {
     const settingsChanged =
       !state ||
       state.projectId !== next.projectId ||
+      JSON.stringify(state.devices) !== JSON.stringify(next.devices) ||
+      JSON.stringify(state.midiPorts) !== JSON.stringify(next.midiPorts) ||
       JSON.stringify(state.recording) !== JSON.stringify(next.recording);
     state = next;
     if (next.live) {
@@ -788,7 +790,7 @@ function drawProjects() {
   document.querySelector('.overview').hidden = !!project;
   $('captureState').textContent = !projectId
     ? 'Idle'
-    : state.periods.length > 1
+    : (state.resumed ?? state.periods.length > 1)
       ? 'Resumed · ' + projectLabel(state.periods.at(-1).timestamp)
       : state.live
         ? 'Continuous capture'
@@ -1094,6 +1096,7 @@ function selectView(view) {
     return;
   }
   if (view === 'settings') {
+    if (state.live) rpc('devices.list');
     if (!$('recording')) recordingSettings();
     else drawClock();
     return;
@@ -1235,9 +1238,9 @@ function recordingSettings() {
     }
     if (!$('ports').children.length) $('ports').textContent = 'No MIDI inputs available';
     $('inputHint').textContent = state.projectId
-      ? 'Finish the project to change the input or sample format.'
+      ? 'Change inputs and precision during capture. The clock source stays active. A precision change starts new files.'
       : 'Select inputs and a clock source. Its clock sets the recording rate. Resume uses the saved project settings.';
-    $('saveSettings').disabled = !!state.projectId || !sourcesList.length;
+    $('saveSettings').disabled = !sourcesList.length;
   }
   $('midiSettings').insertAdjacentHTML(
     'beforeend',
@@ -1262,8 +1265,10 @@ function recordingSettings() {
     const names = selected();
     $('clock').replaceChildren(...names.map((name) => new Option(name, name)));
     if (names.includes(preferred)) $('clock').value = preferred;
-    $('clock').disabled = names.length === 1;
-    for (const b of sources) b.disabled = names.length === 1 && names.includes(b.value);
+    const fixed = state.live && state.projectId;
+    $('clock').disabled = !!fixed || names.length === 1;
+    for (const b of sources)
+      b.disabled = fixed ? b.value === clock : names.length === 1 && names.includes(b.value);
   }
   for (const b of sources)
     b.onclick = () => {
@@ -1302,11 +1307,10 @@ function recordingSettings() {
     preview();
   };
   preview();
-  if (state.live && state.projectId)
-    for (const control of $('recording').querySelectorAll('button, input, select')) control.disabled = true;
   $('saveSettings').onclick = () => {
     if (state.live) {
       rpc('recording.set', {
+        projectId: state.projectId,
         midi: selected(ports),
         device: sourcesList.find((d) => d.name === $('clock').value).id,
         secondary: sourcesList
@@ -1314,7 +1318,7 @@ function recordingSettings() {
           .map((d) => d.id),
         bits: floating ? 32 : +depth.value,
       });
-      selectView('projects');
+      selectView(state.projectId ? 'audio' : 'projects');
       return;
     }
     rpc('recording.set', {

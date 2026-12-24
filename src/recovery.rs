@@ -105,7 +105,7 @@ pub fn recover(dir: &Path) -> Result<()> {
             params![saved, count, segment],
         )?;
     }
-    tx.execute("UPDATE takes SET start_frame=min(start_frame,?1),end_frame=min(coalesce(end_frame,?1),?1) WHERE segment=?2",params![end,id])?;
+    tx.execute("UPDATE takes SET start_frame=min(start_frame,?1),end_frame=min(coalesce(end_frame,?1),?1) WHERE segment=?2 OR end_frame IS NULL",params![end,id])?;
     for table in ["events", "midi"] {
         tx.execute(
             &format!("UPDATE {table} SET frame=?1 WHERE segment=?2 AND frame>?1"),

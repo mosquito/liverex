@@ -92,6 +92,17 @@ Settings shows the recorder time. Manual changes require the system
 permission to set time and confirmation that network time is off.
 The recording timeline uses frames. A clock change affects new file names.
 
+Open Settings to scan for audio and MIDI inputs. During capture, use
+Apply to add or remove secondary inputs, select MIDI ports or change
+precision. The clock source stays active. An input keeps its channel
+numbers when you remove it. Select it again to start a new file.
+Precision changes start new files and keep the take open. Use WAV
+for a project that contains float audio.
+
+Input Gate starts at −100 dBFS on each new channel. It stays on.
+Resume keeps saved thresholds and sets previously disabled gates to
+−100 dBFS. A closed gate writes silence even in a RAW export.
+
 The server reads the input list at startup. It uses the repository
 `recordings` directory by default. Set `RECORDINGS` to change this path.
 Keep the server running during capture. You can close all browser tabs.

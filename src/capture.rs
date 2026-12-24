@@ -207,6 +207,33 @@ fn initial_layout(saved: Option<String>, count: usize) -> Result<String> {
     Ok(serde_json::to_string(&channels)?)
 }
 
+type Sources = Vec<(String, u16)>;
+type Selection = (u8, Sources, Vec<String>, Vec<String>);
+fn add_inputs(
+    others: &mut Vec<Option<secondary::Secondary>>,
+    sources: &Sources,
+    inactive: &[String],
+    format: liverex::audio::Format,
+    layout: &str,
+) -> Result<()> {
+    let mut offset = usize::from(format.channels);
+    others.resize_with(sources.len(), || None);
+    for (i, (id, count)) in sources.iter().enumerate() {
+        if others[i].is_none() && !inactive.contains(id) {
+            let config = liverex::audio::Format {
+                channels: *count,
+                ..format
+            };
+            config.validate()?;
+            let mut aux = secondary::Secondary::new(id.clone(), i + 2, offset, config);
+            aux.configure(layout)?;
+            others[i] = Some(aux);
+        }
+        offset += usize::from(*count);
+    }
+    Ok(())
+}
+
 pub fn run(
     device: Device,
     config: SupportedStreamConfig,
@@ -251,28 +278,19 @@ pub fn run(
         project.event("metro", &data)?;
     }
     let start_frame = project.frame();
-    let mut others = vec![];
-    {
-        let data = std::env::var("LIVEREX_INPUTS").unwrap_or_else(|_| "[]".into());
-        let sources: Vec<(String, u16)> = serde_json::from_str(&data)?;
-        let count = channels + sources.iter().map(|(_, n)| usize::from(*n)).sum::<usize>();
-        let layout = initial_layout(project.layout()?, count)?;
-        project.event("inputs", &data)?;
-        project.event("gates.set", &layout)?;
-        let mut offset = channels;
-        let settings = liverex::project::settings(project.path())?;
-        for (i, (id, count)) in sources.into_iter().enumerate() {
-            let format = liverex::audio::Format {
-                channels: count,
-                ..settings.format
-            };
-            format.validate()?;
-            let mut aux = secondary::Secondary::new(id, i + 2, offset, format);
-            aux.configure(&layout)?;
-            others.push(aux);
-            offset += count as usize;
-        }
-    }
+    let mut sources: Vec<(String, u16)> =
+        serde_json::from_str(&std::env::var("LIVEREX_INPUTS").unwrap_or_else(|_| "[]".into()))?;
+    let inactive: Vec<String> =
+        serde_json::from_str(&std::env::var("LIVEREX_INACTIVE").unwrap_or_else(|_| "[]".into()))?;
+    let mut format = liverex::project::settings(project.path())?.format;
+    let count = channels + sources.iter().map(|(_, n)| usize::from(*n)).sum::<usize>();
+    let layout = initial_layout(project.layout()?, count)?;
+    project.event("inputs", &serde_json::to_string(&sources)?)?;
+    project.event("inactive", &serde_json::to_string(&inactive)?)?;
+    project.event("capture.start", &format.bits.to_string())?;
+    project.event("gates.set", &layout)?;
+    let mut others = Vec::new();
+    add_inputs(&mut others, &sources, &inactive, format, &layout)?;
     let mut meter = std::env::var_os("LIVEREX_METERS").map(|_| Meter::new(channels));
     if meter.is_some() {
         report!(
@@ -315,7 +333,7 @@ pub fn run(
             }
             checked = Instant::now();
         }
-        for aux in &mut others {
+        for aux in others.iter_mut().flatten() {
             aux.poll(
                 &mut project,
                 epoch,
@@ -329,6 +347,38 @@ pub fn run(
             Ok(Err(_)) => {
                 fault.store(CONTROL, Relaxed);
                 break;
+            }
+            Ok(Ok(line)) if meter.is_some() && line.starts_with("CONFIG ") => {
+                let (bits, next, inactive, ports): Selection = serde_json::from_str(&line[7..])?;
+                ensure!(next.starts_with(&sources), "Input slots changed");
+                let layout = initial_layout(
+                    project.layout()?,
+                    channels + next.iter().map(|(_, n)| usize::from(*n)).sum::<usize>(),
+                )?;
+                for (i, aux) in others.iter_mut().enumerate() {
+                    if inactive.contains(&sources[i].0)
+                        && let Some(mut input) = aux.take()
+                    {
+                        input.poll(&mut project, epoch, origin.load(Relaxed), start_frame, true)?;
+                    }
+                }
+                if format.bits != bits {
+                    for aux in others.iter_mut().flatten() {
+                        aux.change_precision(&project, bits)?;
+                    }
+                    project.change_precision(bits)?;
+                    format.bits = bits;
+                }
+                if sources != next {
+                    project.event("inputs", &serde_json::to_string(&next)?)?;
+                    project.event("layout", &layout)?;
+                    sources = next;
+                }
+                add_inputs(&mut others, &sources, &inactive, format, &layout)?;
+                project.event("inactive", &serde_json::to_string(&inactive)?)?;
+                project.event("midi.ports", &serde_json::to_string(&ports)?)?;
+                midi.select(ports);
+                report!("CONFIG {}", project.frame());
             }
             Ok(Ok(line)) if meter.is_some() && line.starts_with("EVENT ") => {
                 if let Some((kind, data)) = line[6..].split_once(' ') {
@@ -348,7 +398,7 @@ pub fn run(
                         }
                     }
                     if matches!(kind, "channel.set" | "gates.set") {
-                        for aux in &mut others {
+                        for aux in others.iter_mut().flatten() {
                             aux.configure(data)?;
                         }
                     }
@@ -381,7 +431,7 @@ pub fn run(
         }
     }
     drop(stream);
-    for aux in &mut others {
+    for aux in others.iter_mut().flatten() {
         aux.poll(&mut project, epoch, origin.load(Relaxed), start_frame, true)?;
     }
     midi.flush(&mut project, true)?;

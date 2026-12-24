@@ -223,6 +223,41 @@ impl Project {
         Ok(fs2::available_space(&self.path)?)
     }
 
+    pub fn change_precision(&mut self, bits: u8) -> Result<()> {
+        let mut cfg = settings(&self.path)?;
+        if bits == cfg.format.bits {
+            return Ok(());
+        }
+        cfg.format.bits = bits;
+        cfg.format.validate()?;
+        self.gates.write(&mut self.segment, &[], true)?;
+        let end = i64::try_from(self.frame())?;
+        let now = stamp();
+        let (next, path) = create_segment(&self.path, &now, 1, cfg.format)?;
+        let reader = fs::File::open(self.path.join(&path))?;
+        let count = std::mem::replace(&mut self.segment, next).finish()?;
+        let tx = self.db.transaction()?;
+        tx.execute(
+            "UPDATE segments SET frame_count=?1 WHERE id=?2",
+            params![i64::try_from(count)?, self.id],
+        )?;
+        tx.execute("UPDATE project SET bits=?1,frames=?2", params![bits, end])?;
+        tx.execute(
+            "INSERT INTO segments(started,device,path,start_frame) VALUES(?1,?2,?3,?4)",
+            params![now, cfg.device, path, end],
+        )?;
+        self.id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO events(segment,frame,kind,data) VALUES(?1,?2,'precision',?3)",
+            params![self.id, end, bits.to_string()],
+        )?;
+        tx.commit()?;
+        self.reader = reader;
+        self.prefix = Default::default();
+        self.start = end as u64;
+        Ok(())
+    }
+
     pub fn add_input(
         &self,
         slot: usize,

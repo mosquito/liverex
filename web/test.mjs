@@ -629,6 +629,92 @@ test(
         }
       }
     }
+    if (secondary.length) {
+      assert.ok((await request(c, 'devices.list')).result);
+      await request(c, 'recording.set', { device, bits: 24 });
+      const { projectId } = (await request(c, 'project.start')).result;
+      const config = async (secondary, bits, midi = []) => {
+        const reply = await request(c, 'recording.set', { projectId, device, bits, secondary, midi });
+        assert.ok(reply.result, JSON.stringify(reply.error));
+        assert.equal(reply.result.projectId, projectId);
+        assert.equal(reply.result.takes.length, 1);
+        assert.equal(reply.result.takes[0].end, null);
+        assert.equal(reply.result.recording.inputs.length, secondary.length + 1);
+        assert.deepEqual(reply.result.recording.midi, midi);
+        assert.equal(reply.result.recording.bits, bits);
+        return reply.result;
+      };
+      const wait = () => new Promise((r) => setTimeout(r, 450));
+      await request(c, 'take.start');
+      await request(c, 'channel.set', { index: 0, gate: -58 });
+      await wait();
+      const added = await config(secondary, 24, midi);
+      const index = added.banks[1].offset;
+      assert.equal(added.channels[index].gate, -100);
+      assert.equal(added.channels[0].gate, -58);
+      await request(c, 'channel.set', { index, gate: -77 });
+      await wait();
+      await config([], 24);
+      await wait();
+      assert.equal((await config(secondary, 24, midi)).channels[index].gate, -77);
+      await wait();
+      await config(secondary, 32, midi);
+      await wait();
+      await config([], 18);
+      await wait();
+      await request(c, 'take.stop');
+      const done = (await request(c, 'project.finish', { id: projectId })).result.archive.find(
+        (a) => a.id === projectId,
+      );
+      assert.equal(done.resumed, false);
+      assert.equal(done.bits, 32);
+      assert.equal(done.currentBits, 18);
+      assert.equal(done.takes.length, 1);
+      const plan = loadTimeline(join(root, projectId), false);
+      const [master, aux] = plan.plans;
+      assert.equal(master.segments.length, 3);
+      assert.equal(aux.segments.length, 3);
+      assert.equal(aux.segments[1].start_frame + aux.segments[1].frame_count, aux.segments[2].start_frame);
+      const mixed = await request(c, 'export.start', {
+        id: projectId,
+        format: 'STEMS',
+        target: 'disk',
+        codec: 'WAV',
+        raw: false,
+      });
+      assert.ok(mixed.result, JSON.stringify(mixed.error));
+      let exported;
+      do {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        exported = (await request(c, 'state.get')).result.job;
+      } while (exported.status === 'Running');
+      assert.equal(exported.status, 'Completed', exported.error);
+      for (const file of readdirSync(exported.path).filter((f) => f.endsWith('.wav'))) {
+        const info = JSON.parse(
+          execFileSync('ffprobe', [
+            '-v',
+            'error',
+            '-show_entries',
+            'stream=duration_ts,codec_name',
+            '-of',
+            'json',
+            join(exported.path, file),
+          ]),
+        );
+        assert.equal(info.streams[0].duration_ts, plan.length);
+        assert.equal(info.streams[0].codec_name, 'pcm_f32le');
+      }
+      assert.equal(aux.blocks[0].path, null);
+      assert.equal(aux.blocks.at(-1).path, null);
+      assert.ok(aux.blocks.some((b) => b.path && b.armed[0]));
+      assert.equal(master.length, aux.length);
+      t.diagnostic('Live settings: ' + plan.length + ' frames in one take');
+      const resume = (await request(c, 'project.resume', { id: projectId })).result;
+      assert.equal(resume.recording.inputs.length, 1);
+      assert.equal(resume.recording.bits, 18);
+      assert.equal(resume.channels[index].gate, -77);
+      assert.ok((await request(c, 'project.finish', { id: projectId })).result);
+    }
     if (process.platform !== 'win32') {
       assert.ok((await request(c, 'project.resume', project)).result.projectId);
       assert.ok((await request(c, 'take.start')).result);

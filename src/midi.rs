@@ -24,6 +24,7 @@ pub fn list() {
 
 pub struct Inputs {
     rx: mpsc::Receiver<(u64, String, Vec<u8>)>,
+    selection: mpsc::Sender<Vec<String>>,
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
     last: Instant,
@@ -37,9 +38,19 @@ impl Inputs {
         let done = stop.clone();
         let overflow = Arc::new(AtomicBool::new(false));
         let lost = overflow.clone();
+        let (selection, updates) = mpsc::channel::<Vec<String>>();
         let worker = thread::spawn(move || {
+            let mut ids = ids;
             let mut active = std::collections::HashMap::new();
-            while !done.load(Relaxed) && !ids.is_empty() {
+            while !done.load(Relaxed) {
+                if let Some(next) = updates.try_iter().last() {
+                    ids = next;
+                    active.retain(|id, _| ids.contains(id));
+                }
+                if ids.is_empty() {
+                    thread::park();
+                    continue;
+                }
                 for id in &ids {
                     let Ok(input) = MidiInput::new("LiveRex") else {
                         continue;
@@ -79,9 +90,18 @@ impl Inputs {
         Self {
             rx,
             stop,
+            selection,
             worker: Some(worker),
             last: Instant::now(),
             overflow,
+        }
+    }
+
+    pub fn select(&self, ids: Vec<String>) {
+        if let Some(worker) = &self.worker
+            && self.selection.send(ids).is_ok()
+        {
+            worker.thread().unpark();
         }
     }
 

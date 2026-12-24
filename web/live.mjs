@@ -40,17 +40,19 @@ const exe = join(
   '../target/release/liverex' + (process.platform === 'win32' ? '.exe' : ''),
 );
 mkdirSync(root, { recursive: true });
-const inputs = execFileSync(exe, ['inputs'], { encoding: 'utf8' })
-  .split(/\r?\n/)
-  .filter(Boolean)
-  .map((s) => JSON.parse(s));
-for (const [i, d] of inputs.entries()) {
-  if (inputs.some((other, j) => i !== j && other.name === d.name)) d.name += ' ' + (i + 1);
+const parseList = (text) =>
+  text
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((s) => JSON.parse(s));
+function audioInputs(text) {
+  const list = parseList(text);
+  for (const [i, d] of list.entries())
+    if (list.some((other, j) => i !== j && other.name === d.name)) d.name += ' ' + (i + 1);
+  return list;
 }
-const midiPorts = execFileSync(exe, ['midi'], { encoding: 'utf8' })
-  .split(/\r?\n/)
-  .filter(Boolean)
-  .map((s) => JSON.parse(s));
+let inputs = audioInputs(execFileSync(exe, ['inputs'], { encoding: 'utf8' }));
+let midiPorts = parseList(execFileSync(exe, ['midi'], { encoding: 'utf8' }));
 let midi = [],
   offline = [];
 let extra = [],
@@ -138,12 +140,26 @@ function readProject(id) {
       throw new Error('Invalid segment path');
     const takes = db.prepare('SELECT start_frame AS start,end_frame AS end FROM takes ORDER BY id').all();
     const ms = (frames) => Math.round((frames * 1000) / p.rate);
-    let savedTempo,
+    let inactive = [],
+      maxBits = p.bits,
+      rotations = 0,
+      savedTempo,
       secondary = [];
     let ports = [],
       channels = defaults(p.channels),
       markers = [];
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").get()) {
+      inactive = JSON.parse(
+        db.prepare("SELECT data FROM events WHERE kind='inactive' ORDER BY id DESC LIMIT 1").get()?.data ??
+          '[]',
+      );
+      const precision = db
+        .prepare(
+          "SELECT max(CAST(data AS INTEGER)) AS bits,sum(kind='precision') AS rotations FROM events WHERE kind IN ('capture.start','precision')",
+        )
+        .get();
+      maxBits = Math.max(p.bits, precision.bits);
+      rotations = precision.rotations ?? 0;
       secondary = JSON.parse(
         db.prepare("SELECT data FROM events WHERE kind='inputs' ORDER BY id DESC LIMIT 1").get()?.data ??
           '[]',
@@ -175,6 +191,7 @@ function readProject(id) {
     const list = banks(device ?? { id: p.device, name: p.device, count: p.channels }, secondary);
     return {
       secondary,
+      inactive,
       banks: list,
       savedTempo,
       midi: ports,
@@ -183,11 +200,12 @@ function readProject(id) {
       id,
       device: p.device,
       inputs: list.map((d) => d.name),
-      bits: p.bits,
+      bits: maxBits,
+      currentBits: p.bits,
       rate: p.rate,
       maxFile: Math.max(...sizes),
       periods,
-      resumed: periods.filter((s) => s.device === p.device).length > 1,
+      resumed: periods.filter((s) => s.device === p.device).length > 1 + rotations,
       duration: ms(p.frames),
       reason: p.error,
       incomplete: p.status !== 'finished',
@@ -240,7 +258,9 @@ function snapshot() {
     banks: banks(source, extra),
     projectId: current?.id ?? null,
     recording: {
-      inputs: banks(source, extra).map((d) => d.name),
+      inputs: banks(source, extra)
+        .filter((d) => !current?.inactive.includes(d.id))
+        .map((d) => d.name),
       clock: source?.name,
       bits,
       midi,
@@ -285,6 +305,7 @@ function start(project) {
       ...process.env,
       LIVEREX_METERS: '1',
       LIVEREX_METRO: JSON.stringify({ ...(project?.savedTempo ?? tempo), click: false }),
+      LIVEREX_INACTIVE: JSON.stringify(project?.inactive ?? []),
       LIVEREX_INPUTS: JSON.stringify(project?.secondary ?? extra),
       LIVEREX_SAMPLES: samples,
       LIVEREX_MIDI: JSON.stringify(midi),
@@ -353,7 +374,7 @@ function start(project) {
       source = inputs.find((d) => d.id === current.device);
       extra = current.secondary;
       levels = Buffer.alloc(current.channels.length);
-      bits = current.bits;
+      bits = current.currentBits;
       if (current.savedTempo) tempo = { ...current.savedTempo, click: false };
       logEvent((current.resumed ? 'Resumed ' : 'Started ') + value);
       current.baseSize = current.size;
@@ -370,6 +391,7 @@ function start(project) {
   child.once('close', (code) => {
     const finished = code === 0 && (stopping || pending?.event === 'finish');
     const id = current?.id;
+    if (current) extra = extra.filter(([id]) => !current.inactive.includes(id));
     child = current = null;
     scan();
     tempo.click = false;
@@ -566,8 +588,24 @@ async function handle(method, p) {
       }
       return;
     }
+    case 'devices.list': {
+      const [audio, ports] = await Promise.all(
+        ['inputs', 'midi'].map((cmd) => execute(exe, [cmd], { timeout: 5000 })),
+      );
+      const found = audioInputs(audio.stdout);
+      const connected = parseList(ports.stdout);
+      for (const bank of current?.banks ?? []) if (!found.some((d) => d.id === bank.id)) found.push(bank);
+      for (const port of midiPorts)
+        if (midi.includes(port.id) && !connected.some((d) => d.id === port.id)) connected.push(port);
+      inputs = found;
+      midiPorts = connected;
+      if (!child) {
+        source = inputs.find((d) => d.id === source?.id) ?? inputs[0];
+        extra = extra.filter(([id]) => id !== source?.id && inputs.some((d) => d.id === id));
+      }
+      return;
+    }
     case 'recording.set': {
-      check(!child, 'Finish the active project first');
       const device = inputs.find((d) => d.id === p.device);
       check(device && Number.isInteger(p.bits) && (p.bits === 32 || (p.bits >= 16 && p.bits <= 24)));
       const ports = p.midi ?? [];
@@ -583,7 +621,34 @@ async function handle(method, p) {
           new Set(more).size === more.length &&
           more.every((id) => inputs.some((d) => d.id === id)),
       );
-      extra = more.map((id) => [id, inputs.find((d) => d.id === id).count]);
+      const selected = more.map((id) => [id, inputs.find((d) => d.id === id).count]);
+      if (current) {
+        check(p.projectId === current.id, 'Reload the active project');
+        check(device.id === source.id, 'The clock source is fixed during capture');
+        const all = [...extra, ...selected.filter(([id]) => !extra.some(([old]) => old === id))];
+        const inactive = all.map(([id]) => id).filter((id) => !more.includes(id));
+        const activeProject = current;
+        child.stdin.write('CONFIG ' + JSON.stringify([p.bits, all, inactive, ports]) + '\n');
+        await acknowledge('CONFIG');
+        check(current === activeProject, 'Capture ended');
+        extra = all;
+        current.secondary = all;
+        current.inactive = inactive;
+        current.banks = banks(source, all);
+        const count = current.banks.reduce((sum, d) => sum + d.count, 0);
+        current.channels.push(...defaults(count - current.channels.length));
+        const previous = levels;
+        levels = Buffer.alloc(count);
+        previous.copy(levels);
+        absent = absent.filter((name) =>
+          current.banks.some((d) => d.name === name && !inactive.includes(d.id)),
+        );
+        offline = offline.filter((id) => ports.includes(id));
+        logEvent('Recording settings updated');
+      } else {
+        check(!p.projectId, 'Capture ended');
+        extra = selected;
+      }
       midi = ports;
       source = device;
       bits = p.bits;
@@ -654,9 +719,7 @@ setInterval(() => {
   if (!current) return;
 
   try {
-    current.size = extra.length
-      ? readProject(current.id).size
-      : current.baseSize + statSync(join(root, current.id, current.periods.at(-1).path)).size / 1e9;
+    current.size = readProject(current.id).size;
     const storage = disk();
     const elapsed = current.duration - current.baseMs;
     if (elapsed > 5000 && current.size > current.baseSize)

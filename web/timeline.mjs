@@ -10,12 +10,6 @@ export function loadTimeline(dir, raw) {
     const project = db.prepare("SELECT * FROM project WHERE status='finished'").get();
     if (!project) throw new Error('Finish the project before export');
     const segments = db.prepare('SELECT * FROM segments ORDER BY id').all();
-    // A resampler can flush past the clock boundary. Keep the next period independent.
-    let end = 0;
-    for (const segment of segments) {
-      if (segment.device === project.device) end = segment.start_frame + segment.frame_count;
-      else segment.frame_count = Math.max(0, Math.min(segment.frame_count, end - segment.start_frame));
-    }
     const takes = db.prepare('SELECT start_frame AS start,end_frame AS end FROM takes ORDER BY id').all();
     const events = db.prepare("SELECT 1 FROM sqlite_master WHERE name='events'").get()
       ? db
@@ -23,6 +17,17 @@ export function loadTimeline(dir, raw) {
           .all()
           .map((e) => ({ ...e, data: JSON.parse(e.data) }))
       : [];
+    for (const e of events)
+      if (e.kind === 'capture.start' || e.kind === 'precision') project.bits = Math.max(project.bits, e.data);
+    // A precision change splits files without a break in capture.
+    const rotations = new Set(events.filter((e) => e.kind === 'precision').map((e) => e.segment));
+    let end = project.frames;
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const segment = segments[i];
+      if (segment.device === project.device) {
+        if (!rotations.has(segment.id)) end = segment.start_frame;
+      } else segment.frame_count = Math.max(0, Math.min(segment.frame_count, end - segment.start_frame));
+    }
     const extra = events.findLast((e) => e.kind === 'inputs')?.data ?? [];
     let offset = 0;
     const plans = [[project.device, project.channels], ...extra].map(([device, channels]) => {
@@ -63,6 +68,7 @@ export function timeline(project, raw) {
   const changes = [];
   for (const e of events) {
     if (['channel.set', 'channel.arm', 'channel.label', 'layout', 'gates.set'].includes(e.kind)) {
+      if (!e.data.length) continue;
       layout = e.data;
       if (e.kind === 'channel.arm' || e.kind === 'channel.set') changes.push(e);
     }

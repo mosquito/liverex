@@ -93,6 +93,7 @@ struct Link {
     file: Option<(i64, Segment)>,
     offset: Option<f64>,
     trim: usize,
+    written: u64,
 }
 pub struct Secondary {
     id: String,
@@ -157,7 +158,23 @@ impl Secondary {
             file: None,
             offset: None,
             trim: 0,
+            written: 0,
         })
+    }
+
+    pub fn change_precision(&mut self, project: &Project, bits: u8) -> Result<()> {
+        if self.format.bits != bits {
+            if let Some(link) = &mut self.link
+                && let Some((id, mut file)) = link.file.take()
+            {
+                self.gates.write(&mut file, &[], true)?;
+                let frames = file.finish()?;
+                project.close_input(id, frames)?;
+                link.written += frames;
+            }
+            self.format.bits = bits;
+        }
+        Ok(())
     }
 
     pub fn configure(&mut self, data: &str) -> Result<()> {
@@ -213,7 +230,7 @@ impl Secondary {
                         self.slot,
                         &self.id,
                         self.format,
-                        start + initial.max(0.).round() as u64,
+                        start + initial.max(0.).round() as u64 + link.written,
                     )?);
                 }
                 let (_, file) = link.file.as_mut().unwrap();
