@@ -60,3 +60,45 @@ The recorder writes the queued frames and marks the project incomplete.
 Check disk space manually. Use `finish` before you close the terminal.
 A forced exit or disk error can leave the project open. Resume accepts
 only projects that closed successfully.
+
+## Browser control
+
+Install Node.js 24 or later. Build the release binary first. From the
+repository root, run these commands.
+
+```sh
+npm --prefix web ci
+npm --prefix web run live
+```
+
+Open http://127.0.0.1:8790. Check the input and precision in Settings.
+Select **New project** to start continuous capture. Use **Audio** for
+the meters. Hold Stop to end a take. The lock applies to all clients.
+To end capture, unlock Stop, end the take and hold **Finish** in Projects.
+Select an archived project and hold **Resume** to add a segment.
+
+The server reads the input list at startup. It uses the repository
+`recordings` directory by default. Set `RECORDINGS` to change this path.
+Keep the server running during capture. You can close all browser tabs.
+Use the local address. The server has no user authentication.
+
+Run `npm --prefix web start` for the separate demo at http://127.0.0.1:8787.
+Run `npm --prefix web test` for the web tests. Set `LIVEREX_TEST_INPUT`
+to an exact device ID to include a short capture in a temporary directory.
+
+### WebSocket
+
+Connect to `/ws` from the same origin. Send JSON-RPC 2.0 requests with
+named parameters. Use `state.get` after each connection. A command returns
+a state snapshot or an error. Other clients receive `state.changed`.
+The server sends disk and time updates as `storage.changed`.
+
+| Method | Parameters |
+| --- | --- |
+| `state.get`, `project.start`, `take.start`, `take.stop` | None |
+| `recording.set` | `device` (input ID), `bits` |
+| `project.finish`, `project.resume` | `id` (project directory name) |
+| `stop.lock` | `locked` (boolean) |
+
+Each binary message contains one peak byte per channel in input order.
+Zero means silence. Values 1 through 255 map to −100 through 0 dBFS.

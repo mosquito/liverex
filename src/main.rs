@@ -20,6 +20,27 @@ fn main() -> Result<()> {
     let host = cpal::default_host();
     let args: Vec<_> = std::env::args().skip(1).collect();
     let (path, id, bits, saved) = match args.as_slice() {
+        [cmd] if cmd == "inputs" => {
+            for device in host.input_devices()? {
+                if let (Ok(id), Ok(name), Ok(input)) = (
+                    device.id(),
+                    device.description(),
+                    device.default_input_config(),
+                ) && matches!(
+                    input.sample_format(),
+                    cpal::SampleFormat::F32
+                        | cpal::SampleFormat::I16
+                        | cpal::SampleFormat::I24
+                        | cpal::SampleFormat::I32
+                ) {
+                    report!(
+                        "{}",
+                        serde_json::json!({"id":id.to_string(),"name":name.name(),"count":input.channels(),"rate":input.sample_rate()})
+                    );
+                }
+            }
+            return Ok(());
+        }
         [cmd] if cmd == "list" => {
             for device in host.input_devices()? {
                 match (device.id(), device.description()) {

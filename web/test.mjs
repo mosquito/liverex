@@ -398,3 +398,79 @@ test('average tap intervals and reset after a pause', () => {
   assert.equal(taps.length, 9);
   assert.equal(tapTempo(taps, 9000), 120);
 });
+
+test(
+  'live capture continues without clients and enforces the STOP lock',
+  {
+    skip: !process.env.LIVEREX_TEST_INPUT,
+    timeout: 20000,
+  },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'liverex-live-'));
+    const server = spawn(process.execPath, ['live.mjs'], {
+      env: { ...process.env, RECORDINGS: root, HOST: '127.0.0.1', PORT: '0' },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const clients = [];
+    t.after(async () => {
+      for (const c of clients) c.terminate();
+      if (server.exitCode === null) {
+        server.kill();
+        await once(server, 'exit');
+      }
+      rmSync(root, { recursive: true, force: true });
+    });
+    const origin = String((await once(server.stdout, 'data'))[0]).trim();
+    async function connect() {
+      const socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws', { origin });
+      clients.push(socket);
+      await once(socket, 'open');
+      return socket;
+    }
+    let id = 0;
+    async function request(socket, method, params) {
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }));
+      for (;;) {
+        const [data, binary] = await once(socket, 'message');
+        if (!binary && JSON.parse(data).id === id) return JSON.parse(data);
+      }
+    }
+    const a = await connect(),
+      b = await connect();
+    const device = process.env.LIVEREX_TEST_INPUT;
+    const settings = await request(a, 'recording.set', { device, bits: 24 });
+    assert.equal(settings.result.recording.bits, 24);
+    const start = await request(a, 'project.start');
+    const project = { id: start.result.projectId };
+    assert.ok(project.id);
+    assert.ok((await request(b, 'take.start')).result);
+    await request(a, 'stop.lock', { locked: true });
+    assert.ok((await request(b, 'take.stop')).error);
+    assert.ok((await request(b, 'project.finish', project)).error);
+    a.close();
+    b.close();
+    await Promise.all([once(a, 'close'), once(b, 'close')]);
+    const c = await connect();
+    const state = (await request(c, 'state.get')).result;
+    assert.equal(state.projectId, project.id);
+    assert.equal(state.stopLocked, true);
+    assert.equal(state.takes[0].end, null);
+    for (;;) {
+      const [frame, binary] = await once(c, 'message');
+      if (binary) {
+        assert.equal(frame.length, state.recording.count);
+        break;
+      }
+    }
+    await request(c, 'stop.lock', { locked: false });
+    assert.ok((await request(c, 'take.stop')).result.takes[0].end > 0);
+    const archive = (await request(c, 'project.finish', project)).result.archive;
+    assert.equal(archive[0].periods.length, 1);
+    assert.ok((await request(c, 'project.resume', project)).result);
+    assert.ok((await request(c, 'project.resume', project)).error);
+    const finished = (await request(c, 'project.finish', project)).result.archive[0];
+    assert.equal(finished.periods.length, 2);
+    assert.deepEqual(finished.takes, archive[0].takes);
+    assert.ok(finished.duration > archive[0].duration);
+  },
+);

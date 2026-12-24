@@ -2,7 +2,8 @@
   "private": true,
   "scripts": {
     "start": "node mock.mjs",
-    "test": "node --test test.mjs"
+    "test": "node --test test.mjs",
+    "live": "node live.mjs"
   },
   "dependencies": {
     "ws": "^8.23.4"

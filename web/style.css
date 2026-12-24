@@ -958,6 +958,7 @@ dialog::backdrop {
 .mixer [hidden] {
   display: none;
 }
+#recording > #formatSettings,
 #recording > #audioSettings,
 #recording > #midiSettings {
   display: grid;
@@ -1795,4 +1796,27 @@ progress {
     order: 1;
     flex-basis: 100%;
   }
+}
+
+.recorder main {
+  grid-template-columns: minmax(0, 1fr);
+}
+.recorder aside,
+.recorder nav [value='midi'],
+.recorder #mark,
+.recorder #usb,
+.recorder .arm,
+.recorder .gate {
+  display: none;
+}
+.recorder .channel:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.recorder .badge {
+  color: var(--mint);
+}
+.recorder #inputHint {
+  color: var(--soft);
+  line-height: 1.5;
 }

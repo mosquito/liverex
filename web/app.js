@@ -60,6 +60,17 @@ function connect() {
   socket.onmessage = ({ data }) => {
     if (typeof data !== 'string') return meters(new Uint8Array(data));
     const msg = JSON.parse(data);
+    if (msg.method === 'storage.changed') {
+      if (state?.projectId) {
+        const low = state.storage.disk < 5;
+        Object.assign(state, msg.params);
+        const nowLow = state.storage.disk < 5;
+        if (low !== nowLow) rpc('state.get');
+        received = performance.now();
+        drawStorage(state.ms);
+      }
+      return;
+    }
     if (msg.error) {
       finishAuto();
       $('usbPicker').close();
@@ -67,7 +78,15 @@ function connect() {
     }
     const next = msg.result ?? msg.params;
     if (!next?.channels) return;
-    const { inputs, bits } = next.recording;
+    const { inputs, bits, rate } = next.recording;
+    if (next.live && !state) {
+      document.body.classList.add('recorder');
+      document.querySelector('.badge').textContent = 'LIVE';
+      $('deviceFilter').replaceChildren(
+        new Option('All devices', ''),
+        ...next.devices.map((d) => new Option(d.name, d.name)),
+      );
+    }
     if (state && next.projectId !== state.projectId) {
       finishAuto();
       taps.length = 0;
@@ -80,9 +99,12 @@ function connect() {
     }
     const sourcesChanged =
       !state ||
+      state.channels.length !== next.channels.length ||
       state.offline.join() !== next.offline.join() ||
       inputs.join() !== state.recording.inputs.join();
-    $('rate').textContent = '48 kHz / ' + (bits === 32 ? '32-bit float' : bits + ' bit');
+    $('rate').textContent =
+      (rate ? rate / 1000 + ' kHz / ' : next.live ? '' : '48 kHz / ') +
+      (bits === 32 ? '32-bit float' : bits + ' bit');
     if (sourcesChanged) {
       const current = $('device').value;
       $('device').replaceChildren(
@@ -109,6 +131,14 @@ function connect() {
       state.projectId !== next.projectId ||
       JSON.stringify(state.recording) !== JSON.stringify(next.recording);
     state = next;
+    if (next.live) {
+      document.querySelector('nav [value=audio]').disabled = !next.projectId;
+      if (!next.projectId && !$('strips').hidden) selectView('projects');
+      if (changed || !next.projectId) {
+        strips = [];
+        $('strips').replaceChildren();
+      }
+    }
     if (settingsChanged && $('recording')) recordingSettings();
     if (midiChanged) drawMidi();
     if (changed) {
@@ -129,7 +159,8 @@ function connect() {
           : state.overruns
             ? 'Frames lost'
             : '');
-    $('status').textContent = warning || (state.projectId ? 'Demo capture' : 'Idle');
+    $('status').textContent =
+      warning || (state.projectId ? (state.live ? 'Capturing' : 'Demo capture') : 'Idle');
     $('status').classList.toggle('warn', !!warning);
     if ($('panel').open && $('health')) health();
     if ($('usbPicker').open) refreshDrive();
@@ -202,7 +233,9 @@ function position(depth) {
 }
 function layout(anchor) {
   if (!state || $('strips').hidden) return;
-  const { count, offset } = devices.find((d) => d.name === $('device').value);
+  const { count, offset } = state.live
+    ? { count: state.channels.length, offset: 0 }
+    : devices.find((d) => d.name === $('device').value);
   const available = $('strips').clientWidth;
 
   const banks = [0];
@@ -255,6 +288,7 @@ function layout(anchor) {
     const gate = el.querySelector('.gate');
     gate.onclick = () => settings(index);
     channel.onclick = () => pick(index);
+    if (state.live) channel.disabled = true;
     $('strips').append(el);
     strips.push({
       index,
@@ -435,7 +469,7 @@ function render() {
     s.channel.querySelector('path').setAttribute('d', instruments[preset]);
     s.channel.style.setProperty('--accent', color(preset));
     s.channel.querySelector('b').textContent = name;
-    s.channel.title = 'Edit icon and name for ' + name;
+    s.channel.title = state.live ? name : 'Edit icon and name for ' + name;
     s.arm.setAttribute('aria-label', 'Hold to toggle REC for ' + name);
     s.arm.setAttribute('aria-pressed', state.channels[s.index].arm);
     s.gate.disabled =
@@ -452,6 +486,7 @@ function render() {
   $('lock').title = state.stopLocked ? 'Hold to unlock Stop' : 'Hold to lock Stop';
   $('take').textContent = active ? 'TAKE ' + pad(state.takes.length) : state.projectId ? 'SESSION' : 'IDLE';
   $('take').classList.toggle('live', active);
+  if (state.live) return;
   $('bpm').textContent = state.bpm;
   $('beats').innerHTML = Array.from({ length: parseInt(state.metro.signature) }, (_, i) =>
     state.metro.accents.includes(i) ? '<i class="accent"></i>' : '<i></i>',
@@ -657,6 +692,11 @@ function drawMidi() {
       .join('') || '<p>No MIDI inputs selected. Tap Sources to select a port.</p>';
 }
 const sizeLabel = (size) => (size < 0.1 ? Math.ceil(size * 1000) + ' MB' : size.toFixed(1) + ' GB');
+function escapeText(value) {
+  const span = document.createElement('span');
+  span.textContent = value;
+  return span.innerHTML;
+}
 const projectLabel = (id) => id.replace('_', ' · ').replace(/-(\d\d)-(\d\d)$/, ':$1:$2');
 let selectedProject;
 for (const device of devices) $('deviceFilter').add(new Option(device.name, device.name));
@@ -679,8 +719,10 @@ $('cancelJob').onclick = () => rpc('export.cancel', { start: state.job.start });
 
 function drawStorage(ms) {
   const { storage, recording, projectId, used } = state;
-  const rate = gigabytesPerHour(recording);
-  const added = (rate * (ms - state.ms)) / 3600000;
+  const rate = state.live
+    ? storage.gbPerHour || (recording.rate * recording.count * (recording.bits === 32 ? 4 : 3) * 3600) / 1e9
+    : gigabytesPerHour(recording);
+  const added = state.live ? 0 : (rate * (ms - state.ms)) / 3600000;
   const free = Math.max(0, storage.disk - added);
   $('disk').textContent = sizeLabel(free) + ' free';
   $('disk').setAttribute('aria-label', 'Open projects · ' + sizeLabel(free) + ' free');
@@ -688,17 +730,20 @@ function drawStorage(ms) {
   $('diskUse').max = storage.total;
   $('diskUse').value = storage.total - free;
   const hours = free / rate;
-  $('remaining').textContent =
-    '≈ ' +
-    Math.floor(hours) +
-    ' h ' +
-    Math.floor((hours % 1) * 60) +
-    ' min left · ' +
-    storage.total +
-    ' GB total';
+  $('remaining').textContent = !rate
+    ? 'No input available'
+    : (state.live && !storage.gbPerHour ? 'At PCM size · ' : '≈ ') +
+      Math.floor(hours) +
+      ' h ' +
+      Math.floor((hours % 1) * 60) +
+      ' min left · ' +
+      storage.total +
+      ' GB total';
   $('liveStats').textContent = projectId
     ? time(ms) + ' · ' + sizeLabel(used + added)
-    : 'Start a new session to capture inputs.';
+    : state.live
+      ? 'New project starts continuous recording, including the time between takes.'
+      : 'Start a new session to capture inputs.';
 }
 function drawProjects() {
   const { projectId, archive, recording, job } = state;
@@ -716,11 +761,14 @@ function drawProjects() {
     ? 'Idle'
     : state.periods.length > 1
       ? 'Resumed · ' + projectLabel(state.periods.at(-1).timestamp)
-      : 'Simulated capture';
+      : state.live
+        ? 'Continuous capture'
+        : 'Simulated capture';
   $('currentId').textContent = projectId ? projectLabel(projectId) : 'No active project';
   $('currentInputs').textContent = recording.inputs.join(' + ') + ' · Clock ' + recording.clock;
+  if (!recording.inputs.length) $('currentInputs').textContent = 'No input available';
   $('newProject').hidden = !!projectId;
-  $('newProject').disabled = state.storage.disk <= 0;
+  $('newProject').disabled = !recording.inputs.length || state.storage.disk <= 0;
   $('monitor').hidden = $('finish').hidden = !projectId;
   $('finish').disabled = state.stopLocked || state.takes.at(-1)?.end === null;
   $('finish').textContent = state.stopLocked
@@ -755,13 +803,13 @@ function drawProjects() {
       (p) => !$('deviceFilter').value || p.inputs.includes($('deviceFilter').value),
     );
     $('projectList').innerHTML =
-      '<h3>Completed · ' +
+      (state.live ? '<h3>Archive · ' : '<h3>Completed · ') +
       projects.length +
       '</h3>' +
       projects
         .map(
           (p) => `
-      <button value="${p.id}"><span><strong>${projectLabel(p.id)}</strong><small>${p.inputs.join(' + ')}${p.periods.length > 1 ? ' · Resumed' : ''}</small></span>
+      <button value="${p.id}"><span><strong>${projectLabel(p.id)}</strong><small>${escapeText(p.inputs.join(' + '))}${p.incomplete ? ' · Incomplete' : p.periods.length > 1 ? ' · Resumed' : ''}</small></span>
       <span>${time(p.duration)}<small>${sizeLabel(p.size)}</small></span>${icon('right')}</button>`,
         )
         .join('');
@@ -769,7 +817,16 @@ function drawProjects() {
       button.onclick = () => openProject(button.value);
     return;
   }
-  $('projectDetail').innerHTML = `
+  $('projectDetail').innerHTML = state.live
+    ? `
+    <h2>${projectLabel(project.id)}</h2>
+    <p>${escapeText(project.inputs[0])} · ${project.rate / 1000} kHz · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
+    <button id="resumeProject"></button><p id="resumeHint"></p>
+    <h3>Recording periods · ${project.periods.length}</h3>
+    ${project.periods.map((p) => `<div class="period"><code>${escapeText(p.path)}</code></div>`).join('')}
+    <h3>Takes · ${project.takes.length}</h3>
+    ${project.takes.map((t, i) => `<div class="row">Take ${pad(i + 1)}<time>${time(t.start)} – ${t.end === null ? 'Interrupted' : time(t.end)}</time></div>`).join('')}`
+    : `
     <h2>${projectLabel(project.id)}</h2>
     <p>${project.inputs.join(' + ')} · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
     <details class="period"><summary>Saved settings</summary>
@@ -822,7 +879,11 @@ function drawProjects() {
         : state.storage.disk <= 0
           ? 'Not enough free space.'
           : '';
-  const missing = project.recording.inputs.filter((name) => state.offline.includes(name));
+  const missing = state.live
+    ? project.available
+      ? []
+      : project.inputs
+    : project.recording.inputs.filter((name) => state.offline.includes(name));
   resume.disabled = !!blocked || missing.length > 0;
   resume.textContent = projectId ? blocked : 'Hold to resume';
   $('resumeHint').hidden = !!projectId;
@@ -832,7 +893,7 @@ function drawProjects() {
     'Continue at ' +
       time(project.duration) +
       ' with ' +
-      project.recording.inputs.join(' + ') +
+      project.inputs.join(' + ') +
       ' and the saved project settings.';
   resume.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
   bindHold(
@@ -840,6 +901,7 @@ function drawProjects() {
     () => state.projectId,
     () => rpc('project.resume', { id: project.id }),
   );
+  if (state.live) return;
   $('exportProject').disabled = $('copyProject').disabled = running || project.incomplete;
   $('exportProject').onclick = () => exportDialog(project, false);
   $('copyProject').onclick = () => exportDialog(project, true);
@@ -1035,18 +1097,20 @@ function editClock() {
 }
 function recordingSettings() {
   const { inputs, clock, bits, midi } = state.recording;
+  const sourcesList = state.live ? state.devices : devices;
   $('settingsView').innerHTML = `
     <div id="recording">
       <div id="audioSettings">
       <strong>Audio interfaces</strong>
-      <div class="options" id="sources">${devices
+      <div class="options" id="sources">${sourcesList
         .map(
           (d) => `
-        <button value="${d.name}" aria-pressed="${inputs.includes(d.name)}">${d.name}<span>${d.count} inputs</span></button>`,
+        <button aria-pressed="${inputs.includes(d.name)}">${escapeText(d.name)}<span>${d.count} input${d.count === 1 ? '' : 's'}${d.rate ? ' · ' + d.rate / 1000 + ' kHz' : ''}</span></button>`,
         )
         .join('')}
       </div>
       <label for="clock">Clock Source <select id="clock"></select></label>
+      ${state.live ? '<p id="inputHint"></p></div><div id="formatSettings">' : ''}
       <strong>Sample format</strong>
       <div class="options" id="formats">
         <button value="32">32-bit float</button><button value="24">24-bit PCM</button>
@@ -1059,7 +1123,10 @@ function recordingSettings() {
       </div>
       <div id="loss" role="status"></div>
       </div>
-      <div id="midiSettings">
+      ${
+        state.live
+          ? ''
+          : `<div id="midiSettings">
         <strong>MIDI input ports</strong>
         <div id="ports">${midiPorts
           .map(
@@ -1077,14 +1144,21 @@ function recordingSettings() {
         </div>
       </div>
       <details><summary>Demo connection · 48 kHz</summary>
-      <p>Simulated inputs. No audio is recorded. WebSocket · JSON-RPC 2.0 · 26 bytes per frame · 30 Hz · −100 to 0 dBFS.</p></details>
+      <p>Simulated inputs. No audio is recorded. WebSocket · JSON-RPC 2.0 · 26 bytes per frame · 30 Hz · −100 to 0 dBFS.</p></details>`
+      }
     </div>`;
-  $('editClock').onclick = editClock;
+  if (state.live) {
+    $('inputHint').textContent = state.projectId
+      ? 'Finish the project to change the input or sample format.'
+      : 'Select one input. Its clock sets the recording rate. Resume uses the saved project settings.';
+    $('saveSettings').disabled = !!state.projectId || !sourcesList.length;
+  } else $('editClock').onclick = editClock;
   drawClock();
-  const ports = [...$('ports').children];
+  const ports = state.live ? [] : [...$('ports').children];
   for (const b of ports)
     b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
   const sources = [...$('sources').children];
+  for (const [i, b] of sources.entries()) b.value = sourcesList[i].name;
   const selected = (buttons = sources) =>
     buttons.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.value);
   function updateClock(preferred) {
@@ -1096,6 +1170,7 @@ function recordingSettings() {
   }
   for (const b of sources)
     b.onclick = () => {
+      if (state.live) for (const other of sources) other.setAttribute('aria-pressed', 'false');
       b.setAttribute('aria-pressed', !selected().includes(b.value));
       updateClock($('clock').value);
     };
@@ -1110,10 +1185,11 @@ function recordingSettings() {
     $('more').disabled = floating || n === 24;
     $('precision').value = floating ? 'No PCM rounding' : n === 24 ? 'Full 24 bits' : n + ' effective bits';
     $('loss').innerHTML = floating
-      ? '<b>No fixed PCM step</b>The step gets smaller for quieter samples. Float cannot restore audio lost at the input or removed by Input Gate.'
+      ? '<b>No fixed PCM step</b>The step gets smaller for quieter samples. Float cannot restore audio lost at the input.'
       : '<b>' +
         zeroLevel(n) +
-        ' dBFS</b>Individual samples below this level round to zero without dither. Input Gate can remove louder signals.';
+        ' dBFS</b>Individual samples below this level round to zero without dither.' +
+        (state.live ? '' : ' Input Gate can remove louder signals.');
   }
   for (const b of $('formats').children)
     b.onclick = () => {
@@ -1130,7 +1206,17 @@ function recordingSettings() {
     preview();
   };
   preview();
+  if (state.live && state.projectId)
+    for (const control of $('recording').querySelectorAll('button, input, select')) control.disabled = true;
   $('saveSettings').onclick = () => {
+    if (state.live) {
+      rpc('recording.set', {
+        device: sourcesList.find((d) => selected().includes(d.name)).id,
+        bits: floating ? 32 : +depth.value,
+      });
+      selectView('projects');
+      return;
+    }
     rpc('recording.set', {
       inputs: selected(),
       midi: selected(ports),
@@ -1410,7 +1496,7 @@ setInterval(() => {
       (100 * (state.serverTime + performance.now() - received - state.job.start)) / state.job.length,
     );
   $('timer').textContent = time(ms);
-  showBeat(state.serverTime + performance.now() - received);
+  if (!state.live) showBeat(state.serverTime + performance.now() - received);
 }, 40);
 connect();
 $('status').onclick = () => {
@@ -1420,6 +1506,16 @@ $('status').onclick = () => {
 };
 function health() {
   const { recording, offline, overruns, projectId, storage } = state;
+  if (state.live) {
+    $('health').textContent = [
+      state.fault || (projectId ? 'Continuous capture' : 'Idle'),
+      recording.clock,
+      sizeLabel(storage.disk) + ' free',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return;
+  }
   const ports = [
     ...devices.map((d) => [
       d.name,

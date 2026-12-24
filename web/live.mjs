@@ -1,0 +1,275 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, readdirSync, statfsSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
+import { server, ws } from './server.mjs';
+
+const root = resolve(process.env.RECORDINGS || join(import.meta.dirname, '../recordings'));
+const exe = join(
+  import.meta.dirname,
+  '../target/release/liverex' + (process.platform === 'win32' ? '.exe' : ''),
+);
+mkdirSync(root, { recursive: true });
+const inputs = execFileSync(exe, ['inputs'], { encoding: 'utf8' })
+  .split(/\r?\n/)
+  .filter(Boolean)
+  .map((s) => JSON.parse(s));
+for (const [i, d] of inputs.entries()) {
+  if (inputs.some((other, j) => i !== j && other.name === d.name)) d.name += ' ' + (i + 1);
+}
+let source = inputs[0],
+  bits = 18,
+  child,
+  current,
+  pending,
+  stopLocked = false,
+  fault = '';
+let archive = [];
+const valid = /^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$/;
+
+function readProject(id) {
+  const dir = join(root, id);
+  const db = new DatabaseSync(join(dir, 'project.sqlite3'), { readOnly: true });
+  try {
+    const p = db.prepare('SELECT * FROM project WHERE id=1').get();
+    const device = inputs.find((d) => d.id === p.device);
+    const periods = db.prepare('SELECT started AS timestamp,path FROM segments ORDER BY id').all();
+    if (
+      !periods.length ||
+      periods.some(
+        (s) => !/^media\/input-1\/multitrack-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(_\d+)?\.wv$/.test(s.path),
+      )
+    )
+      throw new Error('Invalid segment path');
+    const takes = db.prepare('SELECT start_frame AS start,end_frame AS end FROM takes ORDER BY id').all();
+    const ms = (frames) => Math.round((frames * 1000) / p.rate);
+    return {
+      id,
+      device: p.device,
+      inputs: [device?.name ?? p.device],
+      bits: p.bits,
+      rate: p.rate,
+      periods,
+      duration: ms(p.frames),
+      incomplete: p.status !== 'finished',
+      available: device?.rate === p.rate && device.count === p.channels,
+      takes: takes.map((t) => ({ start: ms(t.start), end: t.end === null ? null : ms(t.end) })),
+      size:
+        periods.reduce(
+          (sum, s) => sum + (statSync(join(dir, s.path), { throwIfNoEntry: false })?.size ?? 0),
+          0,
+        ) / 1e9,
+    };
+  } finally {
+    db.close();
+  }
+}
+function scan() {
+  archive = [];
+  for (const dir of readdirSync(root, { withFileTypes: true })) {
+    if (!dir.isDirectory() || !valid.test(dir.name)) continue;
+    try {
+      archive.push(readProject(dir.name));
+    } catch (e) {
+      console.error(dir.name, e.message);
+    }
+  }
+  archive.sort((a, b) => b.id.localeCompare(a.id));
+}
+scan();
+
+function disk() {
+  const { bavail, blocks, bsize } = statfsSync(root);
+  return { disk: (bavail * bsize) / 1e9, total: Math.round((blocks * bsize) / 1e9) };
+}
+function snapshot() {
+  return {
+    live: true,
+    devices: inputs,
+    projectId: current?.id ?? null,
+    recording: {
+      inputs: source ? [source.name] : [],
+      clock: source?.name,
+      bits,
+      midi: [],
+      rate: source?.rate,
+      count: source?.count,
+    },
+    stopLocked,
+    fault,
+    archive,
+    storage: { ...disk(), gbPerHour: current?.gbPerHour },
+    used: current?.size ?? 0,
+    periods: current?.periods ?? [],
+    takes: current?.takes ?? [],
+    ms: current?.duration ?? 0,
+    offline: [],
+    channels: Array.from({ length: source?.count ?? 0 }, (_, i) => ({
+      label: { preset: 'Mic', custom: 'Input ' + (i + 1) },
+      arm: true,
+      gate: -100,
+      dynamics: { enabled: false },
+    })),
+  };
+}
+function send(socket, value) {
+  if (socket.readyState === 1) socket.send(JSON.stringify({ jsonrpc: '2.0', ...value }));
+}
+function notify(method, params, except) {
+  for (const client of ws.clients) if (client !== except) send(client, { method, params });
+}
+function check(ok, message = 'Invalid parameters', code = -32602) {
+  if (!ok) throw { code, message };
+}
+function acknowledge(event) {
+  return new Promise((resolve, reject) => {
+    pending = { event, resolve, reject };
+  });
+}
+function start(project) {
+  const args = project ? ['resume', join(root, project.id)] : ['new', root, source.id, String(bits)];
+  child = spawn(exe, args, {
+    detached: process.platform !== 'win32',
+    env: { ...process.env, LIVEREX_METERS: '1' },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  child.on('error', console.error);
+  child.stdin.on('error', console.error);
+  const lines = createInterface({ input: child.stdout });
+  lines.on('line', (line) => {
+    const [event, value, data] = line.split(' ');
+    if (event === 'LEVEL' && current) {
+      current.duration = Math.round((Number(value) * 1000) / source.rate);
+      const levels = Buffer.from(JSON.parse(data));
+      for (const c of ws.clients) if (c.readyState === 1 && c.bufferedAmount < 4096) c.send(levels);
+    }
+    if (pending?.event !== event) return;
+    if (event === 'READY') {
+      if (!valid.test(value)) return;
+      try {
+        current = readProject(value);
+      } catch (e) {
+        console.error(e);
+        child.stdin.end();
+        return;
+      }
+      archive = archive.filter((p) => p.id !== value);
+      source = inputs.find((d) => d.id === current.device);
+      bits = current.bits;
+      current.baseSize = current.size;
+      current.baseMs = current.duration;
+      fault = '';
+    } else if (event === 'REC' || event === 'STOP') {
+      const ms = Math.round((Number(value) * 1000) / source.rate);
+      if (event === 'REC') current.takes.push({ start: ms, end: null });
+      else current.takes.at(-1).end = ms;
+    }
+    pending.resolve();
+    pending = null;
+  });
+  child.once('close', (code) => {
+    const finished = code === 0 && pending?.event === 'finish';
+    child = current = null;
+    stopLocked = false;
+    if (finished) pending.resolve();
+    else {
+      fault = 'Capture failed. Check the input and disk.';
+      pending?.reject({ code: -32001, message: fault });
+    }
+    pending = null;
+    scan();
+    if (!finished) notify('state.changed', snapshot());
+  });
+  return acknowledge('READY');
+}
+async function control(method, p) {
+  if (method === 'state.get') return;
+  check(!pending, 'Recorder busy', -32002);
+  const active = current?.takes.at(-1)?.end === null;
+  switch (method) {
+    case 'recording.set': {
+      check(!child, 'Finish the active project first');
+      const device = inputs.find((d) => d.id === p.device);
+      check(device && Number.isInteger(p.bits) && (p.bits === 32 || (p.bits >= 16 && p.bits <= 24)));
+      source = device;
+      bits = p.bits;
+      return;
+    }
+    case 'project.start':
+    case 'project.resume': {
+      check(!child && source && disk().disk > 0, 'Check the active project, input and disk');
+      if (method === 'project.start') return start();
+      const project = archive.find((a) => a.id === p.id);
+      check(project?.available && !project.incomplete, 'Cannot resume this project');
+      return start(project);
+    }
+    case 'stop.lock':
+      check(current && typeof p.locked === 'boolean');
+      stopLocked = p.locked;
+      return;
+    case 'project.finish':
+    case 'take.start':
+    case 'take.stop': {
+      check(current, 'No active project');
+      if (method === 'project.finish')
+        check(p.id === current.id && !active && !stopLocked, 'Stop and unlock first');
+      if (method === 'take.start') check(!active, 'Take already active');
+      if (method === 'take.stop') check(active && !stopLocked, 'STOP is locked or no take is active');
+      const cmd = method === 'project.finish' ? 'finish' : method === 'take.start' ? 'REC' : 'STOP';
+      child.stdin.write(cmd + '\n');
+      return acknowledge(cmd);
+    }
+    default:
+      check(false, 'Method not found', -32601);
+  }
+}
+ws.on('connection', (socket) =>
+  socket.on('error', console.error).on('message', async (data, binary) => {
+    let id = null;
+    try {
+      check(!binary, 'Invalid request', -32600);
+      const req = JSON.parse(data.toString());
+      check(
+        req?.jsonrpc === '2.0' &&
+          typeof req.method === 'string' &&
+          (req.id == null || ['number', 'string'].includes(typeof req.id)),
+        'Invalid request',
+        -32600,
+      );
+      id = req.id;
+      const params = req.params === undefined ? {} : req.params;
+      check(params && typeof params === 'object' && !Array.isArray(params));
+      await control(req.method, params);
+      const result = snapshot();
+      if (id !== undefined) send(socket, { id, result });
+      if (req.method !== 'state.get') notify('state.changed', result, id === undefined ? null : socket);
+    } catch (e) {
+      const error =
+        e instanceof SyntaxError
+          ? { code: -32700, message: 'Parse error' }
+          : Number.isInteger(e.code)
+            ? e
+            : { code: -32603, message: 'Recorder error' };
+      if (id !== undefined) send(socket, { id, error });
+    }
+  }),
+);
+setInterval(() => {
+  if (!current) return;
+
+  try {
+    const file = join(root, current.id, current.periods.at(-1).path);
+    current.size = current.baseSize + statSync(file).size / 1e9;
+    const storage = disk();
+    const elapsed = current.duration - current.baseMs;
+    if (elapsed > 5000 && current.size > current.baseSize)
+      current.gbPerHour = storage.gbPerHour = ((current.size - current.baseSize) * 3600000) / elapsed;
+    notify('storage.changed', { storage, used: current.size, ms: current.duration });
+  } catch (e) {
+    console.error(e.message);
+  }
+}, 2000);
+server.listen(Number(process.env.PORT ?? 8790), process.env.HOST ?? '127.0.0.1', () => {
+  console.log('http://' + server.address().address + ':' + server.address().port);
+});

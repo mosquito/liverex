@@ -66,21 +66,76 @@ impl Input {
     }
 }
 
-fn drain(queue: &mut Consumer<f32>, project: &mut Project) -> Result<bool> {
+struct Meter {
+    peaks: Vec<f32>,
+    last: Instant,
+    tx: mpsc::SyncSender<(u64, Vec<u8>)>,
+}
+
+impl Meter {
+    fn new(channels: usize) -> Self {
+        let (tx, rx) = mpsc::sync_channel::<(u64, Vec<u8>)>(1);
+        thread::spawn(move || {
+            for (frame, levels) in rx {
+                report!("LEVEL {frame} {}", serde_json::json!(levels));
+            }
+        });
+        Self {
+            peaks: vec![0.; channels],
+            last: Instant::now(),
+            tx,
+        }
+    }
+
+    fn update(&mut self, data: &[f32], position: u64) {
+        for frame in data.chunks_exact(self.peaks.len()) {
+            for (peak, sample) in self.peaks.iter_mut().zip(frame) {
+                *peak = peak.max(sample.abs());
+            }
+        }
+        if self.last.elapsed() >= Duration::from_millis(33) {
+            let levels = self
+                .peaks
+                .iter()
+                .map(|&peak| {
+                    if peak == 0. {
+                        0
+                    } else {
+                        1 + ((100. + 20. * peak.log10()).clamp(0., 100.) * 2.54).round() as u8
+                    }
+                })
+                .collect();
+            // Discard a late meter update. Keep all audio frames.
+            let _ = self.tx.try_send((position, levels));
+            self.peaks.fill(0.);
+            self.last = Instant::now();
+        }
+    }
+}
+
+fn drain(
+    queue: &mut Consumer<f32>,
+    project: &mut Project,
+    mut meter: Option<&mut Meter>,
+) -> Result<bool> {
     let n = queue.slots();
     if n == 0 {
         return Ok(false);
     }
     let block = queue.read_chunk(n)?;
     let (head, tail) = block.as_slices();
-    project.write(head)?;
-    project.write(tail)?;
+    for samples in [head, tail] {
+        project.write(samples)?;
+        if let Some(ref mut meter) = meter {
+            meter.update(samples, project.frame());
+        }
+    }
     block.commit_all();
     Ok(true)
 }
 
 fn finish(mut queue: Consumer<f32>, mut project: Project, fault: u8) -> Result<()> {
-    drain(&mut queue, &mut project)?;
+    drain(&mut queue, &mut project, None)?;
     let reason = match fault {
         0 => None,
         FULL => Some("Input queue full"),
@@ -128,10 +183,18 @@ pub fn run(
         thread::sleep(Duration::from_millis(5));
     }
     let mut project = open()?;
-    report!(
-        "Project: {}\nCommands: rec, stop, finish",
-        project.path().display()
-    );
+    let mut meter = std::env::var_os("LIVEREX_METERS").map(|_| Meter::new(channels));
+    if meter.is_some() {
+        report!(
+            "READY {}",
+            project.path().file_name().unwrap().to_string_lossy()
+        );
+    } else {
+        report!(
+            "Project: {}\nCommands: rec, stop, finish",
+            project.path().display()
+        );
+    }
     let (tx, rx) = mpsc::sync_channel(16);
     thread::spawn(move || {
         for line in io::stdin().lines() {
@@ -143,7 +206,7 @@ pub fn run(
     let mut recording = false;
     while fault.load(Relaxed) == 0 {
         let cmd = rx.try_recv();
-        if drain(&mut reader, &mut project)? {
+        if drain(&mut reader, &mut project, meter.as_mut())? {
             last = Instant::now();
         } else if last.elapsed() >= TIMEOUT {
             fault.store(LOST, Relaxed);
@@ -212,7 +275,7 @@ mod tests {
                 fault: Arc::default(),
             };
             input.push(&[1i16, 2, 3, 4]);
-            assert!(drain(&mut reader, &mut project)?);
+            assert!(drain(&mut reader, &mut project, None)?);
             assert_eq!(project.frame(), 2);
             project.rec()?;
             input.push(&[5i16, 6, 7, 8]);
