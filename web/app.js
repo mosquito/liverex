@@ -857,7 +857,7 @@ function drawProjects() {
       projects
         .map(
           (p) => `
-      <button value="${p.id}"><span><strong>${projectLabel(p.id)}</strong><small>${escapeText(p.inputs.join(' + '))}${p.incomplete ? ' · Incomplete' : p.periods.length > 1 ? ' · Resumed' : ''}</small></span>
+      <button value="${p.id}"><span><strong>${projectLabel(p.id)}</strong><small>${escapeText(p.inputs.join(' + '))}${p.incomplete ? ' · Incomplete' : (p.resumed ?? p.periods.length > 1) ? ' · Resumed' : ''}</small></span>
       <span>${time(p.duration)}<small>${sizeLabel(p.size)}</small></span>${icon('right')}</button>`,
         )
         .join('');
@@ -1618,13 +1618,33 @@ $('status').onclick = () => {
 function health() {
   const { recording, offline, overruns, projectId, storage } = state;
   if (state.live) {
-    $('health').textContent = [
+    const panel = $('health');
+    panel.textContent = [
       state.fault || (projectId ? 'Continuous capture' : 'Idle'),
       recording.clock,
       sizeLabel(storage.disk) + ' free',
     ]
       .filter(Boolean)
       .join(' · ');
+    for (const name of [...recording.inputs, ...recording.midi]) {
+      const row = document.createElement('div');
+      row.textContent =
+        (state.midiPorts.find((p) => p.id === name)?.name ?? name) +
+        ' · ' +
+        (offline.includes(name)
+          ? 'Offline'
+          : !projectId
+            ? 'Selected'
+            : name === recording.clock
+              ? 'Clock source'
+              : 'Active');
+      panel.append(row);
+    }
+    for (const item of state.journal ?? []) {
+      const row = document.createElement('small');
+      row.textContent = new Date(item.at).toLocaleTimeString() + ' · ' + item.message;
+      panel.append(row);
+    }
     return;
   }
   const ports = [

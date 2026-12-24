@@ -70,6 +70,11 @@ let source = inputs[0],
   pending,
   stopLocked = false,
   fault = '';
+const journal = [];
+function logEvent(message) {
+  journal.unshift({ at: Date.now(), message });
+  journal.length = Math.min(50, journal.length);
+}
 const outputs = execFileSync(exe, ['outputs'], { encoding: 'utf8' })
   .split(/\r?\n/)
   .filter(Boolean)
@@ -163,6 +168,7 @@ function readProject(id) {
         ...periods.map((s) => statSync(join(dir, s.path), { throwIfNoEntry: false })?.size ?? 0),
       ),
       periods,
+      resumed: periods.filter((s) => s.device === p.device).length > 1,
       duration: ms(p.frames),
       reason: p.error,
       incomplete: p.status !== 'finished',
@@ -220,10 +226,12 @@ function snapshot() {
     },
     stopLocked,
     fault,
+    journal,
+    resumed: current?.resumed,
     archive,
     storage: { ...disk(), gbPerHour: current?.gbPerHour },
     used: current?.size ?? 0,
-    periods: current?.periods ?? [],
+    periods: current?.periods.filter((s) => s.device === current.device) ?? [],
     takes: current?.takes ?? [],
     ms: current?.duration ?? 0,
     offline: [...offline, ...absent],
@@ -266,24 +274,33 @@ function start(project) {
     const [event, value, data] = line.split(' ');
     if (event === 'CLICK_ERROR') {
       fault = 'Click output unavailable';
+      logEvent(fault);
       notify('state.changed', snapshot());
     }
     if (event === 'PORTS') {
       const connected = JSON.parse(line.slice(6));
       const next = midi.filter((id) => !connected.includes(id));
       if (next.join() !== offline.join()) {
+        for (const id of midi)
+          if (offline.includes(id) !== next.includes(id))
+            logEvent(
+              (midiPorts.find((p) => p.id === id)?.name ?? id) +
+                (next.includes(id) ? ' offline' : ' connected'),
+            );
         offline = next;
         if (current) notify('state.changed', snapshot());
       }
     }
     if (event === 'MIDI_LOSS') {
       fault = 'MIDI queue full';
+      logEvent(fault);
       notify('state.changed', snapshot());
     }
     if (event === 'MIDI') notify('midi.activity', JSON.parse(line.slice(5)));
     if (event === 'SOURCE' && current) {
       const bank = current.banks.find((d) => d.offset === Number(value));
       if (bank) {
+        logEvent(bank.name + (data === 'false' ? ' offline' : ' connected'));
         absent = absent.filter((name) => name !== bank.name);
         if (data === 'false') {
           absent.push(bank.name);
@@ -314,6 +331,7 @@ function start(project) {
       levels = Buffer.alloc(current.channels.length);
       bits = current.bits;
       if (current.savedTempo) tempo = { ...current.savedTempo, click: false };
+      logEvent((current.resumed ? 'Resumed ' : 'Started ') + value);
       current.baseSize = current.size;
       current.baseMs = current.duration;
       fault = '';
@@ -327,18 +345,22 @@ function start(project) {
   });
   child.once('close', (code) => {
     const finished = code === 0 && pending?.event === 'finish';
+    const id = current?.id;
     child = current = null;
+    scan();
     tempo.click = false;
     offline = [];
     absent = [];
     stopLocked = false;
-    if (finished) pending.resolve();
-    else {
-      fault = 'Capture failed. Check the input and disk.';
+    if (finished) {
+      logEvent('Finished ' + id);
+      pending.resolve();
+    } else {
+      fault = archive.find((p) => p.id === id)?.reason || 'Capture failed. Check the input and disk.';
+      logEvent(fault);
       pending?.reject({ code: -32001, message: fault });
     }
     pending = null;
-    scan();
     if (!finished) notify('state.changed', snapshot());
   });
   return acknowledge('READY');

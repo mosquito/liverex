@@ -497,6 +497,9 @@ test(
     assert.ok((await request(c, 'project.resume', project)).error);
     const finished = (await request(c, 'project.finish', project)).result.archive[0];
     assert.equal(finished.periods.length, 2);
+    assert.equal(finished.resumed, true);
+    assert.equal(archive[0].resumed, false);
+    assert.match((await request(c, 'state.get')).result.journal[0].message, /^Finished /);
     assert.deepEqual(finished.takes, archive[0].takes);
     assert.ok(finished.duration > archive[0].duration);
     for (const format of ['cancel', 'RPP', 'STEMS']) {
