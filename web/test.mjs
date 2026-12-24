@@ -282,7 +282,6 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
     { signature: '11/16/2' },
     { accents: [11] },
     { bpm: 241 },
-    { lengthMs: 0 },
     { accentLevel: 1 },
     { beatLevel: -41 },
     { subLevel: 1 },
@@ -290,6 +289,7 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
     assert.equal((await request(54, 'metro.set', { ...metro, ...patch })).error.code, -32602);
   const applied = (await request(55, 'metro.set', { ...metro, bpm: 150 })).result;
   assert.equal(applied.bpm, 150);
+  assert.ok(!('lengthMs' in applied.metro));
   assert.deepEqual(applied.metro, metro);
   const updated = (await request(56, 'tempo.set', { bpm: 132 })).result;
   assert.deepEqual(

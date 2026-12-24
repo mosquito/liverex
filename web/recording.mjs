@@ -32,7 +32,6 @@ export const clickControls = [
   ['accentLevel', 'Accent', -40, 0, 0, 'dB'],
   ['beatLevel', 'Beat', -40, 0, -6, 'dB'],
   ['subLevel', 'Subdivision', -40, 0, -12, 'dB'],
-  ['lengthMs', 'Click length', 5, 200, 50, 'ms'],
 ];
 export const gateControls = [
   ['attack', 'Attack', 0, 50, 2],

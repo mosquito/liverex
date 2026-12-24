@@ -1242,7 +1242,7 @@ $('meterConfig').onclick = () => {
    <div class="controls">
     <strong>Click</strong>
     ${clickControls.map(([key, label, min, max, , unit]) => slider(key === 'level' ? 'clickLevel' : key, label, min, max, m[key], unit)).join('')}
-    <small>Beat levels are relative to the master level.</small>
+    <small>Each click uses a separate sample. Levels are relative to the master level.</small>
     <label>USB interface<select id="output">${options(Object.keys(outputs), m.output)}</select></label>
     <div id="outputMode" role="group" aria-label="USB output mode">
       <button id="monoOut">Mono</button><button id="stereoOut">Stereo</button>
@@ -1351,10 +1351,10 @@ function showBeat(now) {
   const sub = Math.floor(step) % m.division !== 0;
   const trim = sub ? m.subLevel : m.accents.includes(beat % count) ? m.accentLevel : m.beatLevel;
   const brightness = 0.4 + 0.6 * 10 ** ((m.level + trim) / 40);
-  const decay = Math.max(0, (step % 1) * stepMs - m.lengthMs);
+  const elapsedMs = (step % 1) * stepMs;
   for (const [i, bar] of [...$('beats').children].entries()) {
     bar.classList.toggle('on', click && beat % count === i);
-    bar.style.opacity = click && beat % count === i ? brightness * (0.55 + 0.45 * Math.exp(-decay / 75)) : 1;
+    bar.style.opacity = click && beat % count === i ? brightness * (0.55 + 0.45 * Math.exp(-elapsedMs / 75)) : 1;
   }
 }
 $('play').onclick = () => rpc('tempo.set', { click: !state.click });
