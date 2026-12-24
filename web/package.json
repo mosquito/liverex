@@ -2,7 +2,7 @@
   "private": true,
   "scripts": {
     "start": "node mock.mjs",
-    "test": "node --test test.mjs",
+    "test": "node --test test.mjs stems.test.mjs",
     "live": "node live.mjs"
   },
   "dependencies": {
