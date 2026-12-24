@@ -42,7 +42,6 @@ function connect() {
     cancelHold();
     historyLevels.frames.length = 0;
     finishAuto();
-    $('info').disabled = $('midiSetup').disabled = true;
     $('status').textContent = 'Offline';
     document.body.classList.remove('online');
     setTimeout(connect, 1500);
@@ -56,7 +55,6 @@ function connect() {
     }
     const next = msg.result ?? msg.params;
     if (!next?.channels) return;
-    $('info').disabled = $('midiSetup').disabled = false;
     const { inputs, bits } = next.recording;
     const sourcesChanged = !state || inputs.join() !== state.recording.inputs.join();
     $('rate').textContent = '48 kHz / ' + (bits === 32 ? '32-bit float' : bits + ' bit');
@@ -72,7 +70,9 @@ function connect() {
     if (calibration && (changed || next.channels.some((ch, i) => ch.gate !== state.channels[i].gate)))
       finishAuto();
     const midiChanged = !state || next.recording.midi.join() !== state.recording.midi.join();
+    const settingsChanged = !state || JSON.stringify(state.recording) !== JSON.stringify(next.recording);
     state = next;
+    if (settingsChanged && $('recording')) recordingSettings();
     if (midiChanged) drawMidi();
     if (changed) {
       const selected = $('panel').open && ($('inputMeter') || $('picker'));
@@ -561,16 +561,29 @@ function drawMidi() {
       )
       .join('') || '<p>No MIDI inputs selected. Tap Sources to select a port.</p>';
 }
-$('midiView').onclick = () => {
-  const midi = $('midiMonitor').hidden;
-  $('midiView').textContent = midi ? 'Audio' : 'MIDI';
-  $('midiView').setAttribute('aria-expanded', midi);
-  for (const id of ['device', 'prev', 'bank', 'next', 'strips']) $(id).hidden = midi;
-  for (const id of ['midiTitle', 'midiSetup', 'midiMonitor']) $(id).hidden = !midi;
-  if (!midi) {
+let lastMonitor = 'audio';
+function selectView(view) {
+  if (!state || !connected()) return;
+  for (const button of document.querySelectorAll('nav button'))
+    button.setAttribute('aria-pressed', button.value === view);
+  for (const id of ['audioTitle', 'device', 'prev', 'bank', 'next', 'strips'])
+    $(id).hidden = view !== 'audio';
+  for (const id of ['midiTitle', 'midiSetup', 'midiMonitor']) $(id).hidden = view !== 'midi';
+  for (const id of ['settingsTitle', 'settingsView', 'saveSettings']) $(id).hidden = view !== 'settings';
+  if (view === 'settings') {
+    if (!$('recording')) recordingSettings();
+    return;
+  }
+  lastMonitor = view;
+  if (view === 'audio') {
     layout();
     render();
   }
+}
+for (const button of document.querySelectorAll('nav button')) button.onclick = () => selectView(button.value);
+$('midiSetup').onclick = () => {
+  selectView('settings');
+  $('settingsView').scrollTop = $('midiSettings').offsetTop - $('audioSettings').offsetTop;
 };
 // Simulate channel activity for the demo.
 setInterval(() => {
@@ -581,17 +594,10 @@ setInterval(() => {
       channels.children[Math.random() < 0.6 ? 0 : Math.floor(Math.random() * 16)].classList.add('active');
   }
 }, 450);
-$('info').onclick = () => recordingSettings(!$('midiMonitor').hidden);
-$('midiSetup').onclick = () => recordingSettings(true);
-function recordingSettings(showMidi) {
+function recordingSettings() {
   const { inputs, clock, bits, midi } = state.recording;
-  show(
-    'Recording settings',
-    `
+  $('settingsView').innerHTML = `
     <div id="recording">
-      <div class="options">
-        <button id="audioTab">Audio</button><button id="midiTab">MIDI Sources</button>
-      </div>
       <div id="audioSettings">
       <strong>Audio interfaces</strong>
       <div class="options" id="sources">${devices
@@ -625,20 +631,9 @@ function recordingSettings(showMidi) {
         </div>
         <p>Each port has 16 independent channels. Select any number of ports, or leave all ports off.</p>
       </div>
-      <button id="apply">Apply</button>
       <details><summary>Demo connection · 48 kHz</summary>
       <p>Simulated inputs. No audio is recorded. WebSocket · JSON-RPC 2.0 · 26 bytes per frame · 30 Hz · −100 to 0 dBFS.</p></details>
-    </div>`,
-  );
-  function tab(isMidi) {
-    $('audioSettings').hidden = isMidi;
-    $('midiSettings').hidden = !isMidi;
-    $('audioTab').setAttribute('aria-pressed', !isMidi);
-    $('midiTab').setAttribute('aria-pressed', isMidi);
-  }
-  $('audioTab').onclick = () => tab(false);
-  $('midiTab').onclick = () => tab(true);
-  tab(showMidi);
+    </div>`;
   const ports = [...$('ports').children];
   for (const b of ports)
     b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
@@ -688,14 +683,14 @@ function recordingSettings(showMidi) {
     preview();
   };
   preview();
-  $('apply').onclick = () => {
+  $('saveSettings').onclick = () => {
     rpc('recording.set', {
       inputs: selected(),
       midi: selected(ports),
       clock: $('clock').value,
       bits: floating ? 32 : +depth.value,
     });
-    $('panel').close();
+    selectView(lastMonitor);
   };
 }
 $('expand').onclick = () =>

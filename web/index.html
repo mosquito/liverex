@@ -11,19 +11,25 @@
     <header>
       <strong class="brand"><i data-icon="wave"></i>LiveRex</strong>
       <span class="badge">DEMO</span>
+      <nav aria-label="Recorder views">
+        <button value="audio" aria-controls="strips" aria-pressed="true">Audio</button>
+        <button value="midi" aria-controls="midiMonitor" aria-pressed="false">MIDI</button>
+        <button value="settings" aria-controls="settingsView" aria-pressed="false">Settings</button>
+      </nav>
       <span class="spacer"></span>
       <span class="status" id="status">Connecting</span>
       <span class="rate" id="rate"></span>
-      <button id="info" aria-label="Recording settings" disabled><i data-icon="settings"></i></button>
     </header>
     <main>
       <section class="mixer">
         <div class="bar">
-          <button id="midiView" aria-controls="midiMonitor" aria-expanded="false">MIDI</button>
+          <h1 id="audioTitle">Inputs</h1>
           <select id="device" aria-label="Audio device"></select>
-          <strong id="midiTitle" hidden>MIDI inputs</strong>
+          <h2 id="midiTitle" hidden>MIDI inputs</h2>
+          <h2 id="settingsTitle" hidden>Recording settings</h2>
           <span class="spacer"></span>
           <button id="midiSetup" hidden>Sources</button>
+          <button id="saveSettings" hidden>Apply</button>
           <button id="prev" aria-label="Previous channels"><i data-icon="left"></i></button>
           <b id="bank"></b>
           <button id="next" aria-label="Next channels"><i data-icon="right"></i></button>
@@ -32,6 +38,7 @@
         <button id="cancelAll" hidden></button>
         <div id="strips"></div>
         <div id="midiMonitor" hidden></div>
+        <div id="settingsView" hidden></div>
       </section>
       <aside>
         <section class="tempo">
