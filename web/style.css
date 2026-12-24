@@ -1339,3 +1339,56 @@ progress {
   overflow-wrap: anywhere;
   margin: 6px 0;
 }
+#systemClock,
+#clockForm {
+  display: grid;
+  gap: 10px;
+}
+#systemClock {
+  gap: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+#clockReadout {
+  font-size: 18px;
+  font-weight: 600;
+}
+#clockStatus {
+  grid-column: 1 / -1;
+  font-size: 14px;
+  color: #b6bcc6;
+}
+#clockForm label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#clockForm input {
+  font: inherit;
+  font-size: 16px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid #444852;
+  border-radius: 8px;
+  background: #292d35;
+  width: 72%;
+  min-width: 0;
+}
+#setTime {
+  background: var(--mint);
+  color: #10241d;
+}
+#midiSettings > p {
+  margin: 0;
+  font-size: 14px;
+}
+#editClock {
+  grid-area: 1 / 2 / 3 / 3;
+  font-size: 14px;
+}
+
+@container (max-width: 380px) {
+  #editClock {
+    grid-area: auto;
+  }
+}

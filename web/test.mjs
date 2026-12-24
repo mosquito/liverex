@@ -69,7 +69,7 @@ test('plan full and joined exports without changing the source', () => {
 });
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {
   const server = spawn(process.execPath, ['mock.mjs'], {
-    env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
+    env: { ...process.env, MOCK_NTP: '0', HOST: '127.0.0.1', PORT: '0' },
   });
   t.after(() => server.kill());
   const origin = String((await once(server.stdout, 'data'))[0]).trim();
@@ -232,4 +232,29 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   assert.equal(again.takes.length, 2);
   assert.equal(new Set(again.periods.map((p) => p.file)).size, 3);
   assert.equal(again.periods[2].start, saved.duration);
+  for (const local of ['2025-02-29T10:00:00', '2026-03-01T25:01:00', 'invalid'])
+    assert.equal((await request(45, 'clock.set', { local })).error.code, -32602);
+  await request(46, 'take.start');
+  const before = (await request(47, 'marker.add')).result;
+  const local = '2024-02-29T14:35:12';
+  const after = (await request(48, 'clock.set', { local })).result;
+  assert.ok(Math.abs(after.clock.now - new Date(local).getTime()) < 1000);
+  assert.equal(after.projectId, before.projectId);
+  assert.deepEqual(after.periods, before.periods);
+  assert.deepEqual(after.markers, before.markers);
+  assert.deepEqual(after.takes, before.takes);
+  assert.ok(after.ms >= before.ms && after.ms - before.ms < 1000);
+  await request(49, 'take.stop');
+  await request(50, 'project.finish', { id: result.projectId });
+  const restored = (await resume(null)).result;
+  assert.match(restored.periods.at(-1).file, /^multitrack-2024-02-29_14-35-/);
+  for (const suffix of [1, 2]) {
+    await request(51, 'project.finish', { id: result.projectId });
+    await request(53, 'clock.set', { local });
+    const repeated = (await resume(null)).result;
+    assert.equal(repeated.periods.at(-1).file, 'multitrack-2024-02-29_14-35-12_' + suffix + '.wv');
+    assert.deepEqual(repeated.periods.slice(0, restored.periods.length), restored.periods);
+  }
+  await request(51, 'project.finish', { id: result.projectId });
+  assert.match((await request(52, 'project.start')).result.projectId, /^2024-02-29_14-35-/);
 });

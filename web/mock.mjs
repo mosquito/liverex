@@ -77,19 +77,25 @@ const state = {
   markers: [],
   takes: [],
 };
+const ntp = process.env.MOCK_NTP === '1';
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+let clockOffset = 0;
+const recorderNow = () => new Date(Date.now() + clockOffset);
 function stamp(date) {
   const local = new Date(date - date.getTimezoneOffset() * 60000);
   return local.toISOString().slice(0, 19).replace('T', '_').replaceAll(':', '-');
 }
 function period(timestamp, start, inputs, previous = []) {
-  const count = previous.filter((p) => p.timestamp === timestamp).length;
-  const suffix = count ? '-' + (count + 1) : '';
+  const names = new Set(previous.map((p) => p.file));
+  const base = 'multitrack-' + timestamp;
+  let file = base + '.wv';
+  for (let n = 1; names.has(file); n++) file = base + '_' + n + '.wv';
   return {
     timestamp,
     start,
     inputs: [...inputs],
     midi: [...state.recording.midi],
-    file: 'multitrack-' + timestamp + suffix + '.wv',
+    file,
   };
 }
 function demoProject(days, hour, minutes, inputs) {
@@ -117,7 +123,7 @@ const archive = [
   demoProject(6, 18, 159, ['XR18']),
   demoProject(10, 20, 76, ['XR18', 'Zoom R16']),
 ];
-let projectId = stamp(new Date());
+let projectId = stamp(recorderNow());
 let periods = [period(projectId, 0, state.recording.inputs)];
 let projectBits = state.recording.bits;
 let used = 0,
@@ -138,6 +144,7 @@ function snapshot() {
   return {
     ...state,
     serverTime: Date.now(),
+    clock: { ntp, zone, now: recorderNow().getTime() },
     ms: projectId ? measuredAt : 0,
     projectId,
     periods,
@@ -180,6 +187,20 @@ function command(method, p) {
   switch (method) {
     case 'state.get':
       return;
+    case 'clock.set': {
+      if (ntp) throw { code: -32003, message: 'NTP controls the recorder clock.' };
+      if (typeof p.local !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(p.local))
+        throw invalid;
+      const date = new Date(p.local);
+      if (
+        !Number.isFinite(date.getTime()) ||
+        date.getFullYear() < 1 ||
+        stamp(date) !== p.local.replace('T', '_').replaceAll(':', '-')
+      )
+        throw { code: -32602, message: 'Select a valid local date and time.' };
+      clockOffset = date.getTime() - Date.now();
+      break;
+    }
     case 'project.finish': {
       if (!projectId || p.id !== projectId || state.stopLocked || state.takes.at(-1)?.end === null)
         throw invalid;
@@ -202,7 +223,7 @@ function command(method, p) {
       archive.splice(archive.indexOf(project), 1);
       projectId = project.id;
       periods = project.periods;
-      periods.push(period(stamp(new Date()), project.duration, state.recording.inputs, periods));
+      periods.push(period(stamp(recorderNow()), project.duration, state.recording.inputs, periods));
       projectBits = Math.max(project.bits, state.recording.bits);
       state.takes = project.takes;
       state.markers = project.markers;
@@ -213,7 +234,7 @@ function command(method, p) {
     }
     case 'project.start': {
       if (projectId || storage.disk <= 0) throw invalid;
-      const date = new Date();
+      const date = recorderNow();
       while (archive.some((a) => a.id === stamp(date))) date.setSeconds(date.getSeconds() + 1);
       projectId = stamp(date);
       periods = [period(projectId, 0, state.recording.inputs)];

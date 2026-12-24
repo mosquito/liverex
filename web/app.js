@@ -89,6 +89,7 @@ function connect() {
       layout(sourcesChanged ? undefined : selected ? +selected.dataset.channel : strips[0]?.index);
     }
     received = performance.now();
+    drawClock();
     document.body.classList.add('online');
     $('status').textContent = state.projectId ? 'Demo capture' : 'Idle';
     render();
@@ -822,6 +823,7 @@ function selectView(view) {
   }
   if (view === 'settings') {
     if (!$('recording')) recordingSettings();
+    else drawClock();
     return;
   }
   lastMonitor = view;
@@ -844,6 +846,65 @@ setInterval(() => {
       channels.children[Math.random() < 0.6 ? 0 : Math.floor(Math.random() * 16)].classList.add('active');
   }
 }, 450);
+function localClock(ms) {
+  const values = new Intl.DateTimeFormat('en-GB', {
+    timeZone: state.clock.zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(ms);
+  const parts = Object.fromEntries(values.map((p) => [p.type, p.value]));
+  return `${parts.year.padStart(4, '0')}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+}
+function recorderTime() {
+  return localClock(state.clock.now + performance.now() - received);
+}
+function drawClock() {
+  if (!$('clockReadout') || $('settingsView').hidden) return;
+  $('clockReadout').textContent = recorderTime();
+  $('clockStatus').textContent =
+    state.clock.zone + ' · ' + (state.clock.ntp ? 'NTP synced' : 'NTP unavailable');
+  $('editClock').disabled = state.clock.ntp;
+}
+function editClock() {
+  show(
+    'Recorder date and time',
+    `
+    <form id="clockForm">
+      <strong id="zone"></strong>
+      <label>Date <input id="systemDate" type="date" required></label>
+      <label>Time <input id="systemTime" type="time" step="1" required></label>
+      <button type="button" id="browserTime">Use this device’s time</button>
+      <p>Demo only. New recordings use this time. Existing files and the recording timer stay unchanged.</p>
+      <button id="setTime">Set date and time</button>
+    </form>`,
+  );
+  $('zone').textContent = state.clock.zone;
+  function fill(local) {
+    const [date, time] = local.split(' ');
+    $('systemDate').value = date;
+    $('systemTime').value = time;
+  }
+  fill(recorderTime());
+  let useDevice = false;
+  $('browserTime').onclick = () => {
+    useDevice = true;
+    fill(localClock(Date.now()));
+  };
+  $('clockForm').oninput = () => (useDevice = false);
+  $('clockForm').onsubmit = (e) => {
+    e.preventDefault();
+    if (!connected()) return;
+    if (useDevice) fill(localClock(Date.now()));
+    const time = $('systemTime').value;
+    rpc('clock.set', { local: $('systemDate').value + 'T' + time + (time.length === 5 ? ':00' : '') });
+    $('panel').close();
+  };
+}
 function recordingSettings() {
   const { inputs, clock, bits, midi } = state.recording;
   $('settingsView').innerHTML = `
@@ -880,10 +941,18 @@ function recordingSettings() {
           .join('')}
         </div>
         <p>Each port has 16 independent channels. Select any number of ports, or leave all ports off.</p>
+        <div id="systemClock">
+          <strong>Date and time</strong>
+          <div id="clockReadout"></div>
+          <div id="clockStatus"></div>
+          <button id="editClock">Set manually</button>
+        </div>
       </div>
       <details><summary>Demo connection · 48 kHz</summary>
       <p>Simulated inputs. No audio is recorded. WebSocket · JSON-RPC 2.0 · 26 bytes per frame · 30 Hz · −100 to 0 dBFS.</p></details>
     </div>`;
+  $('editClock').onclick = editClock;
+  drawClock();
   const ports = [...$('ports').children];
   for (const b of ports)
     b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
@@ -994,6 +1063,7 @@ const tempo = (bpm) => rpc('tempo.set', { bpm: Math.max(40, Math.min(240, bpm)) 
 $('minus').onclick = () => tempo(state.bpm - 1);
 $('plus').onclick = () => tempo(state.bpm + 1);
 setInterval(() => {
+  if (connected() && state) drawClock();
   if (connected() && state?.projectId) drawStorage(state.ms + performance.now() - received);
 }, 1000);
 let lastTap;
