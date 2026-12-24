@@ -273,9 +273,14 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   await request(51, 'project.finish', { id: result.projectId });
   assert.match((await request(52, 'project.start')).result.projectId, /^2024-02-29_14-35-/);
 
-  const metro = { ...result.metro, signature: '7/8', level: -30, first: 18, pair: false };
+  const metro = { ...result.metro, signature: '11/16', level: -30, first: 18, pair: false };
   assert.equal((await request(54, 'metro.set', { ...metro, pair: true })).error.code, -32602);
   for (const patch of [
+    { signature: '0/4' },
+    { signature: '33/4' },
+    { signature: '11/3' },
+    { signature: '11/16/2' },
+    { accents: [11] },
     { bpm: 241 },
     { lengthMs: 0 },
     { accentLevel: 1 },
@@ -289,7 +294,7 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   const updated = (await request(56, 'tempo.set', { bpm: 132 })).result;
   assert.deepEqual(
     updated.tempoMap.map((t) => t.signature),
-    ['4/4', '7/8', '7/8'],
+    ['4/4', '11/16', '11/16'],
   );
   assert.equal(updated.tempoMap.at(-1).bpm, 132);
   const dynamics = { ...updated.channels[0].dynamics, enabled: false, hold: 500 };

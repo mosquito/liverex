@@ -1,5 +1,5 @@
 import { usbError, usbFiles, exportPlan, gigabytesPerHour } from './projects.mjs';
-import { signatures, outputs, clickControls, gateControls, devices, midiPorts } from './recording.mjs';
+import { validSignature, outputs, clickControls, gateControls, devices, midiPorts } from './recording.mjs';
 import { presets, suffixes } from './palette.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -567,7 +567,7 @@ function command(method, p) {
     case 'metro.set': {
       const { signature, accents, division, countIn, output, first, pair } = p;
       if (
-        !signatures.includes(signature) ||
+        !validSignature(signature) ||
         !Array.isArray(accents) ||
         !accents.every((i) => Number.isInteger(i) && i >= 0 && i < parseInt(signature)) ||
         ![1, 2, 3, 4].includes(division) ||

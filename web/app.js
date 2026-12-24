@@ -1,7 +1,8 @@
 import { usbFiles, usbError, exportPlan, gigabytesPerHour } from './projects.mjs';
 import {
   tapTempo,
-  signatures,
+  beatUnits,
+  maxBeats,
   outputs,
   clickControls,
   gateControls,
@@ -1172,8 +1173,51 @@ function sliders() {
   for (const input of document.querySelectorAll('#content [data-unit]'))
     input.oninput = () => ($(input.id + 'Value').value = input.value + ' ' + input.dataset.unit);
 }
+function drawClickPreview() {
+  const canvas = $('clickPreview');
+  if (!$('panel').open || !$('metroForm')) return;
+  const scale = window.devicePixelRatio || 1;
+  const steps = +$('division').value;
+  const beats = [...$('accents').children];
+  const count = steps * beats.length;
+  const signature = $('signature').value;
+  canvas.style.minWidth = Math.ceil(72 + (count * 4) / scale) + 'px';
+  const width = (canvas.width = Math.round(canvas.clientWidth * scale));
+  const height = (canvas.height = Math.round(canvas.clientHeight * scale));
+  canvas.setAttribute('aria-label', `Two bars of ${signature}, ${steps} steps per beat`);
+  const ctx = canvas.getContext('2d');
+  const slot = (width / 2 - 36 * scale) / count;
+  const bar = Math.max(1, Math.floor(Math.min(14 * scale, slot * 0.65)));
+  const levels = ['accentLevel', 'beatLevel', 'subLevel'].map((id) => {
+    const db = +$('clickLevel').value + +$(id).value;
+    return {
+      color: getComputedStyle($(id)).accentColor,
+      height: Math.max(1, (height - 10 * scale) * (1 - parseFloat(position(-db)) / 100)),
+    };
+  });
+  ctx.fillStyle = '#505865';
+  ctx.fillRect(Math.floor(width / 2), 4 * scale, scale, height - 8 * scale);
+  ctx.fillStyle = '#1b1e24';
+  ctx.fillRect(width / 2 - 26 * scale, height / 2 - 11 * scale, 52 * scale, 22 * scale);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = `600 ${14 * scale}px system-ui`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(signature, width / 2, height / 2);
+  for (let measure = 0; measure < 2; measure++) {
+    for (let i = 0; i < count; i++) {
+      const beat = beats[Math.floor(i / steps)];
+      const level = levels[i % steps ? 2 : beat.getAttribute('aria-pressed') === 'true' ? 0 : 1];
+      const x = (measure * width) / 2 + (measure ? 30 : 6) * scale + (i + 0.5) * slot;
+      ctx.fillStyle = level.color;
+      ctx.fillRect(Math.round(x - bar / 2), height - 5 * scale - level.height, bar, level.height);
+    }
+  }
+}
+new ResizeObserver(drawClickPreview).observe($('clickPreview'));
 $('meterConfig').onclick = () => {
   const m = state.metro;
+  const [numerator, denominator] = m.signature.split('/').map(Number);
   const initialBpm = state.bpm;
   const draftTaps = [];
   show(
@@ -1184,7 +1228,11 @@ $('meterConfig').onclick = () => {
     <strong>Rhythm</strong>
     <label>Tempo (BPM)<input id="editBpm" type="number" inputmode="numeric" min="40" max="240" required value="${initialBpm}"></label>
     <button id="tapDraft">Tap tempo</button>
-    <label>Time signature<select id="signature">${options(signatures, m.signature)}</select></label>
+    <div class="accentBar">Time signature<output id="signature" for="beatCount beatUnit"></output></div>
+    <div class="meterSliders">
+      <label>Beats per bar<input id="beatCount" type="range" min="1" max="${maxBeats}" value="${numerator}"></label>
+      <label>Beat unit<input id="beatUnit" type="range" min="0" max="${beatUnits.length - 1}" value="${beatUnits.indexOf(denominator)}"></label>
+    </div>
     <div class="accentBar">Accented beats<button id="noAccents">None</button></div>
     <div id="accents"></div>
     <label>Steps per beat<select id="division">${options([1, 2, 3, 4], m.division)}</select></label>
@@ -1220,14 +1268,21 @@ $('meterConfig').onclick = () => {
   function syncLevels() {
     $('subLevel').disabled = $('division').value === '1';
     $('accentLevel').disabled = !$('accents').querySelector('[aria-pressed=true]');
+    drawClickPreview();
   }
+  $('metroForm').oninput = (e) => {
+    if (e.target.dataset.unit === 'dB') drawClickPreview();
+  };
   $('division').onchange = syncLevels;
   $('noAccents').onclick = () => {
     accented.clear();
     beats();
   };
   function beats() {
-    const count = parseInt($('signature').value);
+    const count = +$('beatCount').value;
+    const unit = beatUnits[+$('beatUnit').value];
+    $('beatUnit').setAttribute('aria-valuetext', '1/' + unit);
+    $('signature').value = count + '/' + unit;
     $('accents').innerHTML = Array.from(
       { length: count },
       (_, i) => `<button aria-pressed="${accented.has(i)}">${i + 1}</button>`,
@@ -1259,7 +1314,7 @@ $('meterConfig').onclick = () => {
   $('monoOut').onclick = () => drawOutputs(false);
   $('stereoOut').onclick = () => drawOutputs(true);
   output.onchange = () => (channels[$('output').value] = +output.value);
-  $('signature').onchange = beats;
+  $('beatCount').oninput = $('beatUnit').oninput = beats;
   $('output').onchange = () => drawOutputs(pair);
   beats();
   drawOutputs(pair);

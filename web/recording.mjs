@@ -13,7 +13,19 @@ export const midiPorts = [
   { id: 'virtual-1', name: 'Virtual bus', type: 'Virtual' },
 ];
 
-export const signatures = ['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '9/8', '12/8'];
+export const maxBeats = 32;
+export const beatUnits = [1, 2, 4, 8, 16, 32];
+export function validSignature(value) {
+  if (typeof value !== 'string') return false;
+  const [beats, unit] = value.split('/').map(Number);
+  return (
+    Number.isInteger(beats) &&
+    beats >= 1 &&
+    beats <= maxBeats &&
+    beatUnits.includes(unit) &&
+    value === beats + '/' + unit
+  );
+}
 export const outputs = { XR18: 18, 'Zoom R16': 2 };
 export const clickControls = [
   ['level', 'Master level', -60, 0, -18, 'dB'],
