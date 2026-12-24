@@ -1468,3 +1468,18 @@ progress {
 #inputMeter.bypass::after {
   display: none;
 }
+#status {
+  padding: 0 10px;
+}
+#status.warn {
+  color: #ffbd75;
+}
+#status.warn:before {
+  background: currentColor;
+  box-shadow: none;
+}
+.events {
+  max-height: 180px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}

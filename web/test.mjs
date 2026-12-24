@@ -276,4 +276,23 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
     (await request(58, 'channel.set', { index: 0, dynamics })).result.channels[0].dynamics,
     dynamics,
   );
+
+  await request(59, 'recording.set', result.recording);
+  await request(60, 'take.start');
+  await request(61, 'stop.lock', { locked: true });
+  const port = async (name, online) => (await request(62, 'demo.port', { name, online })).result;
+  assert.equal((await port('Zoom R16', false)).takes.at(-1).end, null);
+  const rec = await port('Zoom R16', true);
+  assert.notEqual(rec.periods.at(-1).gaps[0].file, rec.periods.at(-1).file);
+  assert.equal((await port('usb-keys', false)).projectId, rec.projectId);
+  const lost = await port('XR18', false);
+  assert.equal(lost.projectId, null);
+  assert.equal(lost.stopLocked, false);
+  assert.ok(lost.archive[0].takes.at(-1).end !== null);
+  assert.equal((await request(63, 'project.start')).error.code, -32004);
+  await port('XR18', true);
+  await request(64, 'project.start');
+  const broken = (await request(65, 'demo.disk')).result.archive[0];
+  assert.ok(broken.incomplete);
+  assert.equal((await request(66, 'demo.recover', { id: broken.id })).result.archive[0].incomplete, false);
 });

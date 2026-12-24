@@ -65,11 +65,16 @@ function connect() {
         $('projectsView').scrollTop = 0;
       }
     }
-    const sourcesChanged = !state || inputs.join() !== state.recording.inputs.join();
+    const sourcesChanged =
+      !state ||
+      state.offline.join() !== next.offline.join() ||
+      inputs.join() !== state.recording.inputs.join();
     $('rate').textContent = '48 kHz / ' + (bits === 32 ? '32-bit float' : bits + ' bit');
     if (sourcesChanged) {
       const current = $('device').value;
-      $('device').replaceChildren(...inputs.map((name) => new Option(name, name)));
+      $('device').replaceChildren(
+        ...inputs.map((name) => new Option(name + (next.offline.includes(name) ? ' · Offline' : ''), name)),
+      );
       if (inputs.includes(current)) $('device').value = current;
       else page = 0;
       $('device').disabled = inputs.length === 1;
@@ -85,7 +90,7 @@ function connect() {
         ))
     )
       finishAuto();
-    const midiChanged = !state || next.recording.midi.join() !== state.recording.midi.join();
+    const midiChanged = sourcesChanged || next.recording.midi.join() !== state.recording.midi.join();
     const settingsChanged = !state || JSON.stringify(state.recording) !== JSON.stringify(next.recording);
     state = next;
     if (settingsChanged && $('recording')) recordingSettings();
@@ -99,7 +104,18 @@ function connect() {
     drawClock();
     document.body.classList.add('online');
     syncGate();
-    $('status').textContent = state.projectId ? 'Demo capture' : 'Idle';
+    const warning =
+      state.fault ||
+      (state.offline.length
+        ? 'Device offline'
+        : state.storage.disk < 5
+          ? 'Low disk space'
+          : state.overruns
+            ? 'Frames lost'
+            : '');
+    $('status').textContent = warning || (state.projectId ? 'Demo capture' : 'Idle');
+    $('status').classList.toggle('warn', !!warning);
+    if ($('panel').open && $('health')) health();
     render();
   };
 }
@@ -404,7 +420,8 @@ function render() {
     s.channel.title = 'Edit icon and name for ' + name;
     s.arm.setAttribute('aria-label', 'Hold to toggle REC for ' + name);
     s.arm.setAttribute('aria-pressed', state.channels[s.index].arm);
-    s.gate.disabled = !!calibration && calibration.index == null;
+    s.gate.disabled =
+      state.offline.includes($('device').value) || (!!calibration && calibration.index == null);
     threshold(s, calibration?.gates?.[s.index] ?? state.channels[s.index].gate);
   }
   const active = state.takes.at(-1)?.end === null;
@@ -611,8 +628,8 @@ function drawMidi() {
       .map(
         (port) => `
     <div class="port">
-      <div><strong>${port.name}</strong> <span>${port.type}</span></div>
-      <div class="channels" aria-label="${port.name} channels">
+      <div><strong>${port.name}</strong> <span>${state.offline.includes(port.id) ? 'Offline' : port.type}</span></div>
+      <div class="channels" ${state.offline.includes(port.id) ? 'hidden' : ''} aria-label="${port.name} channels">
         ${Array.from({ length: 16 }, (_, i) => `<span>${i + 1}</span>`).join('')}
       </div>
     </div>`,
@@ -734,6 +751,8 @@ function drawProjects() {
   $('projectDetail').innerHTML = `
     <h2>${projectLabel(project.id)}</h2>
     <p>${project.inputs.join(' + ')} · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
+    <p>${project.reason || ''}</p>
+    ${project.incomplete ? '<button id="recover">Recover project · Demo</button>' : ''}
     <button id="resumeProject"></button>
     <p id="resumeHint"></p>
     <div class="projectActions"><button id="exportProject">Export</button><button id="copyProject">Copy to USB</button></div>
@@ -744,6 +763,7 @@ function drawProjects() {
       <summary>${i ? 'Resumed' : 'Started'} · ${projectLabel(period.timestamp)}</summary>
       <p>Project time · ${time(period.start)} – ${time(project.periods[i + 1]?.start ?? project.duration)}</p>
       ${period.inputs.map((name) => `<code>${name} / ${period.file}</code>`).join('')}
+      ${(period.gaps ?? []).map((g) => `<p>${g.name} offline · ${time(g.start)} – ${time(g.end ?? project.duration)}</p>${g.file ? `<code>${g.name} / ${g.file}</code>` : ''}`).join('')}
       <p>MIDI · ${
         midiPorts
           .filter((port) => period.midi.includes(port.id))
@@ -759,9 +779,11 @@ function drawProjects() {
     ${project.takes.map((t, i) => `<div class="row">Take ${pad(i + 1)}<time>${time(t.start)} – ${time(t.end)}</time></div>`).join('') || '<p>No takes</p>'}
     <h3>Markers · ${project.markers.length}</h3>
     ${project.markers.map((ms, i) => `<div class="row">${icon('flag')} Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('') || '<p>No markers</p>'}`;
+  if ($('recover')) $('recover').onclick = () => rpc('demo.recover', { id: project.id });
   const resume = $('resumeProject');
-  const blocked =
-    running && job.id === project.id
+  const blocked = project.incomplete
+    ? 'Recover the project first.'
+    : running && job.id === project.id
       ? 'Wait for the transfer to finish.'
       : state.storage.disk <= 0
         ? 'Not enough free space.'
@@ -785,7 +807,7 @@ function drawProjects() {
     () => state.projectId,
     (current) => rpc('project.resume', { id: project.id, current }),
   );
-  $('exportProject').disabled = $('copyProject').disabled = running;
+  $('exportProject').disabled = $('copyProject').disabled = running || project.incomplete;
   $('exportProject').onclick = () => exportDialog(project, false);
   $('copyProject').onclick = () => exportDialog(project, true);
 }
@@ -888,7 +910,7 @@ $('midiSetup').onclick = () => {
 // Simulate channel activity for the demo.
 setInterval(() => {
   if ($('midiMonitor').hidden || !connected()) return;
-  for (const channels of document.querySelectorAll('.channels')) {
+  for (const channels of document.querySelectorAll('.channels:not([hidden])')) {
     for (const cell of channels.children) cell.classList.remove('active');
     if (Math.random() < 0.8)
       channels.children[Math.random() < 0.6 ? 0 : Math.floor(Math.random() * 16)].classList.add('active');
@@ -984,7 +1006,7 @@ function recordingSettings() {
         <div id="ports">${midiPorts
           .map(
             (port) => `
-          <button value="${port.id}" aria-pressed="${midi.includes(port.id)}">${port.name}<span>${port.type}</span></button>`,
+          <button value="${port.id}" aria-pressed="${midi.includes(port.id)}">${port.name}<span>${state.offline.includes(port.id) ? 'Offline' : port.type}</span></button>`,
           )
           .join('')}
         </div>
@@ -1213,3 +1235,40 @@ setInterval(() => {
   showBeat(state.serverTime + performance.now() - received);
 }, 40);
 connect();
+$('status').onclick = () => {
+  if (!connected() || !state) return;
+  show('System status', '<div id="health" class="controls"></div>');
+  health();
+};
+function health() {
+  const { recording, offline, overruns, projectId, storage } = state;
+  const ports = [
+    ...devices.map((d) => [
+      d.name,
+      d.name,
+      recording.inputs.includes(d.name)
+        ? d.name === recording.clock
+          ? 'Clock source'
+          : 'Sync · +12 ppm'
+        : 'Inactive',
+    ]),
+    ...midiPorts.map((m) => [m.id, m.name, recording.midi.includes(m.id) ? m.type : 'Inactive']),
+  ];
+  $('health').innerHTML = `
+ <strong>${state.fault || (projectId ? 'Capture active' : 'Idle')} · Demo</strong>
+ <span>Disk · ${sizeLabel(storage.disk)} free · Buffer · ${projectId ? '12 s' : 'Idle'}</span>
+ <span>${overruns} overruns · ${overruns * 256} frames lost</span>
+ <h3>Simulate device changes</h3>
+ ${ports.map(([name, label, status]) => `<label>${label} · ${offline.includes(name) ? 'Offline' : status}<button data-port="${name}">${offline.includes(name) ? 'Connect' : 'Disconnect'}</button></label>`).join('')}
+ <small>Loss of the clock source or a disk error stops capture, even when STOP is locked.</small>
+ ${projectId ? '<button id="overrun">Simulate overrun</button><button id="diskError">Simulate disk error</button>' : ''}
+ <h3>Event log</h3><div class="events">${state.events.map((e) => `<p>${e}</p>`).join('') || 'No events'}</div>`;
+  for (const button of $('health').querySelectorAll('[data-port]')) {
+    const name = button.dataset.port;
+    button.onclick = () => rpc('demo.port', { name, online: offline.includes(name) });
+  }
+  if (projectId) {
+    $('overrun').onclick = () => rpc('demo.overrun');
+    $('diskError').onclick = () => rpc('demo.disk');
+  }
+}

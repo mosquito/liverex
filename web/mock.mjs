@@ -61,6 +61,10 @@ const names = [
   'Hall R',
 ];
 const state = {
+  offline: [],
+  events: [],
+  overruns: 0,
+  fault: '',
   recording: {
     inputs: devices.map((d) => d.name),
     clock: devices[0].name,
@@ -106,7 +110,7 @@ function stamp(date) {
   return local.toISOString().slice(0, 19).replace('T', '_').replaceAll(':', '-');
 }
 function period(timestamp, start, inputs, previous = []) {
-  const names = new Set(previous.map((p) => p.file));
+  const names = new Set(previous.flatMap((p) => [p.file, ...(p.gaps ?? []).map((g) => g.file)]));
   const base = 'multitrack-' + timestamp;
   let file = base + '.wv';
   for (let n = 1; names.has(file); n++) file = base + '_' + n + '.wv';
@@ -189,10 +193,20 @@ function completeJob() {
   broadcast(JSON.stringify({ jsonrpc: '2.0', method: 'state.changed', params: snapshot() }));
 }
 
-function finishProject() {
+function log(message) {
+  state.events.unshift(stamp(recorderNow()).slice(11).replaceAll('-', ':') + ' · ' + message);
+  state.events.length = Math.min(60, state.events.length);
+}
+function finishProject(reason = '') {
+  if (state.takes.at(-1)?.end === null) state.takes.at(-1).end = elapsed();
+  state.stopLocked = false;
+  state.fault = reason;
+  log(reason || 'Capture finished');
   account();
   archive.unshift({
     id: projectId,
+    reason,
+    incomplete: reason === 'Disk write error',
     inputs: [...new Set(periods.flatMap((p) => p.inputs))],
     periods,
     tempoMap,
@@ -211,7 +225,61 @@ function finishProject() {
 const invalid = { code: -32602, message: 'Invalid parameters' };
 function command(method, p) {
   if (!projectId && ['take.start', 'marker.add', 'stop.lock'].includes(method)) throw invalid;
+  if (
+    ['project.start', 'project.resume'].includes(method) &&
+    state.recording.inputs.some((name) => state.offline.includes(name))
+  )
+    throw { code: -32004, message: 'Reconnect offline audio devices or remove them in Settings.' };
   switch (method) {
+    case 'demo.port': {
+      const { name, online } = p;
+      const audio = devices.some((d) => d.name === name);
+      if (
+        (!audio && !midiPorts.some((m) => m.id === name)) ||
+        typeof online !== 'boolean' ||
+        online !== state.offline.includes(name)
+      )
+        throw invalid;
+      account();
+      if (online) state.offline.splice(state.offline.indexOf(name), 1);
+      else state.offline.push(name);
+      log(name + (online ? ' connected' : ' disconnected'));
+      if (!online && state.metro.output === name) state.click = false;
+      if (!projectId) break;
+      if (!online && name === state.recording.clock) {
+        finishProject('Clock lost · ' + name);
+        break;
+      }
+      const gaps = (periods.at(-1).gaps ??= []);
+      const gap = gaps.find((g) => g.name === name && g.end == null);
+      if (online && gap) {
+        gap.end = measuredAt;
+        if (audio && state.recording.inputs.includes(name)) {
+          gap.file = period(stamp(recorderNow()), measuredAt, [name], periods).file;
+          log(name + ' · ' + gap.file);
+        }
+      } else if (!online && (state.recording.inputs.includes(name) || state.recording.midi.includes(name)))
+        gaps.push({ name, start: measuredAt });
+      break;
+    }
+    case 'demo.overrun':
+      if (!projectId) throw invalid;
+      state.overruns++;
+      log('Buffer overrun · 256 frames lost');
+      break;
+    case 'demo.disk':
+      if (!projectId) throw invalid;
+      finishProject('Disk write error');
+      break;
+    case 'demo.recover': {
+      const source = archive.find((a) => a.id === p.id);
+      if (!source?.incomplete) throw invalid;
+      source.incomplete = false;
+      source.reason = 'Recovered';
+      if (state.fault === 'Disk write error') state.fault = '';
+      log('Recovered ' + p.id);
+      break;
+    }
     case 'state.get':
       return;
     case 'clock.set': {
@@ -238,6 +306,7 @@ function command(method, p) {
       const project = archive.find((item) => item.id === p.id);
       if (
         !project ||
+        project.incomplete ||
         p.current !== projectId ||
         state.stopLocked ||
         state.takes.at(-1)?.end === null ||
@@ -248,6 +317,8 @@ function command(method, p) {
       if (storage.disk <= 0) throw { code: -32002, message: 'Not enough free space.' };
       if (projectId) finishProject();
       archive.splice(archive.indexOf(project), 1);
+      state.fault = '';
+      log('Resumed ' + project.id);
       projectId = project.id;
       periods = project.periods;
       periods.push(period(stamp(recorderNow()), project.duration, state.recording.inputs, periods));
@@ -265,6 +336,8 @@ function command(method, p) {
       if (projectId || storage.disk <= 0) throw invalid;
       const date = recorderNow();
       while (archive.some((a) => a.id === stamp(date))) date.setSeconds(date.getSeconds() + 1);
+      state.fault = '';
+      log('Capture started');
       projectId = stamp(date);
       periods = [period(projectId, 0, state.recording.inputs)];
       projectBits = state.recording.bits;
@@ -279,7 +352,7 @@ function command(method, p) {
         archive.find((a) => a.id === p.id),
         p,
       );
-      if (!plan) throw invalid;
+      if (!plan || archive.find((a) => a.id === p.id).incomplete) throw invalid;
       account();
       if (plan.size > storage[plan.target]) throw { code: -32002, message: 'Not enough free space.' };
       job = { ...plan, id: p.id, status: 'Running', start: Date.now(), length: 6000 };
@@ -299,6 +372,7 @@ function command(method, p) {
         !midi.every((id) => midiPorts.some((port) => port.id === id)) ||
         !Array.isArray(inputs) ||
         !inputs.includes(clock) ||
+        state.offline.includes(clock) ||
         new Set(inputs).size !== inputs.length ||
         !inputs.every((name) => devices.some((d) => d.name === name)) ||
         !(bits === 32 || (Number.isInteger(bits) && bits >= 16 && bits <= 24))
@@ -417,6 +491,7 @@ function command(method, p) {
         !Number.isInteger(level) ||
         level < -60 ||
         level > 0 ||
+        state.offline.includes(output) ||
         !Object.hasOwn(outputs, output) ||
         typeof output !== 'string' ||
         !Number.isInteger(first) ||
@@ -436,6 +511,7 @@ function command(method, p) {
         state.bpm = p.bpm;
       } else if (typeof p.click === 'boolean') {
         if (!state.click && p.click) state.beatOrigin = Date.now();
+        if (p.click && state.offline.includes(state.metro.output)) throw invalid;
         state.click = p.click;
       } else throw invalid;
       break;
@@ -491,7 +567,8 @@ function* meterFrames() {
       frame[i] = 1 + Math.round(((100 + levels[i]) * 254) / 100);
     }
     for (const { name, offset, count } of devices)
-      if (!state.recording.inputs.includes(name)) frame.fill(0, offset, offset + count);
+      if (state.offline.includes(name) || !state.recording.inputs.includes(name))
+        frame.fill(0, offset, offset + count);
     yield frame.slice();
   }
 }
