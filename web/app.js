@@ -760,7 +760,7 @@ function drawProjects() {
     <p>${project.reason || ''}</p>
     ${project.incomplete ? '' : `<details class="period"><summary>Samba · Demo</summary><code>smb://liverex/recordings/${project.id}/</code></details>`}
     ${project.incomplete ? '<button id="recover">Recover project · Demo</button>' : ''}
-    <button id="resumeProject">Hold to resume</button>
+    <button id="resumeProject"></button>
     <p id="resumeHint"></p>
     <div class="projectActions"><button id="exportProject">Export</button><button id="copyProject">Copy to USB</button></div>
     <h3>Recording periods · ${project.periods.length}</h3>
@@ -789,7 +789,7 @@ function drawProjects() {
   if ($('recover')) $('recover').onclick = () => rpc('demo.recover', { id: project.id });
   const resume = $('resumeProject');
   const blocked = projectId
-    ? 'Finish the active project in Projects before you resume this one.'
+    ? 'Finish active project before resume'
     : project.incomplete
       ? 'Recover the project first.'
       : running && job.id === project.id
@@ -798,6 +798,8 @@ function drawProjects() {
           ? 'Not enough free space.'
           : '';
   resume.disabled = !!blocked;
+  resume.textContent = projectId ? blocked : 'Hold to resume';
+  $('resumeHint').hidden = !!projectId;
   $('resumeHint').textContent =
     blocked ||
     'Continue at ' +
