@@ -237,6 +237,7 @@ fn add_inputs(
 pub fn run(
     device: Device,
     config: SupportedStreamConfig,
+    new_project: bool,
     open: impl FnOnce() -> Result<Project>,
 ) -> Result<()> {
     let channels = usize::from(config.channels());
@@ -294,6 +295,10 @@ pub fn run(
     project.event("gates.set", &layout)?;
     let mut others = Vec::new();
     add_inputs(&mut others, &sources, &inactive, format, &layout)?;
+    let mut recording = new_project;
+    if recording {
+        project.rec()?;
+    }
     let mut meter = std::env::var_os("LIVEREX_METERS").map(|_| Meter::new(channels));
     if meter.is_some() {
         report!(
@@ -316,7 +321,6 @@ pub fn run(
     });
     let reserve = (frames as u64 * channels as u64 * 5 + 64 * 1024 * 1024).max(256 * 1024 * 1024);
     let mut checked = Instant::now();
-    let mut recording = false;
     while fault.load(Relaxed) == 0 {
         let cmd = rx.try_recv();
         if drain(&mut reader, &mut project, meter.as_mut())? {

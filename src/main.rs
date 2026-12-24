@@ -98,7 +98,7 @@ fn main() -> Result<()> {
         .description()
         .map(|d| d.name().to_owned())
         .unwrap_or_default();
-    capture::run(device, input, || match saved {
+    capture::run(device, input, saved.is_none(), || match saved {
         Some(_) => Project::resume(path),
         None => Project::create_named(path, &Settings { device: id, format }, &name),
     })

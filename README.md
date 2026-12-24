@@ -23,8 +23,8 @@ cargo run --locked --release --bin liverex -- list
 ## Record
 
 Copy the input ID from the first column. Replace INPUT_ID below.
-Select a directory with sufficient free space. Capture starts immediately
-and includes all audio between takes until you finish the project.
+Select a directory with sufficient free space. The first take starts at frame zero.
+Capture continues between takes until you finish the project.
 
 ```sh
 cargo run --locked --release --bin liverex -- new ./recordings "INPUT_ID" 18
@@ -72,10 +72,11 @@ cargo build --release --bin liverex
 ```
 
 Open http://127.0.0.1:8790. Select audio inputs, the clock source, MIDI ports and precision in Settings.
-Select **New project** to start continuous capture. Use **Audio** for
+Select **New project** to start capture and the first take. Use **Audio** for
 the meters. Hold Stop to end a take. The lock applies to all clients.
 To end capture, unlock Stop, end the take and hold **Finish** in Projects.
 Select an archived project and hold **Resume** to add a segment.
+After you resume, select **REC** to start the next take.
 Each input device has its own media directory. A secondary input can
 start a new segment after a disconnect. Verify the clock alignment
 with a common pulse before a long recording. Use **Recover** to keep

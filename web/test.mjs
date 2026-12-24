@@ -258,13 +258,13 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   assert.equal((await request(31, 'take.start')).error.code, -32602);
   const opened = (await request(32, 'project.start')).result;
   assert.notEqual(opened.projectId, result.projectId);
-  assert.equal(opened.takes.length, 0);
+  assert.deepEqual(opened.takes, [{ start: 0, end: null }]);
   assert.equal(opened.markers.length, 0);
   assert.equal((await request(33, 'project.start')).error.code, -32602);
 
   const resume = (current) => request(34, 'project.resume', { id: result.projectId, current });
   assert.equal((await resume(null)).error.code, -32602);
-  await request(35, 'take.start');
+  assert.ok((await request(35, 'take.start')).error);
   assert.equal((await resume(opened.projectId)).error.code, -32602);
   await request(36, 'take.stop');
   await request(37, 'stop.lock', { locked: true });
@@ -376,7 +376,7 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   );
 
   await request(59, 'recording.set', result.recording);
-  await request(60, 'take.start');
+  assert.ok((await request(60, 'take.start')).error);
   await request(61, 'stop.lock', { locked: true });
   const port = async (name, online) => (await request(62, 'demo.port', { name, online })).result;
   assert.equal((await port('Zoom R16', false)).takes.at(-1).end, null);
@@ -499,10 +499,12 @@ test(
     const start = await request(a, 'project.start');
     const project = { id: start.result.projectId };
     assert.ok(project.id);
+    assert.deepEqual(start.result.takes, [{ start: 0, end: null }]);
     assert.equal(start.result.channels[0].label.preset, 'Audio');
     assert.ok(start.result.channels.every((ch) => ch.dynamics.enabled && ch.gate === -100));
     const initial = new DatabaseSync(join(root, project.id, 'project.sqlite3'), { readOnly: true });
     try {
+      assert.equal(initial.prepare('SELECT start_frame FROM takes WHERE end_frame IS NULL').get().start_frame, 0);
       const first = initial
         .prepare("SELECT frame,data FROM events WHERE kind='metro' ORDER BY id LIMIT 1")
         .get();
@@ -525,7 +527,7 @@ test(
     await request(b, 'channel.set', { index: 0, gate: -68 });
     await request(a, 'channel.set', { index: 0, arm: false });
     await request(a, 'marker.add');
-    assert.ok((await request(b, 'take.start')).result);
+    assert.ok((await request(b, 'take.start')).error);
     await request(a, 'stop.lock', { locked: true });
     assert.ok((await request(b, 'take.stop')).error);
     assert.ok((await request(b, 'project.finish', project)).error);
@@ -715,6 +717,7 @@ test(
     assert.equal(applied.channels[0].gate, -63);
     assert.equal(applied.channels[0].partner, fresh.channels[0].partner);
     assert.ok((await request(c, 'template.save', { ...activeLayout, replace: true })).result);
+    assert.ok((await request(c, 'take.stop')).result);
     assert.ok((await request(c, 'project.finish', { id: fresh.projectId })).result);
     const cleared = await request(c, 'template.default', { shape: layout.shape, name: '' });
     assert.equal(cleared.result.templates[0].selected, false);

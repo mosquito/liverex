@@ -379,6 +379,7 @@ function command(method, p) {
       while (archive.some((a) => a.id === stamp(date))) date.setSeconds(date.getSeconds() + 1);
       state.fault = '';
       state.exportOptions = {};
+      state.takes = [{ start: 0, end: null }];
       for (const ch of state.channels) ch.gate = -100;
       log('Capture started');
       projectId = stamp(date);

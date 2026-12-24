@@ -867,7 +867,7 @@ function drawStorage(ms) {
   $('liveStats').textContent = projectId
     ? time(ms) + ' · ' + sizeLabel(used + added)
     : state.live
-      ? 'New project starts continuous recording, including the time between takes.'
+      ? 'New project starts REC. Capture continues between takes.'
       : 'Start a new session to capture inputs.';
 }
 const layoutShape = (project) => project.banks?.map((b) => b.count).join('+');
