@@ -1484,43 +1484,58 @@ progress {
   overflow-wrap: anywhere;
 }
 #usbPicker {
+  overflow: auto;
+  --space: clamp(10px, 2vw, 18px);
   width: min(660px, 96vw);
-  padding: clamp(8px, 2vw, 18px);
+  padding: var(--space);
 }
-#browser {
+#browser,
+#usbPicker .projectActions {
   display: grid;
   grid-template-columns: 34% minmax(0, 1fr);
-  gap: clamp(8px, 2vw, 18px);
-  margin-bottom: 18px;
+  gap: var(--space);
+}
+#usbPicker .projectActions {
+  margin-top: var(--space);
+  padding-top: var(--space);
+  border-top: 1px solid #393e47;
 }
 #browser > div {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-}
-#browser > div + div {
-  border-left: 1px solid #393e47;
-  padding-left: clamp(8px, 2vw, 18px);
+  height: clamp(210px, 54dvh, 320px);
 }
 #browser h3 {
-  margin: 4px 0 8px;
+  margin: 0 0 4px;
+  font-size: 16px;
 }
-#drives {
+#drives,
+#entries {
   flex: 1;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 8px;
 }
-#drives button {
-  width: 100%;
+#drives button,
+#entries button {
   text-align: left;
   padding: 10px;
-  display: block;
-  margin-bottom: 8px;
   overflow-wrap: anywhere;
+}
+#drives button {
+  display: block;
 }
 #drives small {
   display: block;
+  font-size: 12px;
   font-weight: 400;
-  margin-top: 5px;
+  letter-spacing: normal;
+  line-height: 1.5;
+  margin-top: 4px;
   color: #b9c3cf;
 }
 #drives [aria-pressed='true'] {
@@ -1536,15 +1551,15 @@ progress {
 }
 #entries button {
   justify-content: space-between;
-  overflow-wrap: anywhere;
+  color: var(--mint);
+  min-height: 44px;
 }
 #entries button:after {
   content: '›';
   font-size: 20px;
 }
 #entries {
-  height: clamp(120px, 32vh, 300px);
-  align-content: start;
+  color: #bcc3cf;
 }
 #destination {
   overflow-wrap: anywhere;
@@ -1556,8 +1571,6 @@ progress {
   min-width: 0;
   min-height: 44px;
   padding: 0 8px;
-}
-#newFolder {
   flex: 1;
   background: #15191e;
   color: inherit;
@@ -1565,23 +1578,41 @@ progress {
   border-radius: 8px;
   font-size: 16px;
 }
+#usbPath {
+  max-height: 44px;
+  overflow: auto;
+  line-height: 22px;
+}
+#upDir {
+  flex: none;
+  font-size: 20px;
+}
 #usbPath,
 #jobInfo {
   overflow-wrap: anywhere;
 }
-#entries {
-  overflow: auto;
-  display: grid;
-  gap: 5px;
-  color: #bcc3cf;
+@media (max-height: 430px) {
+  #usbPicker {
+    --space: 8px;
+  }
 }
-#entries > * {
-  padding: 8px 12px;
-  min-height: 44px;
-  text-align: left;
-}
-#entries button {
-  color: var(--mint);
+@media (max-width: 540px) {
+  #drives button {
+    padding: 8px;
+  }
+  #drives small {
+    white-space: pre-line;
+    font-size: 11px;
+  }
+  .location:last-child {
+    flex-wrap: wrap;
+  }
+  #newFolder {
+    flex-basis: 100%;
+  }
+  #createDir {
+    flex: 1;
+  }
 }
 #exportForm {
   grid-template-columns: minmax(0, 1fr);

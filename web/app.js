@@ -1340,7 +1340,8 @@ function refreshDrive() {
     const button = document.createElement('button');
     button.setAttribute('aria-pressed', d === drive);
     const detail = document.createElement('small');
-    detail.textContent = d.status === 'Mounted' ? d.fs + ' · ' + sizeLabel(d.free) + ' free' : d.status;
+    detail.textContent =
+      d.status === 'Mounted' ? d.fs + '\n' + sizeLabel(d.free).replace(' ', '\u00a0') + ' free' : d.status;
     button.append(d.name, detail);
     button.onclick = () => {
       draftDrive = d.id;
@@ -1356,6 +1357,7 @@ function refreshDrive() {
   $('upDir').disabled = !mounted || !draftFolder;
   $('upDir').onclick = () => openFolder(draftFolder.split('/').slice(0, -1).join('/'));
   $('usbPath').textContent = mounted ? '/' + draftFolder : drive.status;
+  $('usbPath').scrollTop = $('usbPath').scrollHeight;
   $('entries').replaceChildren();
   if (!mounted) return;
   const prefix = draftFolder ? draftFolder + '/' : '';
