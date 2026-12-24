@@ -1,3 +1,6 @@
+import { categories, suffixes, number, title } from './palette.mjs';
+import { instruments } from './instruments.mjs';
+
 const $ = (id) => document.getElementById(id);
 const paths = {
   wave: 'M2 10v4m4-8v12M10 2v20m4-15v10m4-13v16m4-10v4',
@@ -12,13 +15,7 @@ const paths = {
   locked: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
   unlocked: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0M12 14v3',
   play: 'M6 4l13 8-13 8z',
-  drum: 'M2 9a10 3 0 1 0 20 0a10 3 0 1 0-20 0M2 9v8a10 3 0 0 0 20 0V9M5 2l6 7M19 1l-5 8M6 12v7m6-7v8m6-9v8',
-  cymbal: 'M12 3v15M3 9Q12 2 21 9Q12 12 3 9M6 21l6-4 6 4M3 13h18',
-  guitar: 'M12 9c-4-3-6 1-6 3-6 1-5 8 0 9 4 1 6-1 6-4 3 0 6-3 3-6L22 4l-2-2-8 7M9 14l2 2M5 16l2 2',
-  keys: 'M2 5h20v14H2zM7 5v14m5-14v14m5-14v14M6 5v7h2V5m8 0v7h2V5',
-  mic: 'M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-4 0h8',
-  kick: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M6 12a6 6 0 1 0 12 0a6 6 0 1 0-12 0M6 19l-2 3m14-3 2 3',
-  bass: 'M3 15v-6m4-4v14m5-17v20m5-17v14m4-10v6',
+  ...instruments,
 };
 const icon = (name) => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`;
 document.querySelectorAll('[data-icon]').forEach((i) => (i.innerHTML = icon(i.dataset.icon)));
@@ -54,7 +51,7 @@ function connect() {
     const changed = state && next.channels.some((ch, i) => ch.partner !== state.channels[i].partner);
     state = next;
     if (changed) {
-      const selected = $('panel').open && $('inputMeter');
+      const selected = $('panel').open && ($('inputMeter') || $('picker'));
       if (selected) $('panel').close();
       layout(selected ? +selected.dataset.channel : strips[0]?.index);
     }
@@ -149,7 +146,7 @@ function layout(anchor) {
     used += width;
     n += stereo ? 2 : 1;
   }
-  if (anchor !== undefined) page = banks.findLastIndex(first => first <= anchor - offset);
+  if (anchor !== undefined) page = banks.findLastIndex((first) => first <= anchor - offset);
   page = Math.max(0, Math.min(page, banks.length - 1));
   const first = banks[page];
   const end = banks[page + 1] ?? count;
@@ -163,25 +160,17 @@ function layout(anchor) {
     const index = offset + n;
     const ch = state.channels[index];
     const stereo = ch.partner != null;
-    const name = channelName(index);
-    const glyph =
-      ['kick', 'drum', 'cymbal', 'drum', 'bass', 'guitar', 'keys', 'mic', 'guitar'][index] || 'mic';
-    const color = ['#69bbff', '#72bbff', '#74c1ff', '#74c1ff', '#ba98ff', '#ffad75', '#f4ce69', '#6ee3bb'][
-      index % 8
-    ];
     const el = document.createElement('article');
     el.style.flexBasis = (stereo ? pair : mono) + 'px';
-    el.style.setProperty('--accent', color);
     const track = '<div class="track"><div></div><i></i></div>';
     el.classList.toggle('stereo', stereo);
-    el.innerHTML = `<button class="channel"><small>${pad(n + 1)}${stereo ? '–' + pad(n + 2) + ' · STEREO' : ''}</small>${icon(glyph)}<b></b></button>
+    el.innerHTML = `<button class="channel"><small>${pad(n + 1)}${stereo ? '–' + pad(n + 2) + ' · STEREO' : ''}</small>${icon(labelFor(index).preset)}<b></b></button>
       <div class="meter">${track}${stereo ? track : ''}
       <i class="threshold"></i>
       <div class="scale">${[0, 6, 12, 24, 36, 48, 64, 80, 90, 100].map((v) => `<span style="top:${position(v)}">${v ? '−' + v : 0}</span>`).join('')}</div></div>
       <button class="gate">Input Gate<span></span></button><button class="arm">REC</button>`;
-    el.querySelector('b').textContent = name;
+    const channel = el.querySelector('.channel');
     const arm = el.querySelector('.arm');
-    arm.setAttribute('aria-label', 'Hold to toggle REC for ' + name);
     arm.title = 'Hold to change REC';
     bindHold(
       arm,
@@ -189,10 +178,12 @@ function layout(anchor) {
       (armed) => rpc('channel.set', { index, arm: !armed }),
     );
     const gate = el.querySelector('.gate');
-    gate.onclick = el.querySelector('.channel').onclick = () => settings(index);
+    gate.onclick = () => settings(index);
+    channel.onclick = () => pick(index);
     $('strips').append(el);
     strips.push({
       index,
+      channel,
       arm,
       gate,
       threshold: el.querySelector('.threshold'),
@@ -206,9 +197,19 @@ function layout(anchor) {
     if (stereo) n++;
   }
 }
-function channelName(index) {
+function labelFor(index) {
   const ch = state.channels[index];
-  return ch.partner == null ? ch.name : ch.name + ' / ' + state.channels[ch.partner].name;
+  return ch.pairLabel ?? ch.label;
+}
+function channelName(index) {
+  return title(labelFor(index), index, state.channels[index].partner);
+}
+function color(preset) {
+  if (['Guitar', 'Acoustic', 'Rhythm'].includes(preset)) return '#ffad75';
+  if (['Keys', 'Synth', 'Piano', 'Pads'].includes(preset)) return '#f4ce69';
+  if (preset === 'Bass' || categories.Classic.includes(preset)) return '#ba98ff';
+  if (categories.Mics.includes(preset) || ['Vocal', 'Backing'].includes(preset)) return 'var(--mint)';
+  return categories.Live.includes(preset) ? '#ff99b5' : '#74c1ff';
 }
 const levelDb = (v) => (v ? ((v - 255) * 100) / 254 : -Infinity);
 const gatePosition = (db) => Math.max(0, 100 + db) + '%';
@@ -248,6 +249,13 @@ const rows = () =>
 function render() {
   if (!strips.length) layout();
   for (const s of strips) {
+    const { preset } = labelFor(s.index);
+    const name = channelName(s.index);
+    s.channel.querySelector('path').setAttribute('d', instruments[preset]);
+    s.channel.style.setProperty('--accent', color(preset));
+    s.channel.querySelector('b').textContent = name;
+    s.channel.title = 'Edit icon and name for ' + name;
+    s.arm.setAttribute('aria-label', 'Hold to toggle REC for ' + name);
     s.arm.setAttribute('aria-pressed', state.channels[s.index].arm);
     threshold(s, state.channels[s.index].gate);
   }
@@ -269,6 +277,85 @@ function show(title, html) {
   $('content').innerHTML = html;
   $('panel').showModal();
 }
+function pick(index) {
+  const { partner } = state.channels[index];
+  const draft = { ...labelFor(index) };
+  const input = pad(number(index)) + (partner == null ? '' : '–' + pad(number(partner)));
+  show(
+    $('device').value + ' · Input ' + input,
+    `
+    <div id="picker" data-channel="${index}">
+      <div id="preview"><strong aria-live="polite"></strong><button id="manual">Custom name</button></div>
+      <input id="custom" aria-label="Custom name" maxlength="40" autocomplete="off" hidden>
+      <div id="groups" aria-label="Category" role="group"></div>
+      <div id="tiles" aria-label="Instrument" role="group"></div>
+      <div id="suffix" aria-label="Suffix" role="group"></div>
+      <div id="actions"><button id="link">Gate &amp; Stereo Link</button><button id="apply">Apply</button></div>
+    </div>`,
+  );
+  const custom = $('custom');
+  custom.value = draft.custom;
+  function preview() {
+    draft.custom = custom.value.trim();
+    const name = $('preview').firstElementChild;
+    name.textContent = title(draft, index, partner);
+    name.insertAdjacentHTML('afterbegin', icon(draft.preset));
+    name.style.color = color(draft.preset);
+    $('manual').textContent = custom.hidden ? 'Custom name' : 'Auto name';
+    for (const button of $('tiles').children)
+      button.setAttribute('aria-pressed', button.value === draft.preset);
+    for (const button of $('suffix').children)
+      button.setAttribute('aria-pressed', !draft.custom && button.value === draft.suffix);
+  }
+  function choices(id, values, select) {
+    $(id).replaceChildren(
+      ...values.map((value) => {
+        const button = document.createElement('button');
+        button.value = value;
+        button.textContent = value;
+        button.onclick = () => select(value);
+        if (id === 'tiles') {
+          button.insertAdjacentHTML('afterbegin', icon(value));
+          button.style.setProperty('--accent', color(value));
+        }
+        return button;
+      }),
+    );
+  }
+  function auto() {
+    custom.hidden = true;
+    custom.value = '';
+    preview();
+  }
+  function group(category) {
+    for (const button of $('groups').children) button.setAttribute('aria-pressed', button.value === category);
+    choices('tiles', categories[category], (preset) => {
+      draft.preset = preset;
+      auto();
+    });
+    preview();
+  }
+  const groups = Object.keys(categories);
+  choices('groups', groups, group);
+  choices('suffix', suffixes, (suffix) => {
+    draft.suffix = suffix;
+    auto();
+  });
+  group(groups.find((key) => categories[key].includes(draft.preset)));
+  $('manual').onclick = () => {
+    if (!custom.hidden) return auto();
+    custom.hidden = false;
+    custom.placeholder = title({ ...draft, custom: '' }, index, partner);
+    custom.focus();
+    preview();
+  };
+  custom.oninput = preview;
+  $('apply').onclick = () => {
+    rpc('channel.label', { index, partner, ...draft });
+    $('panel').close();
+  };
+  $('link').onclick = () => settings(index);
+}
 function settings(index) {
   const ch = state.channels[index];
   const stereo = ch.partner != null;
@@ -288,7 +375,7 @@ function settings(index) {
   const links = $('links');
   for (const partner of stereo ? [null] : adjacent) {
     const button = document.createElement('button');
-    button.textContent = stereo ? 'Split into mono channels' : 'Link with ' + state.channels[partner].name;
+    button.textContent = stereo ? 'Split into mono channels' : 'Link with ' + channelName(partner);
     button.onclick = () => rpc('channel.set', { index, partner });
     links.append(button);
   }
@@ -344,7 +431,7 @@ $('device').onchange = () => {
 };
 window.onresize = () => {
   if (state) {
-    layout(strips.find(s => s.tracks.length === 2)?.index ?? strips[0]?.index);
+    layout(strips.find((s) => s.tracks.length === 2)?.index ?? strips[0]?.index);
     render();
   }
 };

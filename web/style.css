@@ -661,3 +661,97 @@ dialog::backdrop {
     min-width: 90px;
   }
 }
+#panel {
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+#panel:has(#picker) {
+  width: min(520px, 96vw);
+}
+#content:has(#picker) {
+  padding: clamp(8px, 2vw, 16px);
+}
+#picker {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#picker > div {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 6px;
+}
+#picker #preview {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+#preview strong {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 19px;
+}
+#preview svg,
+#tiles svg {
+  width: 26px;
+  height: 26px;
+  flex: none;
+}
+#manual {
+  color: var(--soft);
+  background: none;
+  padding: 0 10px;
+  font-size: 13px;
+}
+#custom {
+  min-width: 0;
+  border: 1px solid var(--mint);
+  background: var(--bg);
+  color: white;
+  padding: 12px;
+  border-radius: 9px;
+  font-size: 16px;
+}
+#picker #tiles {
+  grid-template-columns: repeat(4, 1fr);
+  grid-auto-flow: row;
+  min-height: calc(4 * clamp(58px, 9vh, 76px) + 18px);
+  align-content: start;
+}
+#tiles button {
+  height: clamp(58px, 9vh, 76px);
+  flex-direction: column;
+  gap: 4px;
+  background: #22262e;
+  font-size: 13px;
+}
+#tiles svg {
+  color: var(--accent);
+}
+#picker [aria-pressed='true'] {
+  border-color: var(--mint);
+  color: var(--mint);
+  background: #203b35;
+}
+#apply {
+  color: #10241d;
+  background: var(--mint);
+}
+@media (max-width: 420px) {
+  #picker button {
+    font-size: 13px;
+    padding: 0 1px;
+  }
+  #picker #tiles button {
+    font-size: 11px;
+  }
+  #preview strong {
+    font-size: 16px;
+  }
+}
+@media (max-height: 600px) {
+  #picker {
+    gap: 5px;
+  }
+}

@@ -1,9 +1,12 @@
+import { presets, suffixes } from './palette.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { WebSocketServer, WebSocket } from 'ws';
 
 const files = new Map([
   ['/', 'index.html'],
+  ['/palette.mjs', 'palette.mjs'],
+  ['/instruments.mjs', 'instruments.mjs'],
   ['/app.js', 'app.js'],
   ['/style.css', 'style.css'],
 ]);
@@ -33,7 +36,7 @@ const names = [
   'Guitar',
   'Keys',
   'Vocal',
-  'Guitar 2',
+  'Guitar',
   'Backing',
   'OH L',
   'OH R',
@@ -43,17 +46,20 @@ const names = [
   'Piano R',
   'Aux L',
   'Aux R',
-  'Vocal 2',
-  'Bass DI',
+  'Vocal',
+  'DI',
   'Brass',
   'Strings',
-  'Perc 1',
-  'Perc 2',
+  'Perc',
+  'Perc',
   'Hall L',
   'Hall R',
 ];
 const state = {
-  channels: names.map((name, i) => ({ name, arm: i % 8 !== 3, gate: -54, partner: null })),
+  channels: names.map((name, i) => {
+    const [preset, suffix = '$NUM'] = name.split(' ');
+    return { label: { preset, suffix, custom: '' }, arm: i % 8 !== 3, gate: -54, partner: null };
+  }),
   bpm: 120,
   click: false,
   stopLocked: false,
@@ -82,14 +88,37 @@ function command(method, p) {
     case 'marker.add':
       state.markers.push(elapsed());
       break;
+    case 'channel.label': {
+      const { index, preset, suffix, custom, partner } = p;
+      const ch = state.channels[index];
+      if (
+        !Number.isInteger(index) ||
+        !ch ||
+        partner !== ch.partner ||
+        (partner !== null && partner < index) ||
+        !presets.includes(preset) ||
+        !suffixes.includes(suffix) ||
+        typeof custom !== 'string' ||
+        custom.length > 40 ||
+        /[\x00-\x1f]/.test(custom)
+      )
+        throw invalid;
+      const label = { preset, suffix, custom: custom.trim() };
+      if (partner === null) ch.label = label;
+      else ch.pairLabel = label;
+      break;
+    }
     case 'channel.set': {
       const ch = state.channels[p.index];
       if (!Number.isInteger(p.index) || !ch) throw invalid;
       const other = state.channels[ch.partner] ?? ch;
       if (typeof p.arm === 'boolean') ch.arm = other.arm = p.arm;
       else if (Number.isInteger(p.gate) && p.gate >= -100 && p.gate <= 0) ch.gate = other.gate = p.gate;
-      else if (p.partner === null) ch.partner = other.partner = null;
-      else if (
+      else if (p.partner === null) {
+        ch.partner = other.partner = null;
+        delete ch.pairLabel;
+        delete other.pairLabel;
+      } else if (
         Number.isInteger(p.partner) &&
         Math.abs(p.partner - p.index) === 1 &&
         p.index < 18 === p.partner < 18 &&
@@ -99,6 +128,8 @@ function command(method, p) {
         const partner = state.channels[p.partner];
         ch.partner = p.partner;
         partner.partner = p.index;
+        const left = state.channels[Math.min(p.index, p.partner)];
+        left.pairLabel = { preset: left.label.preset, suffix: '$NUM', custom: '' };
         partner.arm = ch.arm;
         partner.gate = ch.gate;
       } else throw invalid;
