@@ -21,9 +21,13 @@ export const server = createServer((req, res) => {
   );
   res.end(readFileSync(new URL(name, import.meta.url)));
 });
+export function allowedOrigin(origin, host, proxy = process.env.LIVEREX_ORIGIN) {
+  if (proxy && proxy.startsWith('https://') && origin === proxy && host === proxy.slice(8)) return true;
+  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) && origin === 'http://' + host;
+}
 export const ws = new WebSocketServer({
   server,
   path: '/ws',
   maxPayload: 4096,
-  verifyClient: ({ origin, req }) => origin === 'http://' + req.headers.host,
+  verifyClient: ({ origin, req }) => allowedOrigin(origin, req.headers.host),
 });

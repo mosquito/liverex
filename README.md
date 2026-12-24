@@ -1,6 +1,6 @@
 # LiveRex
 
-The Rust recorder captures one input device. The browser demo runs separately.
+The Rust recorder uses one input as the clock for all selected devices. The browser demo runs separately.
 
 ## Build
 
@@ -55,15 +55,15 @@ The recorder stores settings, segment paths and take boundaries in
 ## Limits
 
 The queue holds up to five seconds of input, with a limit of 256 MiB.
-A full queue, a stream error or five seconds without input stops capture.
+A full clock input queue, a clock stream error or five seconds without clock input stops capture.
 The recorder writes the queued frames and marks the project incomplete.
-Check disk space manually. Use `finish` before you close the terminal.
+The recorder checks free space each second and reserves at least 256 MiB. Use `finish` before you close the terminal.
 A forced exit or disk error can leave the project open. Resume accepts
 only projects that closed successfully.
 
 ## Browser control
 
-Install Node.js 24 or later. Build the release binary first. From the
+Install Node.js 24 or later. Install FFmpeg for audio export. Build the release binary first. From the
 repository root, run these commands.
 
 ```sh
@@ -71,11 +71,26 @@ npm --prefix web ci
 npm --prefix web run live
 ```
 
-Open http://127.0.0.1:8790. Check the input and precision in Settings.
+Open http://127.0.0.1:8790. Select audio inputs, the clock source, MIDI ports and precision in Settings.
 Select **New project** to start continuous capture. Use **Audio** for
 the meters. Hold Stop to end a take. The lock applies to all clients.
 To end capture, unlock Stop, end the take and hold **Finish** in Projects.
 Select an archived project and hold **Resume** to add a segment.
+Each input device has its own media directory. A secondary input can
+start a new segment after a disconnect. Verify the clock alignment
+with a common pulse before a long recording. Use **Recover** to keep
+complete audio blocks after a failure. Keep the original media.
+
+In Projects, select an archive to change the stereo layout or export.
+STEMS supports WAV and FLAC. RAW includes all stored audio. Without
+RAW, the export joins takes and inserts silence for disabled channels.
+RPP uses full WAV sources and positions items on the project timeline.
+Set `EXPORTS` to change the local export directory. Allow space for the
+uncompressed audio. USB operations require access to the selected volume.
+
+Settings shows the recorder time. Manual changes require the system
+permission to set time and confirmation that network time is off.
+The recording timeline uses frames. A clock change affects new file names.
 
 The server reads the input list at startup. It uses the repository
 `recordings` directory by default. Set `RECORDINGS` to change this path.
@@ -96,7 +111,7 @@ The server sends disk and time updates as `storage.changed`.
 | Method | Parameters |
 | --- | --- |
 | `state.get`, `project.start`, `take.start`, `take.stop` | None |
-| `recording.set` | `device` (input ID), `bits` |
+| `recording.set` | `device` (clock ID), `secondary` (IDs), `midi` (IDs), `bits` |
 | `project.finish`, `project.resume` | `id` (project directory name) |
 | `stop.lock` | `locked` (boolean) |
 
@@ -147,3 +162,20 @@ Use one server to control this archive. Resume projects through this
 server. It removes the visible path before capture and publishes a new
 snapshot after Finish. A client can retain data that it already read.
 The server does not install or enable the SMB service.
+
+## Headless operation
+
+On Linux, build in `/opt/liverex` and install the web dependencies.
+Use a dedicated `liverex` account with access to the audio devices.
+Check the Node path in `deploy/liverex.service`. Install the unit in
+`/etc/systemd/system`. Use `/etc/liverex.env` for local settings.
+Run `systemctl daemon-reload` and `systemctl enable --now liverex`.
+The unit starts the control server. An operator must start capture.
+On macOS and Windows, run `node web/live.mjs` as the user with access
+to the audio devices. Use Finish before you stop the process.
+
+For tablet access, keep the server on loopback. Use a local HTTPS proxy
+with authentication for the page and the WebSocket. Preserve the Host and
+Origin headers. Set `LIVEREX_ORIGIN` to the exact public origin, for example
+`https://recorder.example.org`, without a final slash. The origin check
+does not authenticate users. Do not expose the Node port to the network.

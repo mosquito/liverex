@@ -12,7 +12,7 @@ setInterval(async () => {
     ntp = next;
     notify('state.changed', snapshot());
   }
-}, 30000);
+}, 30000).unref();
 import { server, ws } from './server.mjs';
 
 import { archiveShare } from './share.mjs';
@@ -371,7 +371,7 @@ function start(project) {
     pending = null;
   });
   child.once('close', (code) => {
-    const finished = code === 0 && pending?.event === 'finish';
+    const finished = code === 0 && (stopping || pending?.event === 'finish');
     const id = current?.id;
     child = current = null;
     scan();
@@ -381,7 +381,7 @@ function start(project) {
     stopLocked = false;
     if (finished) {
       logEvent('Finished ' + id);
-      pending.resolve();
+      pending?.resolve();
     } else {
       fault = archive.find((p) => p.id === id)?.reason || 'Capture failed. Check the input and disk.';
       logEvent(fault);
@@ -649,7 +649,19 @@ setInterval(() => {
   } catch (e) {
     console.error(e.message);
   }
-}, 2000);
+}, 2000).unref();
+let stopping = false;
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  server.close();
+  for (const client of ws.clients) client.terminate();
+  if (worker?.connected) worker.send({ cancel: true });
+  // EOF lets the recorder drain its queues and close the active take.
+  if (child && !child.stdin.writableEnded) child.stdin.end();
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 server.listen(Number(process.env.PORT ?? 8790), process.env.HOST ?? '127.0.0.1', () => {
   console.log('http://' + server.address().address + ':' + server.address().port);
 });

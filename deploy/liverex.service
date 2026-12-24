@@ -1,0 +1,19 @@
+[Unit]
+Description=LiveRex recorder
+After=sound.target
+
+[Service]
+User=liverex
+SupplementaryGroups=audio
+WorkingDirectory=/opt/liverex/web
+StateDirectory=liverex
+Environment=RECORDINGS=/var/lib/liverex/recordings
+Environment=EXPORTS=/var/lib/liverex/exports
+EnvironmentFile=-/etc/liverex.env
+ExecStart=/usr/bin/node live.mjs
+Restart=on-failure
+KillMode=mixed
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

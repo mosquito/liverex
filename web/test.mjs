@@ -530,6 +530,20 @@ test(
       if (format === 'RPP') assert.ok(readFileSync(join(job.path, 'session.rpp'), 'utf8').includes('Bass'));
       if (format === 'STEMS') assert.ok(readFileSync(join(job.path, 'markers.mid')).length > 22);
     }
+    if (process.platform !== 'win32') {
+      assert.ok((await request(c, 'project.resume', project)).result.projectId);
+      assert.ok((await request(c, 'take.start')).result);
+      const closed = once(server, 'exit');
+      server.kill('SIGTERM');
+      assert.equal((await closed)[0], 0);
+      const db = new DatabaseSync(join(root, project.id, 'project.sqlite3'), { readOnly: true });
+      try {
+        assert.equal(db.prepare('SELECT status FROM project').get().status, 'finished');
+        assert.equal(db.prepare('SELECT count(*) AS n FROM takes WHERE end_frame IS NULL').get().n, 0);
+      } finally {
+        db.close();
+      }
+    }
   },
 );
 
@@ -730,4 +744,12 @@ test('publish only closed media and revoke access before resume', async (t) => {
   db.close();
   assert(!existsSync(visible));
   assert.equal(readFileSync(join(root, id, path), 'utf8'), 'data');
+});
+
+import { allowedOrigin } from './server.mjs';
+test('allow local control and the configured HTTPS proxy only', () => {
+  assert(allowedOrigin('http://127.0.0.1:8790', '127.0.0.1:8790'));
+  assert(!allowedOrigin('http://other', 'other'));
+  assert(!allowedOrigin('https://other', 'localhost', 'https://recorder'));
+  assert(allowedOrigin('https://recorder', 'recorder', 'https://recorder'));
 });
