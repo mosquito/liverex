@@ -444,6 +444,9 @@ test(
     const start = await request(a, 'project.start');
     const project = { id: start.result.projectId };
     assert.ok(project.id);
+    const metro={...start.result.metro,signature:'11/16',accents:[0,3,7],bpm:145};
+    assert.equal((await request(a,'metro.set',metro)).result.bpm,145);
+    assert.equal((await request(a,'tempo.set',{click:false})).result.click,false);
     await request(a, 'channel.label', {
       index: 0,
       preset: 'Bass',
@@ -485,6 +488,7 @@ test(
     }
     const restored = (await request(c, 'project.resume', project)).result;
     assert.deepEqual(restored.recording.midi,midi);
+    assert.equal(restored.metro.signature,'11/16');
     assert.equal(restored.channels[0].label.custom, 'Bass DI');
     assert.equal(restored.channels[0].gate, -68);
     assert.equal(restored.channels[0].arm, false);

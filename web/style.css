@@ -1798,14 +1798,12 @@ progress {
   }
 }
 
-.recorder .tempo,
+.legacy .tempo,
 .legacy nav [value='midi'],
 .recorder #usb {
   display: none;
 }
-.recorder aside {
-  grid-template-columns: 1fr;
-}
+
 .recorder .badge {
   color: var(--mint);
 }

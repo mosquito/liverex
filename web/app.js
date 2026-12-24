@@ -497,13 +497,16 @@ function render() {
   if (state.live && !state.markers) return;
   $('total').textContent = state.markers.length;
   $('markers').innerHTML = rows();
-  if (state.live) return;
+  if (state.live && !state.metro) return;
+  if (state.live) for (const b of document.querySelectorAll('.tempo button')) b.disabled = !state.projectId;
   $('bpm').textContent = state.bpm;
   $('beats').innerHTML = Array.from({ length: parseInt(state.metro.signature) }, (_, i) =>
     state.metro.accents.includes(i) ? '<i class="accent"></i>' : '<i></i>',
   ).join('');
-  $('play').disabled = state.offline.includes(state.metro.output);
-  $('play').innerHTML = icon(state.click ? 'stop' : 'play') + (state.click ? 'Stop' : 'Start');
+  $('play').disabled = (state.live && !state.projectId) || state.offline.includes(state.metro.output);
+  $('play').innerHTML =
+    icon(state.click ? 'stop' : 'play') +
+    (state.click ? 'Stop' : state.live && !state.canPlay ? 'Visual only' : 'Start');
 }
 function show(title, html) {
   $('title').textContent = title;
@@ -1366,6 +1369,7 @@ function drawClickPreview() {
 new ResizeObserver(drawClickPreview).observe($('clickPreview'));
 $('meterConfig').onclick = () => {
   const m = state.metro;
+  const available = state.outputs ?? outputs;
   const [numerator, denominator] = m.signature.split('/').map(Number);
   const initialBpm = state.bpm;
   const draftTaps = [];
@@ -1392,7 +1396,7 @@ $('meterConfig').onclick = () => {
     <strong>Click</strong>
     ${clickControls.map(([key, label, min, max, , unit]) => slider(key === 'level' ? 'clickLevel' : key, label, min, max, m[key], unit)).join('')}
     <small>Each click uses a separate sample. Levels are relative to the master level.</small>
-    <label>USB interface<select id="output">${options(Object.keys(outputs), m.output)}</select></label>
+    <label>USB interface<select id="output"></select></label>
     <div id="outputMode" role="group" aria-label="USB output mode">
       <button id="monoOut">Mono</button><button id="stereoOut">Stereo</button>
     </div>
@@ -1402,6 +1406,9 @@ $('meterConfig').onclick = () => {
   <div class="projectActions"><button id="cancelMetro">Cancel</button><button class="primary" id="applyMetro">Apply</button></div>`,
   );
   sliders();
+  $('output').replaceChildren(
+    ...Object.keys(available).map((key) => new Option(key, key, false, key === m.output)),
+  );
   const bpm = $('editBpm');
   bpm.oninput = () => {
     draftTaps.length = 0;
@@ -1456,7 +1463,7 @@ $('meterConfig').onclick = () => {
     const channel = channels[device] ?? 1;
     const first = pair && channel % 2 === 0 ? channel - 1 : channel;
     output.replaceChildren();
-    for (let i = 1; i <= outputs[device]; i += pair ? 2 : 1) {
+    for (let i = 1; i + Number(pair) <= available[device]; i += pair ? 2 : 1) {
       output.add(new Option(pair ? i + '–' + (i + 1) : String(i), i, false, i === first));
     }
   }
@@ -1535,7 +1542,7 @@ setInterval(() => {
       (100 * (state.serverTime + performance.now() - received - state.job.start)) / state.job.length,
     );
   $('timer').textContent = time(ms);
-  if (!state.live) showBeat(state.serverTime + performance.now() - received);
+  if (state.metro) showBeat((state.live ? state.ms : state.serverTime) + performance.now() - received);
 }, 40);
 connect();
 $('status').onclick = () => {

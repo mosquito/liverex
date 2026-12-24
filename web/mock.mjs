@@ -1,6 +1,6 @@
 import { loadProjects, saveProject } from './store.mjs';
 import { usbError, usbFiles, exportPlan, gigabytesPerHour } from './projects.mjs';
-import { validSignature, outputs, clickControls, gateControls, devices, midiPorts } from './recording.mjs';
+import { metroSettings, outputs, clickControls, gateControls, devices, midiPorts } from './recording.mjs';
 import { updateChannels } from './channels.mjs';
 import { WebSocket } from 'ws';
 import { server, ws } from './server.mjs';
@@ -514,37 +514,10 @@ function command(method, p) {
       updateChannels(state.channels, method, p, (a, b) => a < 18 === b < 18);
       break;
     case 'metro.set': {
-      const { signature, accents, division, countIn, output, first, pair } = p;
-      if (
-        !validSignature(signature) ||
-        !Array.isArray(accents) ||
-        !accents.every((i) => Number.isInteger(i) && i >= 0 && i < parseInt(signature)) ||
-        ![1, 2, 3, 4].includes(division) ||
-        ![0, 1, 2, 4].includes(countIn) ||
-        !clickControls.every(
-          ([key, , min, max]) => Number.isInteger(p[key]) && p[key] >= min && p[key] <= max,
-        ) ||
-        state.offline.includes(output) ||
-        !Object.hasOwn(outputs, output) ||
-        typeof output !== 'string' ||
-        !Number.isInteger(first) ||
-        first < 1 ||
-        typeof pair !== 'boolean' ||
-        first > outputs[output] ||
-        (pair && (first === outputs[output] || first % 2 !== 1))
-      )
-        throw invalid;
+      if (state.offline.includes(p.output)) throw invalid;
+      const next = metroSettings(p, outputs);
       if (p.bpm !== undefined) setBpm(p.bpm);
-      state.metro = {
-        signature,
-        accents,
-        division,
-        countIn,
-        output,
-        first,
-        pair,
-        ...Object.fromEntries(clickControls.map(([key]) => [key, p[key]])),
-      };
+      state.metro = next;
       break;
     }
     case 'tempo.set':

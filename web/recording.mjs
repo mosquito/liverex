@@ -51,3 +51,34 @@ export function tapTempo(taps, now) {
   if (taps.length < 2) return;
   return Math.round((60000 * (taps.length - 1)) / (now - taps[0]));
 }
+
+export function metroSettings(p, outputs) {
+  const { signature, accents, division, countIn, output, first, pair } = p;
+  if (
+    !validSignature(signature) ||
+    !Array.isArray(accents) ||
+    !accents.every((i) => Number.isInteger(i) && i >= 0 && i < parseInt(signature)) ||
+    ![1, 2, 3, 4].includes(division) ||
+    ![0, 1, 2, 4].includes(countIn) ||
+    !clickControls.every(([key, , min, max]) => Number.isInteger(p[key]) && p[key] >= min && p[key] <= max) ||
+    !Object.hasOwn(outputs, output) ||
+    typeof output !== 'string' ||
+    !Number.isInteger(first) ||
+    first < 1 ||
+    typeof pair !== 'boolean' ||
+    first > outputs[output] ||
+    (pair && (first === outputs[output] || first % 2 !== 1))
+  )
+    throw { code: -32602, message: 'Invalid metronome settings' };
+
+  return {
+    signature,
+    accents,
+    division,
+    countIn,
+    output,
+    first,
+    pair,
+    ...Object.fromEntries(clickControls.map(([key]) => [key, p[key]])),
+  };
+}

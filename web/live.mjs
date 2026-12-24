@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { readFileSync, mkdirSync, readdirSync, statfsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, readdirSync, statfsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,6 +9,7 @@ import { defaults, updateChannels } from './channels.mjs';
 import { color } from './palette.mjs';
 const schema = readFileSync(new URL('../src/events.sql', import.meta.url), 'utf8');
 
+import { metroSettings } from './recording.mjs';
 const root = resolve(process.env.RECORDINGS || join(import.meta.dirname, '../recordings'));
 const exe = join(
   import.meta.dirname,
@@ -35,6 +36,33 @@ let source = inputs[0],
   pending,
   stopLocked = false,
   fault = '';
+const outputs = execFileSync(exe, ['outputs'], { encoding: 'utf8' })
+  .split(/\r?\n/)
+  .filter(Boolean)
+  .map((s) => JSON.parse(s));
+const samples = resolve(process.env.LIVEREX_SAMPLES || join(import.meta.dirname, '../samples'));
+const canPlay = ['accent', 'beat', 'sub'].every((k) => existsSync(join(samples, k + '.wav')));
+const out = outputs.find((o) => o.id === source?.id) ?? outputs[0];
+const destinations = Object.fromEntries(outputs.map((o) => [o.name, o.count]));
+if (!outputs.length) destinations.Visual = 2;
+let tempo = {
+    bpm: 120,
+    click: false,
+    metro: {
+      signature: '4/4',
+      division: 1,
+      accents: [0],
+      countIn: 0,
+      level: -18,
+      accentLevel: 0,
+      beatLevel: -6,
+      subLevel: -12,
+      output: out?.name ?? 'Visual',
+      first: out?.count === 18 ? 17 : 1,
+      pair: out?.count !== 1,
+    },
+  },
+  beatOrigin = 0;
 let archive = [];
 const valid = /^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$/;
 
@@ -54,10 +82,15 @@ function readProject(id) {
       throw new Error('Invalid segment path');
     const takes = db.prepare('SELECT start_frame AS start,end_frame AS end FROM takes ORDER BY id').all();
     const ms = (frames) => Math.round((frames * 1000) / p.rate);
+    let savedTempo;
     let ports = [],
       channels = defaults(p.channels),
       markers = [];
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").get()) {
+      savedTempo = JSON.parse(
+        db.prepare("SELECT data FROM events WHERE kind='metro' ORDER BY id DESC LIMIT 1").get()?.data ??
+          'null',
+      );
       ports = JSON.parse(
         db.prepare("SELECT data FROM events WHERE kind='midi.ports' ORDER BY id DESC LIMIT 1").get()?.data ??
           '[]',
@@ -74,6 +107,7 @@ function readProject(id) {
         .map((row) => ms(row.frame));
     }
     return {
+      savedTempo,
       midi: ports,
       channels,
       markers,
@@ -118,6 +152,11 @@ function disk() {
 function snapshot() {
   return {
     live: true,
+    ...tempo,
+    beatOrigin,
+    serverTime: current?.duration ?? 0,
+    outputs: destinations,
+    canPlay,
     midiPorts,
     devices: inputs,
     projectId: current?.id ?? null,
@@ -161,7 +200,12 @@ function start(project) {
   if (project) midi = project.midi;
   child = spawn(exe, args, {
     detached: process.platform !== 'win32',
-    env: { ...process.env, LIVEREX_METERS: '1', LIVEREX_MIDI: JSON.stringify(midi) },
+    env: {
+      ...process.env,
+      LIVEREX_METERS: '1',
+      LIVEREX_SAMPLES: samples,
+      LIVEREX_MIDI: JSON.stringify(midi),
+    },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   child.on('error', console.error);
@@ -169,6 +213,10 @@ function start(project) {
   const lines = createInterface({ input: child.stdout });
   lines.on('line', (line) => {
     const [event, value, data] = line.split(' ');
+    if (event === 'CLICK_ERROR') {
+      fault = 'Click output unavailable';
+      notify('state.changed', snapshot());
+    }
     if (event === 'PORTS') {
       const connected = JSON.parse(line.slice(6));
       const next = midi.filter((id) => !connected.includes(id));
@@ -200,6 +248,7 @@ function start(project) {
       archive = archive.filter((p) => p.id !== value);
       source = inputs.find((d) => d.id === current.device);
       bits = current.bits;
+      if (current.savedTempo) tempo = { ...current.savedTempo, click: false };
       current.baseSize = current.size;
       current.baseMs = current.duration;
       fault = '';
@@ -214,6 +263,7 @@ function start(project) {
   child.once('close', (code) => {
     const finished = code === 0 && pending?.event === 'finish';
     child = current = null;
+    tempo.click = false;
     offline = [];
     stopLocked = false;
     if (finished) pending.resolve();
@@ -232,6 +282,21 @@ async function control(method, p) {
   check(!pending, 'Recorder busy', -32002);
   const active = current?.takes.at(-1)?.end === null;
   switch (method) {
+    case 'metro.set':
+    case 'tempo.set': {
+      check(current, 'Start a project first');
+      const bpm = p.bpm ?? tempo.bpm;
+      check(Number.isInteger(bpm) && bpm >= 40 && bpm <= 240);
+      const metro = method === 'metro.set' ? metroSettings(p, destinations) : tempo.metro;
+      const click = method === 'tempo.set' ? (p.click ?? tempo.click) : tempo.click;
+      check(typeof click === 'boolean');
+      const device = canPlay ? (outputs.find((o) => o.name === metro.output)?.id ?? null) : null;
+      const next = { bpm, metro, click, device };
+      child.stdin.write('EVENT metro ' + JSON.stringify(next) + '\n');
+      beatOrigin = ((await acknowledge('EVENT')) * 1000) / source.rate;
+      tempo = next;
+      return;
+    }
     case 'marker.add':
     case 'channel.label':
     case 'channel.set':

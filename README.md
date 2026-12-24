@@ -102,3 +102,12 @@ The server sends disk and time updates as `storage.changed`.
 
 Each binary message contains one peak byte per channel in input order.
 Zero means silence. Values 1 through 255 map to −100 through 0 dBFS.
+
+## Click samples
+
+Put your recordings in `samples/beat.wav`, `samples/accent.wav` and
+`samples/sub.wav` before server startup. Use mono PCM16 files at the
+project rate, up to five seconds each. Set `LIVEREX_SAMPLES` for another
+directory. Without the files, Start shows only the visual beat.
+Use a float output at the project rate. Check the output route before
+you start the click.
