@@ -172,12 +172,12 @@ Use these file names for the recorded clicks.
 | Beat | `click-sub.flac` | `beat.wav` |
 | Subdivision | `click-div.flac` | `sub.wav` |
 
-Put your recordings in `samples/beat.wav`, `samples/accent.wav` and
-`samples/sub.wav` before server startup. Use mono PCM16 files at the
-project rate, up to five seconds each. Set `LIVEREX_SAMPLES` for another
-directory. Without the files, Start shows only the visual beat.
-Use a float output at the project rate. Check the output route before
-you start the click.
+Use Git LFS to get the files in `samples/`. Set `LIVEREX_SAMPLES` to use
+another directory. Use mono PCM16 WAV files of up to five seconds each.
+The recorder converts the clicks to the output sample rate in memory.
+The input clock controls the tempo. Without the files, Start shows only
+the visual beat. Select one channel or a stereo pair. Check the output
+route and level before you start the click.
 
 ## Clock test
 

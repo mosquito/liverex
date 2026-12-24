@@ -150,7 +150,7 @@ fn endpoint(id: &str) -> String {
     format!("{}:{dev}", name.as_deref().unwrap_or(card).trim())
 }
 
-fn input_choices(inputs: &mut [V], banks: &[V], preferred: Option<&str>) -> Result<Vec<V>> {
+fn device_choices(inputs: &mut [V], banks: &[V], preferred: Option<&str>) -> Result<Vec<V>> {
     let mut choices: Vec<V> = vec![];
     let mut keys = std::collections::HashMap::new();
     let mut indices = vec![];
@@ -196,21 +196,9 @@ impl Recorder {
         fs::create_dir_all(&root)?;
         let root = root.canonicalize()?;
         let exports = PathBuf::from(env::var("EXPORTS").unwrap_or("exports".into()));
-        let outputs = list("outputs").unwrap_or_default();
-        let mut destinations = json!({});
-        for d in &outputs {
-            destinations[string(&d["name"])?] = d["count"].clone()
-        }
-        if outputs.is_empty() {
-            destinations["Visual"] = 2.into()
-        }
-        let samples = PathBuf::from(env::var("LIVEREX_SAMPLES").unwrap_or("samples".into()));
-        let play = ["accent.wav", "beat.wav", "sub.wav"]
-            .iter()
-            .all(|n| samples.join(n).is_file());
         let s = json!({
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
-            "outputs": destinations, "midiPorts": [], "canPlay": play, "journal": [],
+            "midiPorts": [], "journal": [],
             "stopLocked": false, "fault": "", "projectId": null, "offline": [],
             "periods": [], "takes": [], "markers": [], "used": 0, "ms": 0,
             "beatOrigin": 0, "bpm": 120, "click": false, "drives": [],
@@ -224,7 +212,7 @@ impl Recorder {
             exports,
             s,
             inputs: vec![],
-            outputs,
+            outputs: vec![],
             bus,
             cap: None,
             tick: Instant::now(),
@@ -236,7 +224,10 @@ impl Recorder {
         let out = r
             .outputs
             .iter()
-            .find(|d| d["id"] == r.s["banks"][0]["id"])
+            .find(|d| {
+                endpoint(d["id"].as_str().unwrap_or_default())
+                    == endpoint(r.s["banks"][0]["id"].as_str().unwrap_or_default())
+            })
             .or(r.outputs.first());
         let n = out.map(|d| num(&d["count"])).unwrap_or(2);
         r.s["metro"] = json!({"signature":"4/4","division":1,"accents":[0],"countIn":0,"level":-18,"accentLevel":0,"beatLevel":-6,"subLevel":-12,"output":out.map(|d|&d["name"]).cloned().unwrap_or(json!("Visual")),"first":if n==18{17}else{1},"pair":n!=1});
@@ -253,7 +244,46 @@ impl Recorder {
         r.storage()?;
         Ok(r)
     }
+    fn refresh_outputs(&mut self) -> Result<()> {
+        let mut devices = list("outputs").unwrap_or_default();
+        let hardware: Vec<_> = devices
+            .iter()
+            .filter(|d| {
+                d["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("alsa:hw:"))
+            })
+            .map(|d| d["name"].clone())
+            .collect();
+        devices.retain(|d| {
+            let id = d["id"].as_str().unwrap_or_default();
+            !hardware.contains(&d["name"])
+                || !(id.starts_with("alsa:surround")
+                    || id.starts_with("alsa:iec958:")
+                    || id.starts_with("alsa:hdmi:"))
+        });
+        let outputs = device_choices(&mut devices, &[], None)?;
+        let mut destinations = json!({});
+        for d in &outputs {
+            destinations[string(&d["name"])?] = d["count"].clone()
+        }
+        if outputs.is_empty() {
+            destinations["Visual"] = 2.into()
+        }
+        let samples = PathBuf::from(env::var("LIVEREX_SAMPLES").unwrap_or("samples".into()));
+        let play = !outputs.is_empty()
+            && ["accent.wav", "beat.wav", "sub.wav"]
+                .iter()
+                .all(|n| samples.join(n).is_file());
+        self.outputs = outputs;
+        self.s["outputs"] = destinations;
+        self.s["canPlay"] = play.into();
+        Ok(())
+    }
     fn refresh(&mut self) -> Result<()> {
+        if self.s["click"] != true {
+            self.refresh_outputs()?;
+        }
         let preferred = env::var("LIVEREX_INPUT").ok();
         self.inputs = list("inputs")?;
         if self.cap.is_some() {
@@ -263,7 +293,7 @@ impl Recorder {
                 }
             }
         }
-        let devices = input_choices(
+        let devices = device_choices(
             &mut self.inputs,
             array(&self.s["banks"]),
             preferred.as_deref(),
@@ -439,6 +469,9 @@ impl Recorder {
                             }
                         }
                     } else if matches!(line.as_str(), "CLICK_ERROR" | "MIDI_LOSS") {
+                        if line == "CLICK_ERROR" {
+                            self.s["click"] = false.into();
+                        }
                         self.s["fault"] = line.into();
                         changed = true
                     }
@@ -565,7 +598,7 @@ impl Recorder {
         let mut banks = array(&p["banks"]).to_vec();
         banks[0]["rate"] = p["rate"].clone();
         if project.is_some() {
-            self.s["devices"] = json!(input_choices(&mut self.inputs, &banks, None)?);
+            self.s["devices"] = json!(device_choices(&mut self.inputs, &banks, None)?);
         }
         self.banks(banks, array(&inactive));
         self.s["archive"]
@@ -795,6 +828,9 @@ impl Recorder {
             "tempo.set" | "metro.set" => {
                 let tempo = settings::tempo(&self.s, &self.outputs, method, p)?;
                 let frame = cap.send(&format!("EVENT metro {tempo}"))?;
+                if self.s["fault"] == "CLICK_ERROR" && tempo["click"] == true {
+                    self.s["fault"] = "".into();
+                }
                 self.s["beatOrigin"] = self.ms(frame).into();
                 for k in ["bpm", "click", "metro"] {
                     self.s[k] = tempo[k].clone()
@@ -874,14 +910,14 @@ fn alsa_capture_choices() -> Result<()> {
         ("hw:CARD=Other,DEV=0", 2),
     ]
     .map(|(id, count)| json!({"id":format!("alsa:{id}"),"name":"USB","count":count}));
-    let choices = input_choices(&mut inputs, &[], None)?;
+    let choices = device_choices(&mut inputs, &[], None)?;
     assert_eq!(choices.len(), 3);
     assert_eq!(choices[0], inputs[2]);
     assert_eq!(choices[1]["name"], "USB 2");
     assert_eq!(choices[2]["name"], "USB 3");
     let saved = inputs[3].clone();
     assert_eq!(
-        input_choices(&mut inputs, std::slice::from_ref(&saved), None)?[0],
+        device_choices(&mut inputs, std::slice::from_ref(&saved), None)?[0],
         saved
     );
     Ok(())

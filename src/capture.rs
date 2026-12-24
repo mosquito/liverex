@@ -267,6 +267,7 @@ pub fn run(
         serde_json::from_str(&std::env::var("LIVEREX_MIDI").unwrap_or_else(|_| "[]".into()))?;
     let mut midi = crate::midi::Inputs::start(ids.clone(), clock.clone());
     let mut output = None;
+    let mut clicks = crate::click::Samples::default();
     stream.play()?;
     let mut last = Instant::now();
     while reader.is_empty() {
@@ -404,6 +405,7 @@ pub fn run(
                     if kind == "metro" {
                         drop(output.take());
                         match crate::click::start(
+                            &mut clicks,
                             data,
                             clock.clone(),
                             config.sample_rate(),

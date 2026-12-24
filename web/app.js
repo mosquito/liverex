@@ -631,7 +631,7 @@ function render() {
   $('beats').innerHTML = Array.from({ length: parseInt(state.metro.signature) }, (_, i) =>
     state.metro.accents.includes(i) ? '<i class="accent"></i>' : '<i></i>',
   ).join('');
-  $('play').disabled = (state.live && !state.projectId) || state.offline.includes(state.metro.output);
+  $('play').disabled = !state.click && ((state.live && !state.projectId) || state.offline.includes(state.metro.output));
   $('play').innerHTML =
     icon(state.click ? 'stop' : 'play') +
     (state.click ? 'Stop' : state.live && !state.canPlay ? 'Visual only' : 'Start');
@@ -1735,11 +1735,12 @@ $('meterConfig').onclick = () => {
   const channels = { [m.output]: m.first };
   const output = $('outPair');
   function drawOutputs(stereo) {
-    pair = stereo;
+    const device = $('output').value;
+    $('stereoOut').disabled = available[device] < 2;
+    pair = stereo && !$('stereoOut').disabled;
     $('monoOut').setAttribute('aria-pressed', !pair);
     $('stereoOut').setAttribute('aria-pressed', pair);
-    const device = $('output').value;
-    const channel = channels[device] ?? 1;
+    const channel = channels[device] ?? (available[device] === 18 ? 17 : 1);
     const first = pair && channel % 2 === 0 ? channel - 1 : channel;
     output.replaceChildren();
     for (let i = 1; i + Number(pair) <= available[device]; i += pair ? 2 : 1) {

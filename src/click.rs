@@ -1,5 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SampleFormat, SizedSample};
+use rubato::{
+    Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+};
 use serde_json::Value;
 use std::{
     io::Write,
@@ -12,7 +16,10 @@ use std::{
 pub fn list() -> Result<()> {
     for d in cpal::default_host().output_devices()? {
         if let (Ok(id), Ok(name), Ok(config)) = (d.id(), d.description(), d.default_output_config())
-            && config.sample_format() == cpal::SampleFormat::F32
+            && matches!(
+                config.sample_format(),
+                SampleFormat::F32 | SampleFormat::I16 | SampleFormat::I24 | SampleFormat::I32
+            )
         {
             report!(
                 "{}",
@@ -23,10 +30,78 @@ pub fn list() -> Result<()> {
     Ok(())
 }
 
+const KEYS: [&str; 3] = ["accent", "beat", "sub"];
+
+#[derive(Default)]
+pub struct Samples {
+    rate: u32,
+    clips: Arc<Vec<Vec<f32>>>,
+}
+
+fn resample(mut input: Vec<f32>, from: u32, to: u32) -> Result<Vec<f32>> {
+    if from == to {
+        return Ok(input);
+    }
+    let ratio = to as f64 / from as f64;
+    let len = (input.len() as f64 * ratio).round() as usize;
+    let params = SincInterpolationParameters {
+        sinc_len: 128,
+        f_cutoff: 0.94,
+        interpolation: SincInterpolationType::Linear,
+        oversampling_factor: 128,
+        window: WindowFunction::BlackmanHarris2,
+    };
+    let mut converter = SincFixedIn::<f32>::new(ratio, 1., params, 1024, 1)?;
+    // SincFixedIn returns a short first block. Append zeros to flush the tail.
+    input.resize((input.len() + 128).div_ceil(1024) * 1024, 0.);
+    let mut output = Vec::with_capacity(len + converter.output_frames_max());
+    for block in input.as_chunks::<1024>().0 {
+        output.extend_from_slice(&converter.process(&[block.as_slice()], None)?[0]);
+    }
+    // The first output point is one output interval after the preceding input frame.
+    let offset = (ratio.round() as usize).saturating_sub(1);
+    ensure!(output.len() >= len + offset, "Incomplete click");
+    output.drain(..offset);
+    output.truncate(len);
+    Ok(output)
+}
+
+impl Samples {
+    fn load(&mut self, rate: u32) -> Result<Arc<Vec<Vec<f32>>>> {
+        if self.rate != rate {
+            let dir = std::env::var("LIVEREX_SAMPLES")?;
+            let mut clips = Vec::new();
+            for key in KEYS {
+                let mut wav =
+                    hound::WavReader::open(std::path::Path::new(&dir).join(format!("{key}.wav")))?;
+                let spec = wav.spec();
+                ensure!(
+                    spec.channels == 1
+                        && (8000..=768000).contains(&spec.sample_rate)
+                        && spec.bits_per_sample == 16
+                        && (1..=spec.sample_rate * 5).contains(&wav.duration()),
+                    "Use a mono PCM16 click of up to five seconds"
+                );
+                let input = wav
+                    .samples::<i16>()
+                    .map(|x| x.map(|s| s as f32 / 32768.))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let clip = resample(input, spec.sample_rate, rate)?;
+                ensure!(!clip.is_empty(), "Empty click");
+                clips.push(clip);
+            }
+            self.clips = Arc::new(clips);
+            self.rate = rate;
+        }
+        Ok(self.clips.clone())
+    }
+}
+
 pub fn start(
+    cache: &mut Samples,
     data: &str,
     clock: Arc<AtomicU64>,
-    rate: u32,
+    clock_rate: u32,
     origin: u64,
 ) -> Result<Option<cpal::Stream>> {
     let v: Value = serde_json::from_str(data)?;
@@ -37,40 +112,20 @@ pub fn start(
         .device_by_id(&v["device"].as_str().context("Missing output")?.parse()?)
         .context("Output unavailable")?;
     let cfg = d.default_output_config()?;
-    ensure!(
-        cfg.sample_rate() == rate && cfg.sample_format() == cpal::SampleFormat::F32,
-        "Output format mismatch"
-    );
+    let rate = cfg.sample_rate();
     let n = cfg.channels() as usize;
     let m = &v["metro"];
     let first = m["first"].as_u64().context("Invalid output")? as usize;
     let width = if m["pair"] == true { 2 } else { 1 };
     ensure!(first > 0 && first + width <= n + 1, "Invalid output");
-    let dir = std::env::var("LIVEREX_SAMPLES")?;
-    let mut samples = Vec::new();
-    for key in ["accent", "beat", "sub"] {
-        let mut wav =
-            hound::WavReader::open(std::path::Path::new(&dir).join(format!("{key}.wav")))?;
-        let spec = wav.spec();
-        ensure!(
-            spec.channels == 1
-                && spec.sample_rate == rate
-                && spec.bits_per_sample == 16
-                && wav.duration() > 0
-                && wav.duration() <= rate * 5,
-            "Use a mono PCM16 click at the project rate"
-        );
-        let gain = 10f32.powf(
+    let samples = cache.load(rate)?;
+    let gains = KEYS.map(|key| {
+        10f32.powf(
             (m["level"].as_f64().unwrap_or(-60.)
                 + m[format!("{key}Level")].as_f64().unwrap_or(-60.)) as f32
                 / 20.,
-        ) / 32768.;
-        samples.push(
-            wav.samples::<i16>()
-                .map(|x| x.map(|s| gain * s as f32))
-                .collect::<Result<Vec<_>, _>>()?,
-        );
-    }
+        )
+    });
     let (beats, unit) = m["signature"]
         .as_str()
         .and_then(|s| s.split_once('/'))
@@ -99,41 +154,92 @@ pub fn start(
             }
         })
         .collect();
-    let mut pos = 0usize;
-    let mut voice = 0;
-    let mut index = samples[0].len();
-    let mut step = 0;
-    let stream = d.build_output_stream(
-        cfg.config(),
-        move |out: &mut [f32], _| {
-            let target = clock.load(Relaxed).saturating_sub(origin) as usize;
-            if pos.abs_diff(target) > rate as usize / 10 {
-                pos = target;
-                step = (pos as f64 / period).ceil() as usize;
-            } else if target > pos {
-                pos += 1;
-            } else if pos > target {
-                pos -= 1;
-            }
-            out.fill(0.);
-            for frame in out.chunks_exact_mut(n) {
-                if pos >= (step as f64 * period).round() as usize {
-                    voice = pattern[step % pattern.len()];
-                    index = 0;
-                    step += 1;
-                }
-                if let Some(&sample) = samples[voice].get(index) {
-                    frame[first - 1..first - 1 + width].fill(sample);
-                    index += 1;
-                }
-                pos += 1;
-            }
-        },
-        |_| report!("CLICK_ERROR"),
-        None,
-    )?;
+    let mut player = Player {
+        period,
+        pattern,
+        pending: vec![0.; samples.iter().map(Vec::len).max().unwrap()],
+        samples,
+        gains,
+        cursor: 0,
+        pos: 0,
+        step: 0,
+        route: first - 1..first - 1 + width,
+    };
+    macro_rules! output {
+        ($sample:ty) => {
+            d.build_output_stream(
+                cfg.config(),
+                move |out: &mut [$sample], _| {
+                    let frames = clock.load(Relaxed).saturating_sub(origin);
+                    let target = (frames as f64 * rate as f64 / clock_rate as f64).round() as usize;
+                    player.render(out, n, target, rate);
+                },
+                |e| {
+                    eprintln!("Click output failed: {e}");
+                    report!("CLICK_ERROR");
+                },
+                None,
+            )?
+        };
+    }
+    let stream = match cfg.sample_format() {
+        SampleFormat::F32 => output!(f32),
+        SampleFormat::I16 => output!(i16),
+        SampleFormat::I24 => output!(cpal::I24),
+        SampleFormat::I32 => output!(i32),
+        _ => anyhow::bail!("Unsupported click output format"),
+    };
     stream.play()?;
     Ok(Some(stream))
+}
+
+struct Player {
+    period: f64,
+    pattern: Vec<usize>,
+    samples: Arc<Vec<Vec<f32>>>,
+    gains: [f32; 3],
+    pending: Vec<f32>,
+    cursor: usize,
+    pos: usize,
+    step: usize,
+    route: std::ops::Range<usize>,
+}
+
+impl Player {
+    fn render<T: SizedSample + FromSample<f32>>(
+        &mut self,
+        out: &mut [T],
+        channels: usize,
+        target: usize,
+        rate: u32,
+    ) {
+        if self.pos.abs_diff(target) > rate as usize / 10 {
+            self.pos = target;
+            self.step = (target as f64 / self.period).ceil() as usize;
+            self.pending.fill(0.);
+        } else if target > self.pos {
+            self.pos += 1;
+        } else if self.pos > target {
+            self.pos -= 1;
+        }
+        out.fill(T::EQUILIBRIUM);
+        for frame in out.chunks_exact_mut(channels) {
+            if self.pos >= (self.step as f64 * self.period).round() as usize {
+                // Mix the full click with the tails of previous clicks.
+                let voice = self.pattern[self.step % self.pattern.len()];
+                let sample = &self.samples[voice];
+                let (head, tail) = self.pending.split_at_mut(self.cursor);
+                for (dst, value) in tail.iter_mut().chain(head).zip(sample) {
+                    *dst += value * self.gains[voice];
+                }
+                self.step += 1;
+            }
+            let value = std::mem::take(&mut self.pending[self.cursor]);
+            frame[self.route.clone()].fill(T::from_sample(value.clamp(-1., 1. - f32::EPSILON)));
+            self.cursor = (self.cursor + 1) % self.pending.len();
+            self.pos += 1;
+        }
+    }
 }
 
 fn step_frames(rate: u32, bpm: f64, unit: u32, division: usize) -> f64 {
@@ -144,4 +250,51 @@ fn step_frames(rate: u32, bpm: f64, unit: u32, division: usize) -> f64 {
 fn quarter_note_tempo_matches_the_export_clock() {
     assert_eq!(step_frames(48000, 120., 4, 1), 24000.);
     assert_eq!(step_frames(48000, 120., 16, 2), 3000.);
+}
+
+#[test]
+fn keep_click_position_and_duration() -> Result<()> {
+    for rate in [44100, 48000, 88200, 96000, 192000] {
+        let mut input = vec![0.; 14440];
+        input[4800] = 1.;
+        let result = resample(input, 48000, rate)?;
+        assert_eq!(
+            result.len(),
+            (14440. * rate as f64 / 48000.).round() as usize
+        );
+        let peak = result
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0;
+        assert!(
+            peak.abs_diff(rate as usize / 10) <= 1,
+            "{rate} Hz, peak at {peak}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn route_complete_clicks_to_the_selected_channels() {
+    let mut player = Player {
+        samples: Arc::new(vec![vec![0.5, 0.25], vec![0.125]]),
+        gains: [1., 1., 1.],
+        pending: vec![0.; 2],
+        cursor: 0,
+        period: 1.,
+        pattern: vec![0, 1],
+        step: 0,
+        pos: 0,
+        route: 16..18,
+    };
+    let mut out = [1i32; 36];
+    player.render(&mut out, 18, 0, 48000);
+    assert_eq!(&out[16..18], &[1 << 30; 2]);
+    assert_eq!(&out[34..36], &[3 << 28; 2]);
+    assert!(out[..16].iter().chain(&out[18..34]).all(|x| *x == 0));
+    player.route = 17..18;
+    player.render(&mut out, 18, 2, 48000);
+    assert_eq!(&out[16..18], &[0, 1 << 30]);
 }

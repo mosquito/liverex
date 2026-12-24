@@ -142,6 +142,10 @@ pub fn tempo(s: &V, outputs: &[V], method: &str, p: &V) -> Result<V> {
         .iter()
         .find(|d| s["canPlay"] == true && d["name"] == m["output"])
         .map(|d| &d["id"]);
+    ensure!(
+        click != true || s["canPlay"] != true || device.is_some(),
+        "Select a click output"
+    );
     Ok(json!({"bpm":bpm,"click":click,"metro":m,"device":device}))
 }
 
