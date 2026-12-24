@@ -1,5 +1,14 @@
 import { usbFiles, usbError, exportPlan, gigabytesPerHour } from './projects.mjs';
-import { tapTempo, signatures, outputs, gateControls, devices, midiPorts, zeroLevel } from './recording.mjs';
+import {
+  tapTempo,
+  signatures,
+  outputs,
+  clickControls,
+  gateControls,
+  devices,
+  midiPorts,
+  zeroLevel,
+} from './recording.mjs';
 import { levelDb, GateHistory } from './gate.mjs';
 import { categories, suffixes, number, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
@@ -1165,28 +1174,69 @@ function sliders() {
 }
 $('meterConfig').onclick = () => {
   const m = state.metro;
+  const initialBpm = state.bpm;
+  const draftTaps = [];
   show(
-    'Metronome',
-    `<div class="controls">
+    'Metronome settings',
+    `
+  <div id="metroForm">
+   <div class="controls">
+    <strong>Rhythm</strong>
+    <label>Tempo (BPM)<input id="editBpm" type="number" inputmode="numeric" min="40" max="240" required value="${initialBpm}"></label>
+    <button id="tapDraft">Tap tempo</button>
     <label>Time signature<select id="signature">${options(signatures, m.signature)}</select></label>
-    <strong>Accented beats</strong><div id="accents"></div>
-    <label>Subdivision<select id="division">${options([1, 2, 3, 4], m.division)}</select></label>
+    <div class="accentBar">Accented beats<button id="noAccents">None</button></div>
+    <div id="accents"></div>
+    <label>Steps per beat<select id="division">${options([1, 2, 3, 4], m.division)}</select></label>
     <label>Count-in (bars)<select id="countIn">${options([0, 1, 2, 4], m.countIn)}</select></label>
-    ${slider('clickLevel', 'Click level', -60, 0, m.level, 'dB')}
+    <small>One step turns subdivisions off. Count-in does not delay REC.</small>
+   </div>
+   <div class="controls">
+    <strong>Click</strong>
+    ${clickControls.map(([key, label, min, max, , unit]) => slider(key === 'level' ? 'clickLevel' : key, label, min, max, m[key], unit)).join('')}
+    <small>Beat levels are relative to the master level.</small>
     <label>USB interface<select id="output">${options(Object.keys(outputs), m.output)}</select></label>
     <label>USB output<select id="outPair"></select></label>
-    <span class="muted">Visual demo. BPM counts beats. Count-in starts with the metronome and does not delay REC.</span>
-    <button class="primary" id="applyMetro">Apply</button></div>`,
+   </div>
+  </div>
+  <div class="projectActions"><button id="cancelMetro">Cancel</button><button class="primary" id="applyMetro">Apply</button></div>`,
   );
   sliders();
+  const bpm = $('editBpm');
+  bpm.oninput = () => {
+    draftTaps.length = 0;
+    $('tapDraft').textContent = 'Tap tempo';
+  };
+  $('tapDraft').onclick = (e) => {
+    const value = tapTempo(draftTaps, e.timeStamp);
+    if (value) bpm.value = Math.max(40, Math.min(240, value));
+    $('tapDraft').textContent = value ? 'Tap tempo · ' + bpm.value + ' BPM' : 'Tap again';
+  };
+  $('cancelMetro').onclick = () => $('panel').close();
+  const accented = new Set(m.accents);
+  function syncLevels() {
+    $('subLevel').disabled = $('division').value === '1';
+    $('accentLevel').disabled = !$('accents').querySelector('[aria-pressed=true]');
+  }
+  $('division').onchange = syncLevels;
+  $('noAccents').onclick = () => {
+    accented.clear();
+    beats();
+  };
   function beats() {
     const count = parseInt($('signature').value);
     $('accents').innerHTML = Array.from(
       { length: count },
-      (_, i) => `<button aria-pressed="${m.accents.includes(i)}">${i + 1}</button>`,
+      (_, i) => `<button aria-pressed="${accented.has(i)}">${i + 1}</button>`,
     ).join('');
-    for (const b of $('accents').children)
-      b.onclick = () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
+    for (const [i, b] of [...$('accents').children].entries())
+      b.onclick = () => {
+        if (accented.has(i)) accented.delete(i);
+        else accented.add(i);
+        b.setAttribute('aria-pressed', accented.has(i));
+        syncLevels();
+      };
+    syncLevels();
   }
   function pairs() {
     const device = $('output').value;
@@ -1205,13 +1255,18 @@ $('meterConfig').onclick = () => {
   beats();
   pairs();
   $('applyMetro').onclick = () => {
+    if (!bpm.reportValidity()) return;
+    if (+bpm.value !== initialBpm) taps.length = 0;
     rpc('metro.set', {
+      bpm: +bpm.value === initialBpm ? undefined : +bpm.value,
       signature: $('signature').value,
       accents: [...$('accents').children].flatMap((b, i) =>
         b.getAttribute('aria-pressed') === 'true' ? [i] : [],
       ),
       countIn: +$('countIn').value,
-      level: +$('clickLevel').value,
+      ...Object.fromEntries(
+        clickControls.map(([key]) => [key, +$(key === 'level' ? 'clickLevel' : key).value]),
+      ),
       division: +$('division').value,
       output: $('output').value,
       first: parseInt($('outPair').value),
@@ -1226,11 +1281,16 @@ function showBeat(now) {
   const position = ((now - beatOrigin) * bpm) / 60000;
   const beat = Math.floor(position);
   const lead = m.countIn * count - beat;
-  $('meterConfig').textContent = click && lead > 0 ? 'In ' + lead : m.signature;
-  const pulse = (position * m.division) % 1;
+  $('meterValue').textContent = click && lead > 0 ? 'In ' + lead : m.signature;
+  const step = position * m.division;
+  const stepMs = 60000 / bpm / m.division;
+  const sub = Math.floor(step) % m.division !== 0;
+  const trim = sub ? m.subLevel : m.accents.includes(beat % count) ? m.accentLevel : m.beatLevel;
+  const brightness = 0.4 + 0.6 * 10 ** ((m.level + trim) / 40);
+  const decay = Math.max(0, (step % 1) * stepMs - m.lengthMs);
   for (const [i, bar] of [...$('beats').children].entries()) {
     bar.classList.toggle('on', click && beat % count === i);
-    bar.style.opacity = click && beat % count === i ? 1 - pulse * 0.65 : 1;
+    bar.style.opacity = click && beat % count === i ? brightness * (0.55 + 0.45 * Math.exp(-decay / 75)) : 1;
   }
 }
 $('play').onclick = () => rpc('tempo.set', { click: !state.click });

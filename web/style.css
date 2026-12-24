@@ -1636,3 +1636,71 @@ progress {
     max-width: 80px;
   }
 }
+#meterConfig,
+.accentBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#meterConfig svg {
+  width: 18px;
+  height: 18px;
+}
+#panel:has(#metroForm) {
+  width: min(720px, 96vw);
+}
+#metroForm {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+}
+#metroForm .controls {
+  align-content: start;
+  gap: 9px;
+}
+#metroForm small {
+  color: var(--soft);
+  line-height: 1.4;
+}
+#metroForm .tune input {
+  height: 32px;
+}
+#metroForm .tune:has(:disabled) {
+  opacity: 0.5;
+}
+#metroForm select,
+#editBpm {
+  min-height: 44px;
+  background: #282c33;
+  color: white;
+  border: 1px solid #444b57;
+  border-radius: 8px;
+  padding: 0 10px;
+  font-size: 16px;
+}
+#editBpm {
+  width: 42%;
+  font-weight: 700;
+}
+#tapDraft {
+  min-height: 68px;
+  font-size: 19px;
+  color: var(--mint);
+  background: #203b35;
+  border-color: #37775e;
+}
+.accentBar {
+  justify-content: space-between;
+}
+#noAccents {
+  padding: 0 14px;
+}
+@media (max-width: 670px) {
+  #metroForm {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  #content:has(#metroForm) {
+    padding: 14px;
+  }
+}

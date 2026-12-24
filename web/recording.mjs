@@ -15,6 +15,13 @@ export const midiPorts = [
 
 export const signatures = ['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '9/8', '12/8'];
 export const outputs = { XR18: 18, 'Zoom R16': 2 };
+export const clickControls = [
+  ['level', 'Master level', -60, 0, -18, 'dB'],
+  ['accentLevel', 'Accent', -40, 0, 0, 'dB'],
+  ['beatLevel', 'Beat', -40, 0, -6, 'dB'],
+  ['subLevel', 'Subdivision', -40, 0, -12, 'dB'],
+  ['lengthMs', 'Click length', 5, 200, 50, 'ms'],
+];
 export const gateControls = [
   ['attack', 'Attack', 0, 50, 2],
   ['hold', 'Hold', 0, 1000, 120],

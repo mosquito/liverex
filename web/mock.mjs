@@ -1,5 +1,5 @@
 import { usbError, usbFiles, exportPlan, gigabytesPerHour } from './projects.mjs';
-import { signatures, outputs, gateControls, devices, midiPorts } from './recording.mjs';
+import { signatures, outputs, clickControls, gateControls, devices, midiPorts } from './recording.mjs';
 import { presets, suffixes } from './palette.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -90,7 +90,7 @@ const state = {
     signature: '4/4',
     accents: [0],
     division: 1,
-    level: -18,
+    ...Object.fromEntries(clickControls.map(([key, , , , value]) => [key, value])),
     countIn: 0,
     output: 'XR18',
     first: 17,
@@ -257,6 +257,12 @@ function finishProject(reason = '') {
   state.markers = [];
 }
 const invalid = { code: -32602, message: 'Invalid parameters' };
+function setBpm(bpm) {
+  if (!Number.isInteger(bpm) || bpm < 40 || bpm > 240) throw invalid;
+  const now = Date.now();
+  state.beatOrigin = now - ((now - state.beatOrigin) * state.bpm) / bpm;
+  state.bpm = bpm;
+}
 function command(method, p) {
   if (!projectId && ['take.start', 'marker.add', 'stop.lock'].includes(method)) throw invalid;
   if (
@@ -559,16 +565,16 @@ function command(method, p) {
       break;
     }
     case 'metro.set': {
-      const { signature, accents, division, level, countIn, output, first, pair } = p;
+      const { signature, accents, division, countIn, output, first, pair } = p;
       if (
         !signatures.includes(signature) ||
         !Array.isArray(accents) ||
         !accents.every((i) => Number.isInteger(i) && i >= 0 && i < parseInt(signature)) ||
         ![1, 2, 3, 4].includes(division) ||
         ![0, 1, 2, 4].includes(countIn) ||
-        !Number.isInteger(level) ||
-        level < -60 ||
-        level > 0 ||
+        !clickControls.every(
+          ([key, , min, max]) => Number.isInteger(p[key]) && p[key] >= min && p[key] <= max,
+        ) ||
         state.offline.includes(output) ||
         !Object.hasOwn(outputs, output) ||
         typeof output !== 'string' ||
@@ -579,15 +585,22 @@ function command(method, p) {
         (pair && (first === outputs[output] || first % 2 !== 1))
       )
         throw invalid;
-      state.metro = { signature, accents, division, level, countIn, output, first, pair };
+      if (p.bpm !== undefined) setBpm(p.bpm);
+      state.metro = {
+        signature,
+        accents,
+        division,
+        countIn,
+        output,
+        first,
+        pair,
+        ...Object.fromEntries(clickControls.map(([key]) => [key, p[key]])),
+      };
       break;
     }
     case 'tempo.set':
-      if (Number.isInteger(p.bpm) && p.bpm >= 40 && p.bpm <= 240) {
-        const now = Date.now();
-        state.beatOrigin = now - ((now - state.beatOrigin) * state.bpm) / p.bpm;
-        state.bpm = p.bpm;
-      } else if (typeof p.click === 'boolean') {
+      if (p.bpm !== undefined) setBpm(p.bpm);
+      else if (typeof p.click === 'boolean') {
         if (!state.click && p.click) state.beatOrigin = Date.now();
         if (p.click && state.offline.includes(state.metro.output)) throw invalid;
         state.click = p.click;

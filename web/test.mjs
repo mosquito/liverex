@@ -275,7 +275,17 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
 
   const metro = { ...result.metro, signature: '7/8', level: -30, first: 18, pair: false };
   assert.equal((await request(54, 'metro.set', { ...metro, pair: true })).error.code, -32602);
-  assert.deepEqual((await request(55, 'metro.set', metro)).result.metro, metro);
+  for (const patch of [
+    { bpm: 241 },
+    { lengthMs: 0 },
+    { accentLevel: 1 },
+    { beatLevel: -41 },
+    { subLevel: 1 },
+  ])
+    assert.equal((await request(54, 'metro.set', { ...metro, ...patch })).error.code, -32602);
+  const applied = (await request(55, 'metro.set', { ...metro, bpm: 150 })).result;
+  assert.equal(applied.bpm, 150);
+  assert.deepEqual(applied.metro, metro);
   const updated = (await request(56, 'tempo.set', { bpm: 132 })).result;
   assert.deepEqual(
     updated.tempoMap.map((t) => t.signature),
