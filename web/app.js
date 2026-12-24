@@ -1,4 +1,4 @@
-import { levelDb, measureGates } from './gate.mjs';
+import { levelDb, GateHistory } from './gate.mjs';
 import { categories, suffixes, number, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
 
@@ -39,6 +39,7 @@ function connect() {
   socket.onopen = () => rpc('state.get');
   socket.onclose = () => {
     cancelHold();
+    historyLevels.frames.length = 0;
     finishAuto();
     $('status').textContent = 'Offline';
     document.body.classList.remove('online');
@@ -218,61 +219,91 @@ function color(preset) {
   if (categories.Mics.includes(preset) || ['Vocal', 'Backing'].includes(preset)) return 'var(--mint)';
   return categories.Live.includes(preset) ? '#ff99b5' : '#74c1ff';
 }
-let calibration;
+const historyLevels = new GateHistory();
+let calibration, summaryTimer;
 function startAuto(index) {
   const all = index == null;
   const duration = all ? 8000 : 5000;
   const now = performance.now();
   calibration = {
     index,
-    measure: measureGates(state.channels, index),
+    next: now,
     end: now + duration,
     last: now,
     timer: setTimeout(() => finishAuto(true), duration),
   };
+  $('gateSummary').hidden = true;
+  $('gateResult').textContent = '';
   if (all) {
     $('panel').close();
     $('cancelAll').hidden = false;
     $('cancelAll').textContent = 'Auto Gate · 8 s · Cancel';
   } else {
     $('threshold').disabled = $('autoAll').disabled = true;
-    $('autoGate').textContent = 'Auto · 5 s · Cancel';
+    $('autoGate').hidden = true;
+    $('cancelGate').hidden = false;
+    $('cancelGate').textContent = 'Auto · 5 s · Cancel';
   }
 }
 function finishAuto(apply = false) {
   if (!calibration) return;
-  const { index, gates, last, timer } = calibration;
+  const { index, last, timer } = calibration;
   clearTimeout(timer);
   calibration = null;
-  const valid = apply && gates && performance.now() - last < 500 && connected();
+  const valid = apply && performance.now() - last < 500 && connected();
+  const result = valid && historyLevels.measure(state.channels, index);
   if (index == null) {
     $('cancelAll').hidden = true;
-    if (valid) rpc('gates.set', { gates });
+    if (valid) {
+      const changed = result.gates.filter((db, i) => db !== state.channels[i].gate).length;
+      if (changed) rpc('gates.set', { gates: result.gates });
+      const summary = $('gateSummary');
+      summary.textContent =
+        'Auto Gate · ' + changed + ' inputs adjusted · ' + (state.channels.length - changed) + ' unchanged';
+      summary.hidden = false;
+      clearTimeout(summaryTimer);
+      summaryTimer = setTimeout(() => (summary.hidden = true), 5000);
+    }
   } else if ($('autoGate')) {
     $('threshold').disabled = $('autoAll').disabled = false;
-    $('autoGate').textContent = 'Auto · 5 s';
-    $('threshold').value = valid ? gates[index] : state.channels[index].gate;
+    $('cancelGate').hidden = true;
+    $('autoGate').hidden = false;
+    const db = valid ? result.gates[index] : state.channels[index].gate;
+    $('threshold').value = db;
     $('threshold').oninput();
-    if (valid) rpc('channel.set', { index, gate: gates[index] });
+    if (db !== state.channels[index].gate) rpc('channel.set', { index, gate: db });
+    if (valid)
+      $('gateResult').textContent =
+        result.estimates[index].confidence === 'high'
+          ? 'Repeated pauses · ' + db + ' dBFS'
+          : result.estimates[index].confidence === 'medium'
+            ? 'One quiet interval · Estimate ' + result.estimates[index].db + ' dBFS · Unchanged'
+            : 'No stable pause · Unchanged';
   }
   render();
 }
-function updateAuto(bytes) {
-  const now = performance.now();
+function updateAuto(now) {
   const c = calibration;
   if (now - c.last > 500) return finishAuto();
   c.last = now;
-  c.gates = c.measure(bytes);
   if (now < c.next) return;
-  c.next = now + 100;
+  c.next = now + 250;
+  const { gates, estimates } = historyLevels.measure(state.channels, c.index);
+  c.gates = gates;
   const remaining = Math.max(0, Math.ceil((c.end - now) / 1000)) + ' s · Cancel';
   if (c.index == null) {
     $('cancelAll').textContent = 'Auto Gate · ' + remaining;
-    for (const s of strips) threshold(s, c.gates[s.index]);
+    for (const s of strips) {
+      const estimate = estimates[s.index];
+      threshold(s, gates[s.index]);
+      if (estimate.confidence === 'medium')
+        s.gate.querySelector('span').textContent = '≈' + estimate.db + ' dBFS';
+    }
   } else {
-    const db = c.gates[c.index];
-    $('autoGate').textContent = 'Auto · ' + db + ' dBFS · ' + remaining;
-    $('threshold').value = db;
+    const single = estimates[c.index];
+    const estimate = single.db == null ? 'Listening' : single.db + ' dBFS';
+    $('cancelGate').textContent = 'Auto · ' + estimate + ' · ' + remaining;
+    $('threshold').value = gates[c.index];
     $('threshold').oninput();
   }
 }
@@ -286,7 +317,9 @@ document.addEventListener('visibilitychange', () => {
 const gatePosition = (db) => Math.max(0, 100 + db) + '%';
 function meters(bytes) {
   if (bytes.length !== state?.channels.length) return;
-  if (calibration) updateAuto(bytes);
+  const now = performance.now();
+  historyLevels.add(bytes, now);
+  if (calibration) updateAuto(now);
   const input = $('panel').open && $('inputMeter');
   if (input)
     for (const bar of input.children)
@@ -446,8 +479,10 @@ function settings(index) {
       <div data-channel="${index}"></div>${stereo ? `<div data-channel="${ch.partner}"></div>` : ''}
     </div>
     <input id="threshold" type="range" min="-100" max="0" value="${ch.gate}">
-    <button id="autoGate">Auto · 5 s</button>
-    <button id="autoAll">Auto Gate for all channels · 8 s</button>
+    <button id="autoGate">Hold for Auto · 5 s</button>
+    <button id="cancelGate" hidden></button>
+    <button id="autoAll">Hold for Auto Gate · All channels · 8 s</button>
+    <div id="gateResult" role="status"></div>
     <p>Gray bars show levels below the threshold. When the gate closes, the recorder writes silence.</p>
     <h3>Stereo Link</h3><div id="links"></div>`,
   );
@@ -466,11 +501,19 @@ function settings(index) {
         ? 'Both inputs will use this channel’s REC and gate settings.'
         : 'No adjacent input is available.',
   );
-  $('autoGate').onclick = () => (calibration ? finishAuto() : startAuto(index));
-  $('autoAll').onclick = () => {
+  // Prevent a tap on the control that replaces the button after a hold.
+  for (const button of [$('autoGate'), $('autoAll')])
+    button.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+  const ready = () => $('panel').open && !calibration;
+  bindHold($('autoGate'), ready, (active) => {
+    if (active) startAuto(index);
+  });
+  bindHold($('autoAll'), ready, (active) => {
+    if (!active) return;
     startAuto();
     render();
-  };
+  });
+  $('cancelGate').onclick = () => finishAuto();
   $('threshold').oninput = () => {
     const value = $('threshold').value;
     $('db').value = value + ' dBFS';
@@ -478,7 +521,10 @@ function settings(index) {
     const strip = strips.find((s) => s.index === index);
     if (strip) threshold(strip, +value);
   };
-  $('threshold').onchange = (e) => rpc('channel.set', { index, gate: +e.target.value });
+  $('threshold').onchange = (e) => {
+    $('gateResult').textContent = '';
+    rpc('channel.set', { index, gate: +e.target.value });
+  };
 }
 $('close').onclick = () => $('panel').close();
 $('info').onclick = () =>

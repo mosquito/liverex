@@ -1,4 +1,4 @@
-import { gateEstimate, measureGates } from './gate.mjs';
+import { GateHistory } from './gate.mjs';
 import { presets, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
 import test from 'node:test';
@@ -7,16 +7,40 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 
-test('calculate input gates from meter frames in the browser', () => {
-  assert.equal(gateEstimate(0), -100);
-  assert.equal(gateEstimate(1e-6), -54);
-  assert.equal(gateEstimate(1e-4), -80);
-  assert.equal(gateEstimate(1e-2), -60);
-  const channels = [1, 0, null].map((partner) => ({ partner, gate: -54 }));
-  const all = measureGates(channels);
-  assert.deepEqual(all([0, 255, 1]), [-40, -40, -94]);
-  assert.deepEqual(all([0, 0, 1]), [-43, -43, -94]);
-  assert.deepEqual(measureGates(channels, 0)([255, 0, 0]), [-40, -40, -54]);
+const channels = [1, 0, null].map((partner) => ({ partner, gate: -54 }));
+function feed(history, frames, levels) {
+  let time = history.frames.at(-1)?.time ?? 0;
+  for (let i = 0; i < frames; i++) history.add(levels, (time += 1000 / 30));
+}
+test('require separate quiet intervals and use the louder stereo input', () => {
+  const h = new GateHistory();
+  feed(h, 16, [1, 64, 200]);
+  assert.deepEqual(h.measure(channels, 0).estimates[0], { confidence: 'medium', db: -73 });
+  feed(h, 32, [1, 64, 200]);
+  assert.deepEqual(h.measure(channels).gates, [-54, -54, -54]);
+  feed(h, 8, [230, 64, 200]);
+  feed(h, 16, [1, 64, 200]);
+  assert.deepEqual(h.measure(channels).gates, [-73, -73, -54]);
+  assert.equal(h.measure(channels, 0).estimates[0].confidence, 'high');
+  assert.equal(h.measure(channels, 2).estimates[2].confidence, 'low');
+  assert.deepEqual(h.measure(channels, 2).gates, [-54, -54, -54]);
+  feed(h, 1800, [0, 0, 0]);
+  assert.ok(h.frames.length <= 1800);
+  assert.equal(h.measure(channels, 0).estimates[0].confidence, 'low');
+});
+test('use the quiet P95 and reject a short dip or an interrupted stream', () => {
+  const h = new GateHistory();
+  feed(h, 8, [0, 0, 60]);
+  feed(h, 24, [0, 0, 200]);
+  assert.equal(h.measure(channels, 2).estimates[2].confidence, 'low');
+  for (let i = 0; i < 2; i++) {
+    feed(h, 14, [0, 0, 60]);
+    feed(h, 2, [0, 0, 68]);
+    feed(h, 8, [0, 0, 200]);
+  }
+  assert.deepEqual(h.measure(channels, 2).estimates[2], { confidence: 'high', db: -72 });
+  h.add([0, 0, 60], 5000);
+  assert.equal(h.frames.length, 1);
 });
 
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {

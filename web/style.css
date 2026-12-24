@@ -755,12 +755,14 @@ dialog::backdrop {
     gap: 5px;
   }
 }
+#cancelGate,
 #autoGate,
 #autoAll,
 #cancelAll {
   width: 100%;
   font-variant-numeric: tabular-nums;
 }
+#cancelGate,
 #autoGate,
 #cancelAll {
   color: #ffbf78;
@@ -770,10 +772,20 @@ dialog::backdrop {
 #autoAll {
   margin-top: 8px;
 }
+#cancelGate[hidden],
+#autoGate[hidden],
 #cancelAll[hidden] {
   display: none;
 }
 #cancelAll:not([hidden]) + #strips .gate {
   opacity: 1;
   font-variant-numeric: tabular-nums;
+}
+
+#gateResult:not(:empty),
+#gateSummary {
+  text-align: center;
+  font-size: 14px;
+  padding: 10px 4px;
+  color: var(--mint);
 }
