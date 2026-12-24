@@ -62,18 +62,70 @@ fn stamp() -> String {
     Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()
 }
 
+fn folder_name(name: &str) -> String {
+    let mut folder: String = name
+        .trim()
+        .chars()
+        .take(48)
+        .map(|c| match c {
+            '/' | '\\' => '-',
+            '-' | '_' => c,
+            _ if c.is_alphanumeric() => c,
+            _ => '_',
+        })
+        .collect();
+    if folder.is_empty() {
+        return "Device".into();
+    }
+    let upper = folder.to_uppercase();
+    if matches!(upper.as_str(), "AUX" | "NUL" | "CON" | "PRN")
+        || (upper.starts_with("COM") || upper.starts_with("LPT")) && upper.chars().count() == 4
+    {
+        folder.push('_');
+    }
+    folder
+}
+
+fn media_folder(db: &Connection, device: &str, name: &str) -> Result<String> {
+    let mut query = db.prepare("SELECT device, min(path) FROM segments GROUP BY device")?;
+    let mut rows = query.query([])?;
+    let mut used = Vec::new();
+    while let Some(row) = rows.next()? {
+        let path: String = row.get(1)?;
+        let folder = path.split('/').nth(1).unwrap_or_default();
+        ensure!(
+            !folder.is_empty()
+                && folder
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')),
+            "Invalid device folder"
+        );
+        if row.get::<_, String>(0)? == device {
+            return Ok(folder.to_owned());
+        }
+        used.push(folder.to_lowercase());
+    }
+    let base = folder_name(name);
+    let mut folder = base.clone();
+    let mut n = 1;
+    while used.contains(&folder.to_lowercase()) {
+        n += 1;
+        folder = format!("{base}_{n}");
+    }
+    Ok(folder)
+}
+
 fn create_segment(
     path: &Path,
     now: &str,
-    slot: usize,
+    folder: &str,
     format: Format,
 ) -> Result<(Segment, String)> {
-    // Use a local slot. USB names can contain path separators.
-    fs::create_dir_all(path.join(format!("media/input-{slot}")))?;
+    fs::create_dir_all(path.join("media").join(folder))?;
     let mut suffix = String::new();
     let mut index = 0;
     let (segment, relative) = loop {
-        let relative = format!("media/input-{slot}/multitrack-{now}{suffix}.wv");
+        let relative = format!("media/{folder}/multitrack-{now}{suffix}.wv");
         match Segment::create(&path.join(&relative), format) {
             Ok(s) => break (s, relative),
             Err(e)
@@ -92,6 +144,7 @@ fn create_segment(
 pub struct Project {
     db: Connection,
     path: PathBuf,
+    folder: String,
     segment: Segment,
     gates: crate::gate::Bank,
     id: i64,
@@ -104,6 +157,10 @@ pub struct Project {
 
 impl Project {
     pub fn create(root: &Path, config: &Settings) -> Result<Self> {
+        Self::create_named(root, config, &config.device)
+    }
+
+    pub fn create_named(root: &Path, config: &Settings, name: &str) -> Result<Self> {
         let now = stamp();
         config.format.validate()?;
         ensure!(!config.device.is_empty(), "Missing device ID");
@@ -117,12 +174,19 @@ impl Project {
             "INSERT INTO project (id,device,channels,rate,bits,status) VALUES(1,?1,?2,?3,?4,'new')",
             params![config.device, f.channels, f.rate, f.bits],
         )?;
-        Self::begin(path, db, config, &now, "new")
+        Self::begin(path, db, config, &now, "new", name)
     }
 
     pub fn resume(path: &Path) -> Result<Self> {
         let config = settings(path)?;
-        Self::begin(path.to_owned(), open(path)?, &config, &stamp(), "finished")
+        Self::begin(
+            path.to_owned(),
+            open(path)?,
+            &config,
+            &stamp(),
+            "finished",
+            &config.device,
+        )
     }
 
     fn begin(
@@ -131,6 +195,7 @@ impl Project {
         config: &Settings,
         now: &str,
         status: &str,
+        name: &str,
     ) -> Result<Self> {
         let lock = crate::recovery::lock(&path)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -148,7 +213,8 @@ impl Project {
         }
         let start: i64 = tx.query_row("SELECT frames FROM project WHERE id=1", [], |r| r.get(0))?;
         let start = u64::try_from(start)?;
-        let (segment, relative) = create_segment(&path, now, 1, config.format)?;
+        let folder = media_folder(&tx, &config.device, name)?;
+        let (segment, relative) = create_segment(&path, now, &folder, config.format)?;
         tx.execute(
             "INSERT INTO segments(started,device,path,start_frame) VALUES(?1,?2,?3,?4)",
             params![now, config.device, relative, i64::try_from(start)?],
@@ -159,6 +225,7 @@ impl Project {
         Ok(Self {
             db,
             path,
+            folder,
             segment,
             gates,
             id,
@@ -233,7 +300,7 @@ impl Project {
         self.gates.write(&mut self.segment, &[], true)?;
         let end = i64::try_from(self.frame())?;
         let now = stamp();
-        let (next, path) = create_segment(&self.path, &now, 1, cfg.format)?;
+        let (next, path) = create_segment(&self.path, &now, &self.folder, cfg.format)?;
         let reader = fs::File::open(self.path.join(&path))?;
         let count = std::mem::replace(&mut self.segment, next).finish()?;
         let tx = self.db.transaction()?;
@@ -260,13 +327,14 @@ impl Project {
 
     pub fn add_input(
         &self,
-        slot: usize,
+        name: &str,
         device: &str,
         format: Format,
         start: u64,
     ) -> Result<(i64, Segment)> {
         let now = stamp();
-        let (segment, path) = create_segment(&self.path, &now, slot, format)?;
+        let folder = media_folder(&self.db, device, name)?;
+        let (segment, path) = create_segment(&self.path, &now, &folder, format)?;
         self.db.execute(
             "INSERT INTO segments(started,device,path,start_frame) VALUES(?1,?2,?3,?4)",
             params![now, device, path, i64::try_from(start)?],
@@ -376,7 +444,14 @@ mod tests {
             db.query_row("SELECT started,path FROM segments", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })?;
-        let mut p = Project::begin(path.clone(), open(&path)?, &config(), &now, "finished")?;
+        let mut p = Project::begin(
+            path.clone(),
+            open(&path)?,
+            &config(),
+            &now,
+            "finished",
+            "test",
+        )?;
         assert_eq!(p.frame(), 7);
         p.rec()?;
         p.write(&samples[..4])?;
@@ -422,7 +497,7 @@ mod tests {
         let mut settings = config();
         settings.format.channels = 18;
         settings.device = "XR18".into();
-        let mut project = Project::create(dir.path(), &settings)?;
+        let mut project = Project::create_named(dir.path(), &settings, "X18/XR18")?;
         let path = project.path().to_owned();
         let other = Format {
             channels: 8,
@@ -430,7 +505,7 @@ mod tests {
         };
         project.rec()?;
         for start in [0, 20, 40] {
-            let (id, mut file) = project.add_input(2, "R16", other, start)?;
+            let (id, mut file) = project.add_input("Zoom R16", "R16", other, start)?;
             file.write(&[0.125; 80])?;
             project.close_input(id, file.finish()?)?;
             project.write(&[0.25; 360])?;
@@ -449,6 +524,11 @@ mod tests {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         assert_eq!(rows.len(), 4);
+        assert!(rows[0].3.starts_with("media/X18-XR18/"));
+        assert!(rows[1..].iter().all(|r| r.3.starts_with("media/Zoom_R16/")));
+        assert_eq!(media_folder(&db, "R16", "Renamed")?, "Zoom_R16");
+        assert_eq!(media_folder(&db, "other", "zoom R16")?, "zoom_R16_2");
+        assert_eq!(folder_name("AUX"), "AUX_");
         for (i, (device, start, count, file)) in rows.into_iter().enumerate() {
             let expected = if i == 0 {
                 ("XR18", 0, 60)

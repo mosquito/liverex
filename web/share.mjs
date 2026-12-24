@@ -13,6 +13,9 @@ import {
   statSync,
 } from 'node:fs';
 
+export const validMediaPath = (path) =>
+  /^media\/[\p{L}\p{M}\p{N}_-]+\/multitrack-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(_\d+)?\.wv$/u.test(path);
+
 // Only the recordings subdirectory is visible to SMB clients.
 export function archiveShare(root, url, report) {
   const base = join(realpathSync(root), '.smb');
@@ -64,7 +67,7 @@ export function archiveShare(root, url, report) {
       await backup(db, join(staging, 'project.sqlite3'));
       if (pending.get(id) !== token) return;
       for (const { path } of periods) {
-        if (!/^media\/input-\d+\/multitrack-[0-9_-]+\.wv$/.test(path)) throw Error('Invalid media path');
+        if (!validMediaPath(path)) throw Error('Invalid media path');
         const src = join(dir, path);
         if (realpathSync(src) !== src || !statSync(src).isFile()) throw Error('Invalid media path');
         mkdirSync(dirname(join(staging, path)), { recursive: true });

@@ -49,8 +49,8 @@ cargo run --locked --release --bin liverex -- resume ./recordings/2026-12-24_18-
 ```
 
 The recorder stores settings, segment paths and take boundaries in
-`project.sqlite3`. Each start adds a file in `media/input-1/` with the name
-`multitrack-YYYY-MM-DD_HH-MM-SS.wv`. A numeric suffix prevents replacement.
+`project.sqlite3`. Each start adds a file in `media/<device>/` with the name
+`multitrack-YYYY-MM-DD_HH-MM-SS.wv`. Replace spaces with underscores and\nslashes with hyphens. A numeric suffix prevents replacement.
 
 ## Limits
 

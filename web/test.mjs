@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { exportPlan } from './projects.mjs';
+import { deviceFolder, exportPlan } from './projects.mjs';
 import { tapTempo, zeroLevel } from './recording.mjs';
 import { GateHistory } from './gate.mjs';
 import { presets, title } from './palette.mjs';
@@ -957,9 +957,20 @@ test('allow only valid local times when network time is off', async () => {
   }
 });
 
-import { archiveShare } from './share.mjs';
+import { validMediaPath, archiveShare } from './share.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+test('use safe device folders and accept old recording paths', () => {
+  const used = new Set();
+  assert.equal(deviceFolder('X18/XR18', used), 'X18-XR18');
+  assert.equal(deviceFolder('MacBook Air Microphone', used), 'MacBook_Air_Microphone');
+  assert.equal(deviceFolder('macbook air microphone', used), 'macbook_air_microphone_2');
+  assert.equal(deviceFolder('Aux', used), 'Aux_');
+  const valid = (folder) => validMediaPath('media/' + folder + '/multitrack-2026-12-24_18-30-00.wv');
+  assert.ok(valid('input-1') && valid('X18-XR18') && valid('MacBook_Air_Microphone'));
+  assert.ok(!valid('..') && !valid('a/b') && !valid('a\\b'));
+});
+
 test('publish only closed media and revoke access before resume', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'lr-share-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

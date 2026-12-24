@@ -14,6 +14,7 @@ import { pipeline } from 'node:stream/promises';
 import { stems } from './stems.mjs';
 import { loadTimeline } from './timeline.mjs';
 import { exportMidi } from './midi-export.mjs';
+import { deviceFolder } from './projects.mjs';
 import { writeRpp } from './rpp.mjs';
 
 const controller = new AbortController();
@@ -29,11 +30,26 @@ async function run({ dir, dest, job, deviceNames }) {
   const out = mkdtempSync(join(dest, job.id + '-' + job.format + '-'));
   if (job.format !== 'STEMS') {
     const files = plan.allSegments.map((s) => s.path);
+    const targets = new Map();
     if (job.format === 'Copy') files.unshift('project.sqlite3');
+    else {
+      // Old projects use numbered folders. Keep the original paths for reads.
+      const used = new Set(files.map((file) => file.split('/')[1].toLowerCase()));
+      for (const [i, part] of plan.plans.entries()) {
+        const name = deviceNames[i];
+        if (!name || name === part.device || !/^media\/input-\d+\//.test(part.segments[0]?.path)) continue;
+        const folder = deviceFolder(name, used);
+        for (const segment of part.segments) {
+          const target = 'media/' + folder + '/' + segment.path.split('/')[2];
+          targets.set(segment.path, target);
+          segment.path = target;
+        }
+      }
+    }
     const total = files.reduce((sum, f) => sum + statSync(join(dir, f)).size, 0);
     let bytes = 0;
     for (const file of files) {
-      const target = join(out, file);
+      const target = join(out, targets.get(file) ?? file);
       mkdirSync(dirname(target), { recursive: true });
       const src = createReadStream(join(dir, file));
       src.on('data', (data) => progress((bytes += data.length) / total));

@@ -200,10 +200,10 @@ mod tests {
             rate: 48000,
             bits: 24,
         };
-        let (aux, mut file) = project.add_input(2, "secondary", format, 20)?;
+        let (aux, mut file) = project.add_input("secondary", "secondary", format, 20)?;
         file.write(&vec![0.125; 2 * 144000])?;
         file.finish()?;
-        let (short, file) = project.add_input(3, "short", format, 100)?;
+        let (short, file) = project.add_input("short", "short", format, 100)?;
         drop(file);
         project.checkpoint()?;
         drop(project);

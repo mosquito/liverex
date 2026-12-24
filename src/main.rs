@@ -90,8 +90,12 @@ fn main() -> Result<()> {
         format.rate,
         bits
     );
+    let name = device
+        .description()
+        .map(|d| d.name().to_owned())
+        .unwrap_or_default();
     capture::run(device, input, || match saved {
         Some(_) => Project::resume(path),
-        None => Project::create(path, &Settings { device: id, format }),
+        None => Project::create_named(path, &Settings { device: id, format }, &name),
     })
 }

@@ -15,7 +15,7 @@ setInterval(async () => {
 }, 30000).unref();
 import { server, ws } from './server.mjs';
 
-import { archiveShare } from './share.mjs';
+import { archiveShare, validMediaPath } from './share.mjs';
 import { defaults, restoreGates, updateChannels } from './channels.mjs';
 import { color } from './palette.mjs';
 const schema = readFileSync(new URL('../src/events.sql', import.meta.url), 'utf8');
@@ -131,12 +131,7 @@ function readProject(id) {
     const p = db.prepare('SELECT * FROM project WHERE id=1').get();
     const device = inputs.find((d) => d.id === p.device);
     const periods = db.prepare('SELECT started AS timestamp,path,device FROM segments ORDER BY id').all();
-    if (
-      !periods.length ||
-      periods.some(
-        (s) => !/^media\/input-\d+\/multitrack-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(_\d+)?\.wv$/.test(s.path),
-      )
-    )
+    if (!periods.length || periods.some((s) => !validMediaPath(s.path)))
       throw new Error('Invalid segment path');
     const takes = db.prepare('SELECT start_frame AS start,end_frame AS end FROM takes ORDER BY id').all();
     const ms = (frames) => Math.round((frames * 1000) / p.rate);

@@ -71,6 +71,20 @@ export function exportPlan(project, options) {
   return { format, target, raw, codec, duration, size, midi };
 }
 
+export function deviceFolder(name, used) {
+  let base =
+    [...name.trim()]
+      .slice(0, 48)
+      .join('')
+      .replace(/[/\\]/g, '-')
+      .replace(/[^\p{L}\p{M}\p{N}_-]/gu, '_') || 'Device';
+  if (/^(AUX|CON|PRN|NUL|COM.|LPT.)$/iu.test(base)) base += '_';
+  let folder = base;
+  for (let n = 2; used.has(folder.toLowerCase()); n++) folder = base + '_' + n;
+  used.add(folder.toLowerCase());
+  return folder;
+}
+
 // Estimate file sizes for the demo. Check actual file sizes on the recorder.
 export function usbFiles(project, plan) {
   const files = [];
@@ -82,16 +96,19 @@ export function usbFiles(project, plan) {
     for (const item of plan.midi) add(item.name);
   } else {
     add(plan.format === 'Copy' ? 'project.sqlite3' : 'session.rpp');
+    const used = new Set();
+    const folders = new Map();
     for (const [i, p] of project.periods.entries()) {
       const end = project.periods[i + 1]?.start ?? project.duration;
       for (const name of p.inputs) {
+        if (!folders.has(name)) folders.set(name, deviceFolder(name, used));
         const gaps = (p.gaps ?? []).filter((g) => g.name === name);
         let start = p.start,
           file = p.file;
         for (const gap of [...gaps, { start: end }]) {
           if (file)
             add(
-              'media/' + name + '/' + file,
+              'media/' + folders.get(name) + '/' + file,
               (((plan.size * (gap.start - start)) / project.duration) * channelCount([name])) /
                 channelCount(p.inputs),
             );

@@ -225,7 +225,7 @@ fn add_inputs(
                 ..format
             };
             config.validate()?;
-            let mut aux = secondary::Secondary::new(id.clone(), i + 2, offset, config);
+            let mut aux = secondary::Secondary::new(id.clone(), offset, config);
             aux.configure(layout)?;
             others[i] = Some(aux);
         }

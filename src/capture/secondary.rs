@@ -84,6 +84,7 @@ impl Sync {
 }
 
 struct Link {
+    name: String,
     stream: Stream,
     reader: Consumer<f32>,
     fault: Arc<AtomicU8>,
@@ -97,7 +98,6 @@ struct Link {
 }
 pub struct Secondary {
     id: String,
-    slot: usize,
     base: usize,
     format: Format,
     link: Option<Link>,
@@ -107,12 +107,11 @@ pub struct Secondary {
 }
 
 impl Secondary {
-    pub fn new(id: String, slot: usize, base: usize, format: Format) -> Self {
+    pub fn new(id: String, base: usize, format: Format) -> Self {
         let mut meter = Meter::new(format.channels as usize);
         meter.offset = base;
         Self {
             id,
-            slot,
             base,
             format,
             link: None,
@@ -149,6 +148,10 @@ impl Secondary {
         let sync = Sync::new(self.format.rate, config.sample_rate(), channels)?;
         stream.play()?;
         Ok(Link {
+            name: device
+                .description()
+                .map(|d| d.name().to_owned())
+                .unwrap_or_default(),
             stream,
             reader,
             fault,
@@ -227,7 +230,7 @@ impl Secondary {
             if !data.is_empty() {
                 if link.file.is_none() {
                     link.file = Some(project.add_input(
-                        self.slot,
+                        &link.name,
                         &self.id,
                         self.format,
                         start + initial.max(0.).round() as u64 + link.written,
