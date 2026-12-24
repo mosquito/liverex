@@ -13,17 +13,14 @@
       <span class="badge">DEMO</span>
       <span class="spacer"></span>
       <span class="status" id="status">Connecting</span>
-      <span class="rate">48 kHz &nbsp; / &nbsp; 18 bit</span>
-      <button id="info" aria-label="Connection details"><i data-icon="settings"></i></button>
+      <span class="rate" id="rate"></span>
+      <button id="info" aria-label="Recording settings" disabled><i data-icon="settings"></i></button>
     </header>
     <main>
       <section class="mixer">
         <div class="bar">
           <h1>Inputs</h1>
-          <select id="device" aria-label="Audio device">
-            <option>XR18</option>
-            <option>Zoom R16</option>
-          </select>
+          <select id="device" aria-label="Audio device"></select>
           <span class="spacer"></span>
           <button id="prev" aria-label="Previous channels"><i data-icon="left"></i></button>
           <b id="bank"></b>

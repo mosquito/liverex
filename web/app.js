@@ -1,3 +1,4 @@
+import { devices, zeroLevel } from './recording.mjs';
 import { levelDb, GateHistory } from './gate.mjs';
 import { categories, suffixes, number, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
@@ -41,6 +42,7 @@ function connect() {
     cancelHold();
     historyLevels.frames.length = 0;
     finishAuto();
+    $('info').disabled = true;
     $('status').textContent = 'Offline';
     document.body.classList.remove('online');
     setTimeout(connect, 1500);
@@ -54,14 +56,26 @@ function connect() {
     }
     const next = msg.result ?? msg.params;
     if (!next?.channels) return;
-    const changed = state && next.channels.some((ch, i) => ch.partner !== state.channels[i].partner);
+    $('info').disabled = false;
+    const { inputs, bits } = next.recording;
+    const sourcesChanged = !state || inputs.join() !== state.recording.inputs.join();
+    $('rate').textContent = '48 kHz / ' + (bits === 32 ? '32-bit float' : bits + ' bit');
+    if (sourcesChanged) {
+      const current = $('device').value;
+      $('device').replaceChildren(...inputs.map((name) => new Option(name, name)));
+      if (inputs.includes(current)) $('device').value = current;
+      else page = 0;
+      $('device').disabled = inputs.length === 1;
+      historyLevels.frames.length = 0;
+    }
+    const changed = sourcesChanged || next.channels.some((ch, i) => ch.partner !== state.channels[i].partner);
     if (calibration && (changed || next.channels.some((ch, i) => ch.gate !== state.channels[i].gate)))
       finishAuto();
     state = next;
     if (changed) {
       const selected = $('panel').open && ($('inputMeter') || $('picker'));
       if (selected) $('panel').close();
-      layout(selected ? +selected.dataset.channel : strips[0]?.index);
+      layout(sourcesChanged ? undefined : selected ? +selected.dataset.channel : strips[0]?.index);
     }
     received = performance.now();
     document.body.classList.add('online');
@@ -134,10 +148,9 @@ function position(depth) {
 }
 function layout(anchor) {
   if (!state) return;
-  const zoom = $('device').selectedIndex;
-  const count = zoom ? 8 : 18;
+  const { count, offset } = devices.find((d) => d.name === $('device').value);
   const available = $('strips').clientWidth;
-  const offset = zoom * 18;
+
   const banks = [0];
   const mono = available < 400 ? 78 : 90;
   const pair = mono + 42;
@@ -257,9 +270,11 @@ function finishAuto(apply = false) {
     if (valid) {
       const changed = result.gates.filter((db, i) => db !== state.channels[i].gate).length;
       if (changed) rpc('gates.set', { gates: result.gates });
+      const total = devices
+        .filter((d) => state.recording.inputs.includes(d.name))
+        .reduce((n, d) => n + d.count, 0);
       const summary = $('gateSummary');
-      summary.textContent =
-        'Auto Gate · ' + changed + ' adjusted · ' + (state.channels.length - changed) + ' unchanged';
+      summary.textContent = 'Auto Gate · ' + changed + ' adjusted · ' + (total - changed) + ' unchanged';
       summary.hidden = false;
       clearTimeout(summaryTimer);
       summaryTimer = setTimeout(() => (summary.hidden = true), 5000);
@@ -529,11 +544,87 @@ function settings(index) {
   };
 }
 $('close').onclick = () => $('panel').close();
-$('info').onclick = () =>
+$('info').onclick = () => {
+  const { inputs, clock, bits } = state.recording;
   show(
-    'Demo connection',
-    '<p>Simulated inputs · No audio is recorded.</p><p>XR18 · 18 inputs · Clock source<br>Zoom R16 · 8 inputs</p><p>WebSocket · JSON-RPC 2.0<br>26 bytes per frame · 30 Hz<br>Levels from −100 to 0 dBFS</p>',
+    'Recording settings',
+    `
+    <div id="recording">
+      <strong>Audio interfaces</strong>
+      <div class="options" id="sources">${devices
+        .map(
+          (d) => `
+        <button value="${d.name}" aria-pressed="${inputs.includes(d.name)}">${d.name}<span>${d.count} inputs</span></button>`,
+        )
+        .join('')}
+      </div>
+      <label for="clock">Clock Source <select id="clock"></select></label>
+      <strong>Sample format</strong>
+      <div class="options" id="formats">
+        <button value="32">32-bit float</button><button value="24">24-bit PCM</button>
+      </div>
+      <label for="depth">Quantization <output id="precision"></output></label>
+      <div id="steps">
+        <button id="less" aria-label="Reduce precision">−</button>
+        <input id="depth" type="range" min="16" max="24" value="${bits === 32 ? 24 : bits}">
+        <button id="more" aria-label="Increase precision">+</button>
+      </div>
+      <div id="loss" role="status"></div>
+      <button id="apply">Apply</button>
+      <details><summary>Demo connection · 48 kHz</summary>
+      <p>Simulated inputs. No audio is recorded. WebSocket · JSON-RPC 2.0 · 26 bytes per frame · 30 Hz · −100 to 0 dBFS.</p></details>
+    </div>`,
   );
+  const sources = [...$('sources').children];
+  const selected = () => sources.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.value);
+  function updateClock(preferred) {
+    const names = selected();
+    $('clock').replaceChildren(...names.map((name) => new Option(name, name)));
+    if (names.includes(preferred)) $('clock').value = preferred;
+    $('clock').disabled = names.length === 1;
+    for (const b of sources) b.disabled = names.length === 1 && names.includes(b.value);
+  }
+  for (const b of sources)
+    b.onclick = () => {
+      b.setAttribute('aria-pressed', !selected().includes(b.value));
+      updateClock($('clock').value);
+    };
+  updateClock(clock);
+  const depth = $('depth');
+  let floating = bits === 32;
+  function preview() {
+    const n = +depth.value;
+    for (const b of $('formats').children) b.setAttribute('aria-pressed', (b.value === '32') === floating);
+    depth.disabled = floating;
+    $('less').disabled = floating || n === 16;
+    $('more').disabled = floating || n === 24;
+    $('precision').value = floating ? 'No PCM rounding' : n === 24 ? 'Full 24 bits' : n + ' effective bits';
+    $('loss').innerHTML = floating
+      ? '<b>No fixed PCM step</b>The step gets smaller for quieter samples. Float cannot restore audio lost at the input or removed by Input Gate.'
+      : '<b>' +
+        zeroLevel(n) +
+        ' dBFS</b>Individual samples below this level round to zero without dither. Input Gate can remove louder signals.';
+  }
+  for (const b of $('formats').children)
+    b.onclick = () => {
+      floating = b.value === '32';
+      preview();
+    };
+  depth.oninput = preview;
+  $('less').onclick = () => {
+    depth.stepDown();
+    preview();
+  };
+  $('more').onclick = () => {
+    depth.stepUp();
+    preview();
+  };
+  preview();
+  $('apply').onclick = () => {
+    rpc('recording.set', { inputs: selected(), clock: $('clock').value, bits: floating ? 32 : +depth.value });
+    $('panel').close();
+  };
+};
 $('expand').onclick = () =>
   show(
     'Session log',

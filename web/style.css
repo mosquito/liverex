@@ -665,9 +665,11 @@ dialog::backdrop {
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
+#panel:has(#recording),
 #panel:has(#picker) {
   width: min(520px, 96vw);
 }
+#content:has(#recording),
 #content:has(#picker) {
   padding: clamp(8px, 2vw, 16px);
 }
@@ -729,6 +731,7 @@ dialog::backdrop {
 #tiles svg {
   color: var(--accent);
 }
+#recording [aria-pressed='true'],
 #picker [aria-pressed='true'] {
   border-color: var(--mint);
   color: var(--mint);
@@ -833,4 +836,83 @@ dialog::backdrop {
 }
 #gateResult:not(:empty) + p {
   visibility: hidden;
+}
+#recording {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+#recording .options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+#sources button {
+  flex-direction: column;
+  gap: 4px;
+  min-height: 64px;
+}
+#sources [aria-pressed='true'] span::before {
+  content: '✓ ';
+}
+#sources button:disabled {
+  opacity: 1;
+}
+#sources span,
+#recording details {
+  font-size: 13px;
+  font-weight: 400;
+}
+#recording label,
+#steps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+#recording label[for='clock'] {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+#clock {
+  width: 48%;
+  padding: 0 10px;
+}
+#depth {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--mint);
+}
+#precision {
+  color: var(--mint);
+  font-weight: 600;
+  font-size: 14px;
+}
+#loss {
+  background: var(--bg);
+  border-radius: 10px;
+  padding: 12px;
+  color: #c6cbd3;
+  font-size: 14px;
+  line-height: 1.35;
+  min-height: 100px;
+}
+#loss b {
+  display: block;
+  font-size: 18px;
+  color: #ffbf78;
+  margin-bottom: 4px;
+}
+#recording summary {
+  color: #b0b7c3;
+  cursor: pointer;
+  padding: 6px;
+  text-align: center;
+}
+@media (max-width: 485px) {
+  #loss {
+    min-height: 128px;
+  }
 }

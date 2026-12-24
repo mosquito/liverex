@@ -1,3 +1,4 @@
+import { devices } from './recording.mjs';
 import { presets, suffixes } from './palette.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -8,6 +9,7 @@ const files = new Map([
   ['/palette.mjs', 'palette.mjs'],
   ['/instruments.mjs', 'instruments.mjs'],
   ['/gate.mjs', 'gate.mjs'],
+  ['/recording.mjs', 'recording.mjs'],
   ['/app.js', 'app.js'],
   ['/style.css', 'style.css'],
 ]);
@@ -57,6 +59,7 @@ const names = [
   'Hall R',
 ];
 const state = {
+  recording: { inputs: devices.map((d) => d.name), clock: devices[0].name, bits: 18 },
   channels: names.map((name, i) => {
     const [preset, suffix = '$NUM'] = name.split(' ');
     return { label: { preset, suffix, custom: '' }, arm: i % 8 !== 3, gate: -54, partner: null };
@@ -73,6 +76,19 @@ function command(method, p) {
   switch (method) {
     case 'state.get':
       return;
+    case 'recording.set': {
+      const { inputs, clock, bits } = p;
+      if (
+        !Array.isArray(inputs) ||
+        !inputs.includes(clock) ||
+        new Set(inputs).size !== inputs.length ||
+        !inputs.every((name) => devices.some((d) => d.name === name)) ||
+        !(bits === 32 || (Number.isInteger(bits) && bits >= 16 && bits <= 24))
+      )
+        throw invalid;
+      state.recording = { inputs, clock, bits };
+      break;
+    }
     case 'take.start':
       if (state.takes.at(-1)?.end === null) throw invalid;
       state.takes.push({ start: elapsed(), end: null });
@@ -203,6 +219,8 @@ function* meterFrames() {
       levels[i] = Math.max(levels[i] - 4, db);
       frame[i] = 1 + Math.round(((100 + levels[i]) * 254) / 100);
     }
+    for (const { name, offset, count } of devices)
+      if (!state.recording.inputs.includes(name)) frame.fill(0, offset, offset + count);
     yield frame.slice();
   }
 }

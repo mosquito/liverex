@@ -1,3 +1,4 @@
+import { zeroLevel } from './recording.mjs';
 import { GateHistory } from './gate.mjs';
 import { presets, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
@@ -43,6 +44,10 @@ test('use the quiet P95 and reject a short dip or an interrupted stream', () => 
   assert.equal(h.frames.length, 1);
 });
 
+test('calculate the half-step threshold for signed PCM', () => {
+  assert.deepEqual([16, 17, 18, 24].map(zeroLevel), ['-96.3', '-102.4', '-108.4', '-144.5']);
+});
+
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {
   const server = spawn(process.execPath, ['mock.mjs'], {
     env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
@@ -67,6 +72,26 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
     return response;
   }
 
+  const configure = (params) => request(15, 'recording.set', params);
+  const zoom = { inputs: ['Zoom R16'], clock: 'Zoom R16', bits: 32 };
+  for (const bad of [
+    { inputs: [] },
+    { inputs: ['Zoom R16', 'Zoom R16'] },
+    { clock: 'XR18' },
+    { bits: 25 },
+    { bits: 17.5 },
+    { bits: 15 },
+    { inputs: ['unknown'], clock: 'unknown' },
+  ])
+    assert.equal((await configure({ ...zoom, ...bad })).error.code, -32602);
+  assert.deepEqual((await configure(zoom)).result.recording, zoom);
+  const frame = await receive(true);
+  assert.ok(frame.subarray(0, 18).every((v) => v === 0));
+  assert.ok(frame.subarray(18).every((v) => v > 0));
+  for (const bits of [16, 17, 18, 24]) {
+    const config = { inputs: ['XR18', 'Zoom R16'], clock: 'XR18', bits };
+    assert.deepEqual((await configure(config)).result.recording, config);
+  }
   assert.equal((await request(0, 'stop.lock', { locked: true })).result.stopLocked, true);
   const { result } = await request(1, 'take.start');
   assert.equal(result.channels.length, 26);
