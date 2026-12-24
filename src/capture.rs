@@ -284,7 +284,10 @@ pub fn run(
         serde_json::from_str(&std::env::var("LIVEREX_INACTIVE").unwrap_or_else(|_| "[]".into()))?;
     let mut format = liverex::project::settings(project.path())?.format;
     let count = channels + sources.iter().map(|(_, n)| usize::from(*n)).sum::<usize>();
-    let layout = initial_layout(project.layout()?, count)?;
+    let saved = project
+        .layout()?
+        .or_else(|| std::env::var("LIVEREX_LAYOUT").ok());
+    let layout = initial_layout(saved, count)?;
     project.event("inputs", &serde_json::to_string(&sources)?)?;
     project.event("inactive", &serde_json::to_string(&inactive)?)?;
     project.event("capture.start", &format.bits.to_string())?;

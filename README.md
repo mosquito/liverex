@@ -81,6 +81,17 @@ start a new segment after a disconnect. Verify the clock alignment
 with a common pulse before a long recording. Use **Recover** to keep
 complete audio blocks after a failure. Keep the original media.
 
+To save a channel layout, open the template button in **Audio** or select
+**Templates** in an archived project. Enter a name and select **Save new
+template**. Select **Use by default for new projects** before saving to use
+this layout at startup. In **Projects**, change **Default template** or
+select **None** before you start a project.
+
+Templates include names, icons and stereo links for all inputs. Each device
+must have the same input count in the same order. Templates do not change
+REC or gate settings. Resume uses the layout saved in the project.
+The recorder stores templates in `.layouts.sqlite3` in the recordings directory.
+
 In Projects, select an archive to change the stereo layout or export.
 STEMS supports WAV and FLAC. RAW includes all stored audio. Without
 RAW, the export joins takes and inserts silence for disabled channels.

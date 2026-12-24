@@ -10,6 +10,7 @@ use std::{
     time::Instant,
 };
 mod settings;
+mod templates;
 struct Capture {
     child: Child,
     frames: Arc<AtomicU64>,
@@ -106,6 +107,7 @@ impl Drop for Capture {
 }
 pub struct Recorder {
     root: PathBuf,
+    templates: rusqlite::Connection,
     exports: PathBuf,
     s: V,
     inputs: Vec<V>,
@@ -215,6 +217,7 @@ impl Recorder {
             "clock": {"zone": iana_time_zone::get_timezone().unwrap_or("UTC".into()), "ntp": null}
         });
         let mut r = Self {
+            templates: rusqlite::Connection::open(root.join(".layouts.sqlite3"))?,
             root,
             exports,
             s,
@@ -225,6 +228,7 @@ impl Recorder {
             tick: Instant::now(),
             job: None,
         };
+        r.load_templates()?;
         r.refresh()?;
         let out = r
             .outputs
@@ -521,6 +525,9 @@ impl Recorder {
                 tempo["click"] = false.into()
             }
         } else {
+            if let Some(layout) = self.default_layout()? {
+                cmd.env("LIVEREX_LAYOUT", layout);
+            }
             cmd.arg("new")
                 .arg(&self.root)
                 .arg(string(&self.s["banks"][0]["id"])?)
@@ -581,6 +588,9 @@ impl Recorder {
     fn handle(&mut self, method: &str, p: &V) -> Result<()> {
         match method {
             "state.get" => return self.storage(),
+            "template.save" | "template.apply" | "template.delete" | "template.default" => {
+                return self.template(method, p);
+            }
             "devices.list" => return self.refresh(),
             "clock.set" => return platform::set_time(string(&p["local"])?),
             "usb.list" | "usb.mkdir" | "usb.mount" | "usb.eject" => {

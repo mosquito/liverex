@@ -739,7 +739,8 @@ dialog::backdrop {
   padding: 0 10px;
   font-size: 13px;
 }
-#custom {
+#custom,
+#templateName {
   min-width: 0;
   border: 1px solid var(--mint);
   background: var(--bg);
@@ -1329,6 +1330,7 @@ progress {
 #jobTitle {
   font-size: 14px;
 }
+#savedLayouts[hidden],
 #exportForm [hidden] {
   display: none;
 }
@@ -1846,4 +1848,36 @@ progress {
 }
 #loginError:empty {
   display: none;
+}
+
+#layoutDefault {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+#layoutDefault select,
+#device {
+  min-width: 0;
+}
+#layoutDefault select {
+  flex: 1;
+}
+#layouts {
+  flex: 0 0 44px;
+}
+#savedLayouts {
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+#savedLayouts select {
+  width: 100%;
+}
+#savedLayouts .projectActions {
+  margin: 0;
+}
+#saveLayout button {
+  background: var(--mint);
+  color: var(--bg);
 }

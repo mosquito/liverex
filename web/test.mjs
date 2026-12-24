@@ -558,6 +558,18 @@ test(
       const pair = await request(c, 'layout.set', { ...project, index: 0, partner: 1 });
       assert.equal(pair.result.archive[0].channels[1].arm, true);
     }
+    const layout = { ...project, name: 'Band', shape: state.banks.map((b) => b.count).join('+') };
+    const savedLayout = await request(c, 'template.save', { ...layout, selected: true });
+    assert.equal(savedLayout.result.templates[0].selected, true);
+    assert.ok((await request(c, 'template.save', layout)).error);
+    assert.ok((await request(c, 'template.apply', { ...layout, shape: '0' })).error);
+    if (state.banks[0].count > 1) {
+      await request(c, 'layout.set', { ...project, index: 0, partner: null });
+      const applied = (await request(c, 'template.apply', layout)).result.archive[0];
+      assert.equal(applied.channels[0].partner, 1);
+      assert.equal(applied.channels[0].arm, false);
+      assert.equal(applied.channels[1].arm, true);
+    }
     const restored = (await request(c, 'project.resume', project)).result;
     assert(!existsSync(shared));
     assert.deepEqual(restored.recording.midi, midi);
@@ -685,6 +697,24 @@ test(
         }
       }
     }
+    const fresh = (await request(c, 'project.start')).result;
+    assert.equal(fresh.channels[0].label.custom, 'Bass DI');
+    assert.equal(fresh.channels[0].arm, true);
+    assert.equal(fresh.channels[0].gate, -100);
+    if (state.banks[0].count > 1) {
+      assert.equal(fresh.channels[0].partner, 1);
+      await request(c, 'channel.set', { index: 0, partner: null });
+    }
+    const activeLayout = { ...layout, id: fresh.projectId };
+    await request(c, 'channel.set', { index: 0, gate: -63 });
+    const applied = (await request(c, 'template.apply', activeLayout)).result;
+    assert.equal(applied.channels[0].gate, -63);
+    assert.equal(applied.channels[0].partner, fresh.channels[0].partner);
+    assert.ok((await request(c, 'template.save', { ...activeLayout, replace: true })).result);
+    assert.ok((await request(c, 'project.finish', { id: fresh.projectId })).result);
+    const cleared = await request(c, 'template.default', { shape: layout.shape, name: '' });
+    assert.equal(cleared.result.templates[0].selected, false);
+    assert.equal((await request(c, 'template.delete', layout)).result.templates.length, 0);
     if (secondary.length) {
       assert.ok((await request(c, 'devices.list')).result);
       await request(c, 'recording.set', { device, bits: 24 });

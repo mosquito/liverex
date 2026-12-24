@@ -16,6 +16,7 @@ import { instruments } from './instruments.mjs';
 
 const $ = (id) => document.getElementById(id);
 const paths = {
+  layouts: 'M3 3h18v13H3zM9 3v13m6-13v13M3 21h18',
   wave: 'M2 10v4m4-8v12M10 2v20m4-15v10m4-13v16m4-10v4',
   left: 'M15 5l-7 7 7 7',
   right: 'M9 5l7 7-7 7',
@@ -173,7 +174,7 @@ function openSocket(firstAttempt) {
     if (msg.error) {
       finishAuto();
       $('usbPicker').close();
-      return show('Command failed', msg.error.message);
+      return show('Command failed', escapeText(msg.error.message));
     }
     const next = msg.result ?? msg.params;
     if (!next?.channels) return;
@@ -854,6 +855,57 @@ function drawStorage(ms) {
       ? 'New project starts continuous recording, including the time between takes.'
       : 'Start a new session to capture inputs.';
 }
+const layoutShape = (project) => project.banks?.map((b) => b.count).join('+');
+function templateOptions(select, shape, blank) {
+  const layouts = (state.templates ?? []).filter((t) => t.shape === shape);
+  select.replaceChildren(...(blank ? [new Option('None', '')] : []));
+  for (const t of layouts) select.add(new Option(t.name, t.name, false, t.selected));
+  return layouts;
+}
+function templates(project) {
+  const shape = layoutShape(project);
+  const id = project.projectId ?? project.id;
+  show('Channel templates', `
+    <div class="controls" id="templates">
+      <strong>${escapeText(project.banks.map((b) => b.name + ' · ' + b.count).join(' + '))}</strong>
+      <p>Save names, icons and stereo links for all inputs. REC and gate settings stay with the project.</p>
+      <form class="controls" id="saveLayout">
+        <input id="templateName" placeholder="Template name" aria-label="Template name" maxlength="40" required>
+        <label class="switch">Use by default for new projects<input type="checkbox" id="makeDefault"></label>
+        <button class="primary">Save new template</button>
+      </form>
+      <div class="controls" id="savedLayouts">
+        <strong>Saved templates</strong>
+        <select id="templateList" aria-label="Saved templates"></select>
+        <button id="applyLayout">Apply to this project</button>
+        <div class="projectActions"><button id="replaceLayout">Hold to replace</button><button id="deleteLayout">Hold to delete</button></div>
+      </div>
+    </div>`);
+  const list = $('templateList');
+  const layouts = templateOptions(list, shape, false);
+  $('savedLayouts').hidden = !layouts.length;
+  const send = (method, name, extra = {}) => {
+    rpc('template.' + method, { id, shape, name, ...extra });
+    $('panel').close();
+  };
+  const input = $('templateName');
+  $('saveLayout').onsubmit = (e) => {
+    e.preventDefault();
+    const name = input.value.trim();
+    if (!name || layouts.some((t) => t.name === name)) {
+      input.setCustomValidity(name ? 'This name is in use. Select it below to replace it.' : 'Enter a name.');
+      return input.reportValidity();
+    }
+    send('save', name, { selected: $('makeDefault').checked });
+  };
+  input.oninput = () => input.setCustomValidity('');
+  $('applyLayout').onclick = () => send('apply', list.value);
+  bindHold($('replaceLayout'), () => list.value, (name) => send('save', name, { replace: true }));
+  bindHold($('deleteLayout'), () => list.value, (name) => send('delete', name));
+}
+$('layouts').onclick = () => templates(state);
+$('defaultLayout').onchange = (e) =>
+  rpc('template.default', { shape: layoutShape(state), name: e.target.value });
 function drawProjects() {
   const { projectId, archive, recording, job } = state;
   const project = archive.find((p) => p.id === selectedProject);
@@ -876,6 +928,7 @@ function drawProjects() {
   $('currentId').textContent = projectId ? projectLabel(projectId) : 'No active project';
   $('currentInputs').textContent = recording.inputs.join(' + ') + ' · Clock ' + recording.clock;
   if (!recording.inputs.length) $('currentInputs').textContent = 'No input available';
+  $('layoutDefault').hidden = !!projectId || !templateOptions($('defaultLayout'), layoutShape(state), true).length;
   $('newProject').hidden = !!projectId;
   $('newProject').disabled = !recording.inputs.length || state.storage.disk <= 0;
   $('monitor').hidden = $('finish').hidden = !projectId;
@@ -941,7 +994,7 @@ function drawProjects() {
     ${project.incomplete ? '<button id="recover">Recover complete audio blocks</button>' : ''}
     <h3>Markers · ${project.markers?.length ?? 0}</h3>
     ${(project.markers ?? []).map((ms, i) => `<div class="row">Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('')}
-    <h3>Export layout</h3><div id="archivePairs"></div>
+    <div class="row"><h3>Export layout</h3><button id="archiveTemplates">Templates</button></div><div id="archivePairs"></div>
     <h3>Recording periods · ${project.periods.length}</h3>
     ${project.periods.map((p) => `<div class="period"><code>${escapeText(p.path)}</code></div>`).join('')}
     <h3>Takes · ${project.takes.length}</h3>
@@ -1023,6 +1076,8 @@ function drawProjects() {
     () => rpc('project.resume', { id: project.id }),
   );
   if (state.live) {
+    $('archiveTemplates').disabled = !!project.incomplete;
+    $('archiveTemplates').onclick = () => templates(project);
     for (const [index, ch] of (project.channels ?? []).entries()) {
       if (ch.partner !== null && ch.partner < index) continue;
       const row = document.createElement('div');
@@ -1161,6 +1216,7 @@ function selectView(view) {
   if (!state || !connected()) return;
   for (const button of document.querySelectorAll('nav button'))
     button.setAttribute('aria-pressed', button.value === view);
+  $('layouts').hidden = view !== 'audio' || !state.templates;
   for (const id of ['audioTitle', 'device', 'prev', 'bank', 'next', 'strips'])
     $(id).hidden = view !== 'audio';
   for (const id of ['midiTitle', 'midiSetup', 'midiMonitor']) $(id).hidden = view !== 'midi';
