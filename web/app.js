@@ -64,12 +64,24 @@ function storedPassword(value) {
 }
 function session(password) {
   return fetch('/session', {
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(3000),
+    cache: 'no-store',
     redirect: 'error',
     ...(password ? { method: 'POST', body: password } : {}),
   });
 }
+let retry;
+function retryConnection(reason) {
+  $('status').textContent = reason + ' · Retrying';
+  retry = setTimeout(connect, 1000);
+}
+window.addEventListener('online', () => {
+  if (retry) connect();
+});
 async function connect(password) {
+  clearTimeout(retry);
+  retry = undefined;
+  $('status').textContent = 'Signing in';
   const button = $('loginForm').querySelector('button');
   button.disabled = true;
   try {
@@ -88,29 +100,37 @@ async function connect(password) {
     if (response.status !== 204) throw new Error('Connection failed');
     if (password) storedPassword(password);
   } catch {
-    $('status').textContent = 'Offline';
     if ($('login').open) $('loginError').textContent = 'Connection failed. Try again.';
-    else setTimeout(connect, 1500);
+    else retryConnection('Session failed');
     return;
   } finally {
     button.disabled = false;
   }
   $('login').close();
-  $('status').textContent = 'Connecting';
-  socket = new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws');
-  const timeout = setTimeout(() => socket.close(), 8000);
-  socket.binaryType = 'arraybuffer';
-  socket.onopen = () => rpc('state.get');
-  socket.onclose = () => {
+  $('status').textContent = 'Opening WebSocket';
+  const client = new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws');
+  socket = client;
+  let stage = 'WebSocket failed';
+  const timeout = setTimeout(disconnect, 4000);
+  client.binaryType = 'arraybuffer';
+  client.onopen = () => {
+    stage = 'No recorder state';
+    $('status').textContent = 'Loading projects';
+    rpc('state.get');
+  };
+  function disconnect() {
     clearTimeout(timeout);
+    client.onopen = client.onclose = client.onmessage = null;
+    socket = undefined;
+    client.close();
     cancelHold();
     historyLevels.frames.length = 0;
     finishAuto();
-    $('status').textContent = 'Offline';
     document.body.classList.remove('online');
-    setTimeout(connect, 1500);
-  };
-  socket.onmessage = ({ data }) => {
+    retryConnection(stage);
+  }
+  client.onclose = disconnect;
+  client.onmessage = ({ data }) => {
     if (typeof data !== 'string') return meters(new Uint8Array(data));
     const msg = JSON.parse(data);
     if (msg.method === 'export.progress') {
@@ -220,6 +240,7 @@ async function connect(password) {
     received = performance.now();
     drawClock();
     clearTimeout(timeout);
+    stage = 'Connection lost';
     document.body.classList.add('online');
     syncGate();
     const warning =
