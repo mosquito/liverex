@@ -120,8 +120,7 @@ function bindHold(button, read, commit) {
   button.onblur = cancel;
 }
 function position(depth) {
-  // Keep the upper 48 dB on the original scale.
-  return Math.min(100, depth <= 48 ? (depth / 60) * 100 : 80 + ((depth - 48) * 20) / 32) + '%';
+  return (depth <= 36 ? depth * 1.5 : 54 + ((depth - 36) * 46) / 64) + '%';
 }
 function layout() {
   if (!state) return;
@@ -150,7 +149,7 @@ function layout() {
     el.innerHTML = `<button class="channel"><small>${pad(n + 1)}</small>${icon(glyph)}<b></b></button>
       <div class="meter"><div class="track"><div></div><i></i></div>
       <i class="threshold"></i>
-      <div class="scale">${[0, 6, 12, 24, 36, 48, 64, 80].map((v) => `<span style="top:${position(v)}">${v ? '−' + v : 0}</span>`).join('')}</div></div>
+      <div class="scale">${[0, 6, 12, 24, 36, 48, 64, 80, 90, 100].map((v) => `<span style="top:${position(v)}">${v ? '−' + v : 0}</span>`).join('')}</div></div>
       <button class="gate">Input Gate<span></span></button><button class="arm">ARM</button>`;
     el.querySelector('b').textContent = ch.name;
     const arm = el.querySelector('.arm');
@@ -172,12 +171,12 @@ function layout() {
       track: el.querySelector('.track'),
       cover: el.querySelector('.track div'),
       peak: el.querySelector('.track i'),
-      held: 80,
+      held: 100,
     });
   }
 }
-const levelDb = (v) => (v ? ((v - 255) * 96) / 254 : -Infinity);
-const gatePosition = (db) => Math.max(0, 100 + db * 1.25) + '%';
+const levelDb = (v) => (v ? ((v - 255) * 100) / 254 : -Infinity);
+const gatePosition = (db) => Math.max(0, 100 + db) + '%';
 function meters(bytes) {
   if (bytes.length !== state?.channels.length) return;
   const input = $('panel').open && $('inputMeter');
@@ -187,7 +186,7 @@ function meters(bytes) {
   }
   for (const s of strips) {
     const db = levelDb(bytes[s.index]);
-    const depth = Math.min(80, -db);
+    const depth = Math.min(100, -db);
     s.cover.style.height = position(depth);
     s.held = Math.min(depth, s.held + 0.35);
     s.peak.style.top = position(s.held);
@@ -238,7 +237,7 @@ function settings(index) {
     ch.name + ' · Input Gate',
     `<label for="threshold">Threshold <output id="db">${ch.gate} dBFS</output></label>
     <div id="inputMeter" data-channel="${index}" style="--limit:${gatePosition(ch.gate)}"></div>
-    <input id="threshold" type="range" min="-80" max="0" value="${ch.gate}">
+    <input id="threshold" type="range" min="-100" max="0" value="${ch.gate}">
     <p>Gray bars show levels below the threshold. When the gate closes, the recorder writes silence.</p>`,
   );
   $('threshold').oninput = (e) => {
@@ -253,7 +252,7 @@ $('close').onclick = () => $('panel').close();
 $('info').onclick = () =>
   show(
     'Demo connection',
-    '<p>Simulated inputs · No audio is recorded.</p><p>XR18 · 18 inputs · Clock source<br>Zoom R16 · 8 inputs</p><p>WebSocket · JSON-RPC 2.0<br>26 bytes per frame · 30 Hz<br>Levels from −96 to 0 dBFS</p>',
+    '<p>Simulated inputs · No audio is recorded.</p><p>XR18 · 18 inputs · Clock source<br>Zoom R16 · 8 inputs</p><p>WebSocket · JSON-RPC 2.0<br>26 bytes per frame · 30 Hz<br>Levels from −100 to 0 dBFS</p>',
   );
 $('expand').onclick = () =>
   show(

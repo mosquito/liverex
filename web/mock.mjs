@@ -86,7 +86,7 @@ function command(method, p) {
       const ch = state.channels[p.index];
       if (!Number.isInteger(p.index) || !ch) throw invalid;
       if (typeof p.arm === 'boolean') ch.arm = p.arm;
-      else if (Number.isInteger(p.gate) && p.gate >= -80 && p.gate <= 0) ch.gate = p.gate;
+      else if (Number.isInteger(p.gate) && p.gate >= -100 && p.gate <= 0) ch.gate = p.gate;
       else throw invalid;
       break;
     }
@@ -128,7 +128,7 @@ ws.on('connection', (socket) => {
   });
 });
 
-// One byte per input. Zero means silence. Values 1 to 255 span -96 to 0 dBFS.
+// One byte per input. Zero means silence. Values 1 to 255 span -100 to 0 dBFS.
 function* meterFrames() {
   const frame = new Uint8Array(names.length);
   const levels = names.map(() => 0);
@@ -136,9 +136,11 @@ function* meterFrames() {
     const t = elapsed() / 1000;
     for (let i = 0; i < frame.length; i++) {
       const pulse = (t * (i % 3 === 2 ? 3 : 1.5) + i * 0.43) % 1;
-      const db = -24 + 11 * Math.sin(t * 2 + i * 7) - 16 * pulse + Math.random() * 9;
+      const db = (t + i * 1.5) % 12 < 4
+        ? -98 + Math.random() * 3
+        : -24 + 11 * Math.sin(t * 2 + i * 7) - 16 * pulse + Math.random() * 9;
       levels[i] = Math.max(levels[i] - 4, db);
-      frame[i] = 1 + Math.round(((96 + levels[i]) * 254) / 96);
+      frame[i] = 1 + Math.round(((100 + levels[i]) * 254) / 100);
     }
     yield frame.slice();
   }

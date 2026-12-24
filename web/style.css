@@ -262,7 +262,7 @@ small {
   content: '';
   position: absolute;
   inset: 0;
-  background: repeating-linear-gradient(#12151a 0 2px, transparent 2px 6px);
+  background: repeating-linear-gradient(to top, transparent 0 4px, #12151a 4px 6px);
 }
 .track i {
   position: absolute;
@@ -273,7 +273,7 @@ small {
   z-index: 1;
 }
 .scale {
-  width: 22px;
+  width: 27px;
   position: relative;
   margin-left: 4px;
 }
