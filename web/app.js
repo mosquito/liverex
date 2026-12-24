@@ -1061,7 +1061,7 @@ function drawProjects() {
     <h2>${projectLabel(project.id)}</h2>
     <p>${escapeText(project.inputs.join(' + '))} · ${project.rate / 1000} kHz · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
     <button id="resumeProject"></button><p id="resumeHint"></p>
-    <div class="projectActions"><button id="exportProject">Export</button><button id="copyProject">Copy to USB</button></div>
+    <div class="projectActions"><button id="exportProject">Export</button><button id="exportUsb">Export to USB</button></div>
     ${project.share ? `<details class="period"><summary>SMB</summary><code>${escapeText(project.share)}</code></details>` : ''}
     <p>${escapeText(project.reason ?? '')}</p>
     ${project.incomplete ? '<button id="recover">Recover complete audio blocks</button>' : ''}
@@ -1090,7 +1090,7 @@ function drawProjects() {
     ${project.incomplete ? '<button id="recover">Recover project · Demo</button>' : ''}
     <button id="resumeProject"></button>
     <p id="resumeHint"></p>
-    <div class="projectActions"><button id="exportProject">Export</button><button id="copyProject">Copy to USB</button></div>
+    <div class="projectActions"><button id="exportProject">Export</button><button id="exportUsb">Export to USB</button></div>
     <h3>Recording periods · ${project.periods.length}</h3>
     ${project.periods
       .map(
@@ -1171,62 +1171,61 @@ function drawProjects() {
       $('archivePairs').append(row);
     }
   }
-  $('exportProject').disabled = $('copyProject').disabled = running || project.incomplete;
+  $('exportProject').disabled = $('exportUsb').disabled = running || project.incomplete;
   $('exportProject').onclick = () => exportDialog(project, false);
-  $('copyProject').onclick = () => exportDialog(project, true);
+  $('exportUsb').onclick = () => exportDialog(project, true);
 }
 
-function exportDialog(project, copy) {
+function exportDialog(project, toUsb) {
   show(
-    copy ? 'Copy project' : 'Export project',
+    'Export project',
     `
     <div id="exportForm">
       <strong>${projectLabel(project.id)}</strong>
-      ${
-        copy
-          ? ''
-          : `<div id="formatsOut"><button>STEMS</button><button>RPP</button></div>
-        <label id="codecRow">Audio format<select id="codec"><option>WAV</option>${project.bits === 32 ? '' : '<option>FLAC</option>'}</select></label>
-        <label id="rawRow"><input id="raw" type="checkbox" checked>RAW Export</label>
-        <div id="midiStems">
+      <label>Destination<select id="target"><option value="disk">Local exports</option><option value="usb">USB drive</option></select></label>
+      <button id="destination" hidden></button>
+      <div id="formatsOut" role="group" aria-label="Export format">
+        <button value="RPP">RPP</button><button value="STEMS">STEMS</button><button value="Copy" id="nativeCopy">LiveRex</button>
+      </div>
+      <label id="codecRow">Audio format<select id="codec"><option>WAV</option>${project.bits === 32 ? '' : '<option>FLAC</option>'}</select></label>
+      <label id="rawRow"><input id="raw" type="checkbox" checked>RAW Export</label>
+      <div id="midiStems">
         <label><input id="metroStem" type="checkbox">Metronome · metronome.mid</label>
         <label><input id="markerStem" type="checkbox">Markers · markers.mid</label>
-        </div>`
-      }
+      </div>
       <div id="explain"></div>
-      <label>Destination<select id="target">${copy ? '' : '<option value="disk">Local exports</option>'}<option value="usb">USB drive</option></select></label>
-      <button id="destination" hidden></button><div id="capacity"></div>
+      <div id="capacity"></div>
       <strong id="estimate" role="status"></strong>
-      <button id="sendJob">${copy ? 'Copy' : 'Export'} · Demo</button>
-      <small>Demo only. No media files will be written.</small>
+      <button id="sendJob"></button>
+      <small>${state.live ? 'Each export creates a new folder.' : 'Demo only. No media files will be written.'}</small>
     </div>`,
   );
-  if (state.live) {
-    $('sendJob').textContent = copy ? 'Copy' : 'Export';
-    $('exportForm').querySelector('small').textContent = 'Each export creates a new folder.';
-  }
+  $('target').value = toUsb ? 'usb' : 'disk';
   const saved = project.exportOptions ?? {};
-  let format = copy ? 'Copy' : (saved.format ?? 'RPP');
-  if (!copy && saved.codec) {
+  let format = saved.format ?? 'RPP';
+  if (saved.codec) {
     if (project.bits !== 32) $('codec').value = saved.codec;
     $('raw').checked = saved.raw;
     $('metroStem').checked = saved.metronome;
     $('markerStem').checked = saved.markers;
   }
   function preview() {
+    const usb = $('target').value === 'usb';
+    if (!usb && format === 'Copy') format = saved.format ?? 'RPP';
+    const copy = format === 'Copy';
     const stems = format === 'STEMS';
     const options = { id: project.id, target: $('target').value, format };
-    if (!copy) {
-      $('midiStems').hidden = $('rawRow').hidden = $('codecRow').hidden = !stems;
-      for (const b of $('formatsOut').children) b.setAttribute('aria-pressed', b.textContent === format);
-      if (stems)
-        Object.assign(options, {
-          metronome: $('metroStem').checked,
-          markers: $('markerStem').checked,
-          raw: $('raw').checked,
-          codec: $('codec').value,
-        });
-    }
+    $('nativeCopy').hidden = !usb;
+    $('sendJob').textContent = (copy ? 'Copy project' : 'Export') + (state.live ? '' : ' · Demo');
+    $('midiStems').hidden = $('rawRow').hidden = $('codecRow').hidden = !stems;
+    for (const b of $('formatsOut').children) b.setAttribute('aria-pressed', b.value === format);
+    if (stems)
+      Object.assign(options, {
+        metronome: $('metroStem').checked,
+        markers: $('markerStem').checked,
+        raw: $('raw').checked,
+        codec: $('codec').value,
+      });
     $('explain').textContent = copy
       ? 'Copy the full LiveRex project, including audio between takes.'
       : !stems
@@ -1235,7 +1234,6 @@ function exportDialog(project, copy) {
           ? 'Full session, including disarmed inputs and audio between takes.'
           : 'Join takes without pauses. Use silence for disarmed inputs.';
     const plan = exportPlan(project, options);
-    const usb = options.target === 'usb';
     $('destination').hidden = !usb;
     const drive = currentDrive() ?? { name: 'No USB drive', free: 0, status: 'Disconnected' };
     $('destination').textContent = drive.name + ' /' + folder + '  ›';
@@ -1274,12 +1272,11 @@ function exportDialog(project, copy) {
       $('projectsView').scrollTop = 0;
     };
   }
-  if (!copy)
-    for (const b of $('formatsOut').children)
-      b.onclick = () => {
-        format = b.textContent;
-        preview();
-      };
+  for (const b of $('formatsOut').children)
+    b.onclick = () => {
+      format = b.value;
+      preview();
+    };
   $('exportForm').onchange = preview;
   $('destination').onclick = browse;
   preview();

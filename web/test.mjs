@@ -66,6 +66,11 @@ test('plan full and joined exports without changing the source', () => {
     { frame: 0, bpm: 120 },
     { frame: 48000, bpm: 90 },
   ]);
+  for (const codec of ['WAV', 'FLAC']) {
+    const usb = exportPlan(project, { ...options, target: 'usb', codec });
+    assert.equal(usb.codec, codec);
+    assert.equal(usb.duration, 4000);
+  }
   assert.equal(exportPlan(project, options).duration, 4000);
   assert.equal(exportPlan(project, { ...options, raw: true }).duration, 10000);
   assert.equal(exportPlan({ ...project, takes: [] }, options), null);

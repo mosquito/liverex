@@ -101,7 +101,10 @@ REC or gate settings. Resume uses the layout saved in the project.
 The recorder stores templates in `.layouts.sqlite3` in the recordings directory.
 
 In Projects, select an archive to change the stereo layout or export.
-STEMS supports WAV and FLAC. RAW includes all stored audio. Without
+Select **Export to USB** to select a drive and a folder. Select **RPP**
+for REAPER, **STEMS** for separate tracks, or **LiveRex** to copy the
+complete project. STEMS supports WAV and FLAC. Use WAV for 32-bit float.
+RAW includes all stored audio. Without
 RAW, the export joins takes and inserts silence for disabled channels.
 RPP copies the original WavPack files to `media/<device>/`. Each item uses
 the local input channels and the start offset in its source file.
