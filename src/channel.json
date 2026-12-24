@@ -1,5 +1,5 @@
 {
-  "label": { "preset": "Mic", "suffix": "$NUM", "custom": "", "color": "var(--mint)" },
+  "label": { "preset": "Audio", "suffix": "$NUM", "custom": "", "color": "#74c1ff" },
   "arm": true,
   "partner": null,
   "gate": -100,

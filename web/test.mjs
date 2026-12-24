@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { deviceFolder, exportPlan } from './projects.mjs';
 import { tapTempo, zeroLevel } from './recording.mjs';
 import { autoGate } from './gate.mjs';
+import { defaults } from './channels.mjs';
 import { presets, title } from './palette.mjs';
 import { instruments } from './instruments.mjs';
 import test from 'node:test';
@@ -204,6 +205,8 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
   assert.equal((await request(8, 'channel.set', { index: 0, gate: -100 })).result.channels[0].gate, -100);
   assert.equal((await request(9, 'channel.set', { index: 0, gate: -101 })).error.code, -32602);
   const set = async (index, params) => request(10, 'channel.set', { index, ...params });
+  assert.equal(title(defaults(1)[0].label, 0), 'Audio 1');
+  assert.notEqual(instruments.Audio, instruments.Mic);
   assert.deepEqual(Object.keys(instruments).sort(), [...presets].sort());
   assert.equal(title(result.channels[18].label, 18), 'Vocal 1');
   const label = { index: 7, partner: null, preset: 'Synth', suffix: 'S', custom: '' };

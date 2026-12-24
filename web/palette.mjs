@@ -1,5 +1,6 @@
 export const categories = {
   Band: [
+    'Audio',
     'Vocal',
     'Guitar',
     'Bass',

@@ -6,6 +6,7 @@ const snare = 'M2 9a10 3 0 1 0 20 0a10 3 0 1 0-20 0M2 9v8a10 3 0 0 0 20 0V9M6 12
 const violin =
   'M16 8l5-6m-3 0 4 3M12 8c-3-2-6 0-5 3l2 1-2 2c-5-1-6 3-3 6s7 2 6-3l2-2 1 2c3 1 5-2 3-5l-4-4M7 17l8-8';
 export const instruments = {
+  Audio: 'M2 12h4l3-9 5 18 3-9h5',
   Vocal: mic,
   Guitar: guitar,
   Bass: 'M2 17l4-7 3 2 3-5 2 2 6-7 2 2-7 7 2 2-5 3 2 3-7 3zM6 16l2 2m1-5 2 2',
