@@ -1,0 +1,147 @@
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { WebSocketServer, WebSocket } from 'ws';
+
+const files = new Map([
+  ['/', 'index.html'],
+  ['/app.js', 'app.js'],
+  ['/style.css', 'style.css'],
+]);
+const server = createServer((req, res) => {
+  const name = files.get(req.url);
+  if (!name) return res.writeHead(404).end();
+  res.setHeader(
+    'Content-Type',
+    name.endsWith('js') ? 'text/javascript' : name.endsWith('css') ? 'text/css' : 'text/html',
+  );
+  res.end(readFileSync(new URL(name, import.meta.url)));
+});
+const ws = new WebSocketServer({
+  server,
+  path: '/ws',
+  maxPayload: 4096,
+  verifyClient: ({ origin, req }) => origin === 'http://' + req.headers.host,
+});
+const started = performance.now();
+const elapsed = () => Math.floor(performance.now() - started);
+const names = [
+  'Kick',
+  'Snare',
+  'Hi-hat',
+  'Toms',
+  'Bass',
+  'Guitar',
+  'Keys',
+  'Vocal',
+  'Guitar 2',
+  'Backing',
+  'OH L',
+  'OH R',
+  'Room L',
+  'Room R',
+  'Piano L',
+  'Piano R',
+  'Aux L',
+  'Aux R',
+  'Vocal 2',
+  'Bass DI',
+  'Brass',
+  'Strings',
+  'Perc 1',
+  'Perc 2',
+  'Hall L',
+  'Hall R',
+];
+const state = {
+  channels: names.map((name, i) => ({ name, arm: i % 8 !== 3, gate: -54 })),
+  bpm: 120,
+  click: false,
+  markers: [],
+  takes: [],
+};
+const snapshot = () => ({ ...state, ms: elapsed() });
+const invalid = { code: -32602, message: 'Invalid parameters' };
+function command(method, p) {
+  switch (method) {
+    case 'state.get':
+      return;
+    case 'take.start':
+      if (state.takes.at(-1)?.end === null) throw invalid;
+      state.takes.push({ start: elapsed(), end: null });
+      break;
+    case 'take.stop':
+      if (state.takes.at(-1)?.end !== null) throw invalid;
+      state.takes.at(-1).end = elapsed();
+      break;
+    case 'marker.add':
+      state.markers.push(elapsed());
+      break;
+    case 'channel.set': {
+      const ch = state.channels[p.index];
+      if (!Number.isInteger(p.index) || !ch) throw invalid;
+      if (typeof p.arm === 'boolean') ch.arm = p.arm;
+      else if (Number.isInteger(p.gate) && p.gate >= -80 && p.gate <= 0) ch.gate = p.gate;
+      else throw invalid;
+      break;
+    }
+    case 'tempo.set':
+      if (Number.isInteger(p.bpm) && p.bpm >= 40 && p.bpm <= 240) state.bpm = p.bpm;
+      else if (typeof p.click === 'boolean') state.click = p.click;
+      else throw invalid;
+      break;
+    default:
+      throw { code: -32601, message: 'Method not found' };
+  }
+}
+function broadcast(data, except) {
+  for (const client of ws.clients) {
+    if (client !== except && client.readyState === WebSocket.OPEN) {
+      if (client.bufferedAmount > 65536) client.terminate();
+      else client.send(data);
+    }
+  }
+}
+ws.on('connection', (socket) => {
+  socket.on('error', console.warn);
+  socket.on('message', (data, binary) => {
+    let id = null;
+    try {
+      const req = JSON.parse(data.toString());
+      if (binary || req?.jsonrpc !== '2.0' || typeof req.method !== 'string')
+        throw { code: -32600, message: 'Invalid request' };
+      id = req.id;
+      command(req.method, req.params ?? {});
+      const result = snapshot();
+      if (id !== undefined) socket.send(JSON.stringify({ jsonrpc: '2.0', id, result }));
+      if (req.method !== 'state.get')
+        broadcast(JSON.stringify({ jsonrpc: '2.0', method: 'state.changed', params: result }), socket);
+    } catch (e) {
+      const error = e instanceof SyntaxError ? { code: -32700, message: 'Parse error' } : e;
+      if (id !== undefined) socket.send(JSON.stringify({ jsonrpc: '2.0', id, error }));
+    }
+  });
+});
+
+// One byte per input. Zero means silence. Values 1 to 255 span -96 to 0 dBFS.
+function* meterFrames() {
+  const frame = new Uint8Array(names.length);
+  const levels = names.map(() => 0);
+  while (true) {
+    const t = elapsed() / 1000;
+    for (let i = 0; i < frame.length; i++) {
+      const pulse = (t * (i % 3 === 2 ? 3 : 1.5) + i * 0.43) % 1;
+      const db = -24 + 11 * Math.sin(t * 2 + i * 7) - 16 * pulse + Math.random() * 9;
+      levels[i] = Math.max(levels[i] - 4, db);
+      frame[i] = 1 + Math.round(((96 + levels[i]) * 254) / 96);
+    }
+    yield frame.slice();
+  }
+}
+const meters = meterFrames();
+setInterval(() => {
+  if (ws.clients.size) broadcast(meters.next().value);
+}, 1000 / 30);
+server.listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? '127.0.0.1', () => {
+  const { address, port } = server.address();
+  console.log('http://' + address + ':' + port);
+});

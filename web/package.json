@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "scripts": {
+    "start": "node mock.mjs",
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  }
+}

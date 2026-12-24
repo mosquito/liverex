@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import WebSocket from 'ws';
+
+test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {
+  const server = spawn(process.execPath, ['mock.mjs'], {
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
+  });
+  t.after(() => server.kill());
+  const origin = String((await once(server.stdout, 'data'))[0]).trim();
+  const socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws', { origin });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+
+  async function receive(binary) {
+    for (;;) {
+      const [data, isBinary] = await once(socket, 'message');
+      if (isBinary === binary) return binary ? data : JSON.parse(data);
+    }
+  }
+  async function request(id, method, params) {
+    socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+    const response = await receive(false);
+    assert.equal(response.id, id);
+    assert.equal(response.jsonrpc, '2.0');
+    return response;
+  }
+
+  const { result } = await request(1, 'take.start');
+  assert.equal(result.channels.length, 26);
+  assert.equal(result.takes[0].end, null);
+  assert.equal((await receive(true)).length, 26);
+  assert.equal((await request(2, 'channel.set', { index: 0, arm: false })).result.channels[0].arm, false);
+  assert.equal((await request(3, 'marker.add')).result.markers.length, 1);
+  assert.ok((await request(4, 'take.stop')).result.takes[0].end > 0);
+  assert.equal((await receive(true)).length, 26);
+  assert.equal((await request(5, 'channel.set', { index: 26, arm: true })).error.code, -32602);
+});
