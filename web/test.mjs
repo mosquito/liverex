@@ -653,3 +653,39 @@ test('limit USB folder selection to the selected volume', (t) => {
   symlinkSync(tmpdir(), join(path, 'outside'), 'junction');
   assert.throws(() => directory(drive, 'outside'));
 });
+
+import { setClock, networkTime } from './clock.mjs';
+test('allow only valid local times when network time is off', async () => {
+  for (const [os, off, on] of [
+    ['darwin', 'Network Time: Off', 'Network Time: On'],
+    ['linux', 'no', 'yes'],
+    ['win32', 'Stopped', 'Running'],
+  ]) {
+    const local = '2028-02-29T14:35:12';
+    const calls = [];
+    const invoke = async (cmd) => {
+      calls.push(cmd);
+      return off;
+    };
+    await assert.rejects(setClock('2027-02-29T14:35:12', os, invoke));
+    await assert.rejects(setClock(local + ';x', os, invoke));
+    await assert.rejects(setClock(local, os, async () => on));
+    await assert.rejects(setClock(local, os, async () => 'Unknown'));
+    assert.equal(
+      await networkTime(os, async () => {
+        throw Error();
+      }),
+      null,
+    );
+    await setClock(local, os, invoke);
+    assert.equal(calls.length, 2);
+    assert.ok(calls[1].join(' ').includes(os === 'darwin' ? '022914352028.12' : '2028-02-29'));
+    await assert.rejects(
+      setClock(local, os, async (cmd) => {
+        if (cmd[0] === calls[1][0] && cmd.at(-1) === calls[1].at(-1)) throw Error();
+        return off;
+      }),
+      { code: -32003 },
+    );
+  }
+});

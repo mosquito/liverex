@@ -1150,11 +1150,13 @@ function recorderTime() {
   return localClock(state.clock.now + performance.now() - received);
 }
 function drawClock() {
-  if (!$('clockReadout') || $('settingsView').hidden) return;
+  if (!state.clock || !$('clockReadout') || $('settingsView').hidden) return;
   $('clockReadout').textContent = recorderTime();
   $('clockStatus').textContent =
-    state.clock.zone + ' · ' + (state.clock.ntp ? 'NTP synced' : 'NTP unavailable');
-  $('editClock').disabled = state.clock.ntp;
+    state.clock.zone +
+    ' · ' +
+    (state.clock.ntp == null ? 'NTP status unknown' : state.clock.ntp ? 'NTP on' : 'NTP off');
+  $('editClock').disabled = state.clock.ntp !== false;
 }
 function editClock() {
   show(
@@ -1165,7 +1167,7 @@ function editClock() {
       <label>Date <input id="systemDate" type="date" required></label>
       <label>Time <input id="systemTime" type="time" step="1" required></label>
       <button type="button" id="browserTime">Use this device’s time</button>
-      <p>Demo only. New recordings use this time. Existing files and the recording timer stay unchanged.</p>
+      <p>${state.live ? 'This changes the recorder clock.' : 'Demo only.'} New recordings use this time. Existing files and the recording timer stay unchanged.</p>
       <button id="setTime">Set date and time</button>
     </form>`,
   );
@@ -1232,12 +1234,6 @@ function recordingSettings() {
           .join('')}
         </div>
         <p>Each port has 16 independent channels. Select any number of ports, or leave all ports off.</p>
-        <div id="systemClock">
-          <strong>Date and time</strong>
-          <div id="clockReadout"></div>
-          <div id="clockStatus"></div>
-          <button id="editClock">Set manually</button>
-        </div>
       </div>
       <details><summary>Demo connection · 48 kHz</summary>
       <p>Simulated inputs. No audio is recorded. WebSocket · JSON-RPC 2.0 · 26 bytes per frame · 30 Hz · −100 to 0 dBFS.</p></details>`
@@ -1256,7 +1252,18 @@ function recordingSettings() {
       ? 'Finish the project to change the input or sample format.'
       : 'Select inputs and a clock source. Its clock sets the recording rate. Resume uses the saved project settings.';
     $('saveSettings').disabled = !!state.projectId || !sourcesList.length;
-  } else $('editClock').onclick = editClock;
+  }
+  $('midiSettings').insertAdjacentHTML(
+    'beforeend',
+    `        <div id="systemClock">
+          <strong>Date and time</strong>
+          <div id="clockReadout"></div>
+          <div id="clockStatus"></div>
+          <button id="editClock">Set manually</button>
+        </div>
+`,
+  );
+  $('editClock').onclick = editClock;
   drawClock();
   const ports = [...$('ports').children];
   for (const b of ports)

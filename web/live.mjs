@@ -3,6 +3,16 @@ import { existsSync, readFileSync, mkdirSync, readdirSync, statfsSync, statSync 
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
+import { networkTime, setClock } from './clock.mjs';
+let ntp = await networkTime();
+const clock = () => ({ now: Date.now(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, ntp });
+setInterval(async () => {
+  const next = await networkTime();
+  if (next !== ntp) {
+    ntp = next;
+    notify('state.changed', snapshot());
+  }
+}, 30000);
 import { server, ws } from './server.mjs';
 
 import { defaults, updateChannels } from './channels.mjs';
@@ -205,6 +215,7 @@ function disk() {
 function snapshot() {
   return {
     live: true,
+    clock: clock(),
     job,
     drives,
     ...tempo,
@@ -371,6 +382,10 @@ async function control(method, p) {
   const active = current?.takes.at(-1)?.end === null;
   if (['layout.set', 'project.resume'].includes(method)) check(!worker || p.id !== job.id, 'Wait for export');
   switch (method) {
+    case 'clock.set':
+      await setClock(p.local);
+      logEvent('Recorder time changed');
+      return;
     case 'project.recover': {
       const project = archive.find((a) => a.id === p.id);
       check(project?.incomplete, 'Select an incomplete project');
@@ -605,7 +620,7 @@ setInterval(() => {
     const elapsed = current.duration - current.baseMs;
     if (elapsed > 5000 && current.size > current.baseSize)
       current.gbPerHour = storage.gbPerHour = ((current.size - current.baseSize) * 3600000) / elapsed;
-    notify('storage.changed', { storage, used: current.size, ms: current.duration });
+    notify('storage.changed', { clock: clock(), storage, used: current.size, ms: current.duration });
   } catch (e) {
     console.error(e.message);
   }
