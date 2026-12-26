@@ -1,17 +1,17 @@
-# Or use your own computer
+# Or try it on your own computer
 
-You do not need a Raspberry Pi to use LiveRex. A laptop or a PC works too, and it
-is the fastest way to try the program: download one file, unpack it and start it.
+This is the fastest way to try LiveRex: download one file, unpack it and start it
+on the computer that you use every day.
 
-If you want the small box that stays at the mixer, go to
-[A Raspberry Pi at the mixer](raspberry-pi.md) instead.
+If you want a computer that stays at the mixer and is always ready, go to
+[A recorder at the mixer](recorder.md) instead.
 
 LiveRex runs on Linux, macOS and Windows. It is one program file. It contains
 the web page and the metronome sounds, so there is nothing else to copy.
 
 | System | Good for | Chapter |
 | --- | --- | --- |
-| **Linux** | A PC or an old laptop | [Linux](install-linux.md) |
+| **Linux** | A PC or a laptop with Linux | [Linux](install-linux.md) |
 | **macOS** | Recording on your own Mac | [macOS](install-macos.md) |
 | **Windows** | Recording on your own PC | [Windows](install-windows.md) |
 

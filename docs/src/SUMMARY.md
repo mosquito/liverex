@@ -4,8 +4,8 @@
 
 # Get ready
 
-- [A Raspberry Pi at the mixer](raspberry-pi.md)
-- [Or use your own computer](install.md)
+- [A recorder at the mixer](recorder.md)
+- [Or try it on your own computer](install.md)
   - [Linux](install-linux.md)
   - [macOS](install-macos.md)
   - [Windows](install-windows.md)

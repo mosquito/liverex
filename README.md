@@ -1,16 +1,17 @@
 # LiveRex
 
-**LiveRex records every channel of your rehearsal or gig, without a laptop.**
+**LiveRex turns any small computer into a recorder for your mixer.**
 
-Take a Raspberry Pi, connect it to your mixer with one USB cable, and press record on your phone.
+Put a mini PC or an old laptop next to the mixer, connect one USB cable, and press record on your phone.
+Every microphone and instrument gets its own track. Nobody has to sit at a screen.
 At home you open a ready REAPER project, or separate WAV and FLAC files, and mix every track.
 
-![The band plays into the mixer. The mixer is connected to a Raspberry Pi with LiveRex by USB. A phone controls it.](docs/src/images/setup.svg)
+![The band plays into the mixer. The mixer is connected by USB to a small computer with LiveRex. A phone controls it.](docs/src/images/setup.svg)
 
 - Records all channels of several USB interfaces at once and keeps them in time. MIDI too.
 - Never pauses: start it when you arrive, and it records until you go home. REC and Stop only mark the songs.
 - Runs in any browser. There is no app to install.
-- Also works on a normal computer with Windows, macOS or Linux.
+- Runs on Linux, Windows and macOS: a mini PC, an old laptop, a Raspberry Pi.
 
 **[Download](https://github.com/mosquito/liverex/releases/latest)** for Linux, macOS and Windows.
 

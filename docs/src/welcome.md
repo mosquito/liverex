@@ -1,11 +1,12 @@
 # What is LiveRex?
 
-**LiveRex records every channel of your rehearsal or gig, without a laptop.**
+**LiveRex turns any small computer into a recorder for your mixer.**
 
-Take a Raspberry Pi, connect it to your mixer with one USB cable, and press
-record on your phone. That is all you bring.
+Put a mini PC or an old laptop next to the mixer, connect one USB cable, and
+press record on your phone. Every microphone and instrument gets its own track.
+You need no music program, and nobody has to sit at a screen.
 
-![The band plays into the mixer. The mixer is connected to a Raspberry Pi with LiveRex by USB. A phone controls it.](images/setup.svg)
+![The band plays into the mixer. The mixer is connected by USB to a small computer with LiveRex. A phone controls it.](images/setup.svg)
 
 ## Why would I want that?
 
@@ -14,10 +15,10 @@ a phone, and you cannot hear the bass.
 
 Your mixer can do better. A digital mixer with USB, such as the Behringer XR18,
 sends every microphone and instrument out as a separate channel. But something
-has to record them. Normally that is a laptop with a music program: somebody has
-to bring it, set it up, watch it, and remember to press record.
+has to record them. Normally that is a computer with a music program: somebody
+has to bring it, set it up, watch it, and remember to press record.
 
-LiveRex is a small box that does this job instead.
+With LiveRex, a small box does this job by itself.
 
 - **It never pauses.** Start it when you arrive, and it records until you go
   home. REC and Stop only mark where the songs are. Did you forget to press REC?
@@ -55,11 +56,11 @@ A project with one track for each channel, already named: *Kick*, *Bass*,
 | | |
 | --- | --- |
 | **A mixer or audio interface with USB** | It must send its channels to a computer. We use a Behringer XR18. |
-| **A small computer** | A Raspberry Pi 4 is enough for an XR18. An old PC with Linux works too. |
+| **A small computer** | Almost anything: a mini PC for 200 euros, an old laptop, a Raspberry Pi. |
 | **A phone, a tablet or any browser** | There is no app to install. |
 
-**No Raspberry Pi?** LiveRex also runs on a normal computer with
-[Windows, macOS or Linux](install.md). That is a good way to try it first.
+**Just want to try it?** LiveRex also runs on the computer that you use every day,
+with [Windows, macOS or Linux](install.md).
 
 ## What it is not
 
@@ -70,7 +71,7 @@ still does that. LiveRex only listens and records.
 
 | I want to | Go to |
 | --- | --- |
-| Build the box for my mixer | [A Raspberry Pi at the mixer](raspberry-pi.md) |
+| Build the box for my mixer | [A recorder at the mixer](recorder.md) |
 | Try it on my computer | [Use your own computer](install.md) |
 | Record. The box is ready. | [Open the recorder](open.md) |
 | Know what the words mean | [Projects, takes and markers](how-it-works.md) |

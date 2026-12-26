@@ -57,5 +57,4 @@ sudo usermod -aG audio "$USER"
 
 Now [open the recorder](open.md). To make a computer that records by itself after
 it is switched on, follow
-[A Raspberry Pi at the mixer](raspberry-pi.md) from step 3. It works on any Linux
-PC with systemd.
+[A recorder at the mixer](recorder.md) from step 3.

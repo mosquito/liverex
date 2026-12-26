@@ -1,6 +1,6 @@
 # Care for the box
 
-[A Raspberry Pi at the mixer](raspberry-pi.md) shows how to build the box. This
+[A recorder at the mixer](recorder.md) shows how to build the box. This
 chapter has the rest: updates, the network and the log. The same setup has run on
 an x86 mini PC and on a Raspberry Pi 4 with 64-bit Debian. Run the commands as
 root.
@@ -42,17 +42,17 @@ LiveRex does not install or start Samba.
 ## A Wi-Fi of its own
 
 LiveRex needs no internet connection, only a network that the phone can join. The
-box can make one itself. We do it with `hostapd`. On Raspberry Pi OS, which uses
-NetworkManager, one command does the same. It ends the connection to your own
-Wi-Fi, so run it with a network cable connected:
+box can make one itself. We do it with `hostapd`. On a system with
+NetworkManager, such as Raspberry Pi OS, two commands do the same. They end the
+connection to your own Wi-Fi, so run them with a network cable connected:
 
 ```sh
 nmcli device wifi hotspot ssid LiveRex password 'choose-a-password'
 nmcli connection modify Hotspot connection.autoconnect yes
 ```
 
-Try this at home first. Without internet, the clock of a Raspberry Pi can be
-wrong after it was switched off. Check the date in **Settings**.
+Try this at home first. A Raspberry Pi has no clock that runs without
+power, so without internet its time can be wrong. Check the date in **Settings**.
 
 ## See what it does
 
