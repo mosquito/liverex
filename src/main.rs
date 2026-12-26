@@ -1,8 +1,7 @@
-use std::io::Write;
 // A closed output pipe must not interrupt capture.
 macro_rules! report {
     ($($arg:tt)*) => {{
-        let _ = writeln!(std::io::stdout(), $($arg)*);
+        let _ = std::io::Write::write_fmt(&mut std::io::stdout(), format_args!("{}\n", format_args!($($arg)*)));
     }};
 }
 
@@ -10,6 +9,7 @@ mod capture;
 mod click;
 mod daemon;
 mod midi;
+mod output;
 
 use anyhow::{Result, bail, ensure};
 use cpal::traits::{DeviceTrait, HostTrait};
@@ -58,7 +58,7 @@ fn main() -> Result<()> {
                 match (device.id(), device.description()) {
                     (Ok(id), Ok(desc)) => report!("{id}\t{}", desc.name()),
                     _ => {
-                        let _ = writeln!(std::io::stderr(), "Cannot identify an input");
+                        eprintln!("Cannot identify an input");
                     }
                 }
             }

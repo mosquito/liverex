@@ -1,4 +1,5 @@
 use crate::audio::{Format, Segment};
+use crate::store::{self, MidiRow, Store};
 use anyhow::{Result, ensure};
 use chrono::Local;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
@@ -58,7 +59,7 @@ pub fn settings(path: &Path) -> Result<Settings> {
     Ok(config)
 }
 
-fn stamp() -> String {
+pub(crate) fn stamp() -> String {
     Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()
 }
 
@@ -86,8 +87,10 @@ pub fn folder_name(name: &str) -> String {
     folder
 }
 
-fn media_folder(db: &Connection, device: &str, name: &str) -> Result<String> {
-    let mut query = db.prepare("SELECT device, min(path) FROM segments GROUP BY device")?;
+/// The folder each known device already records to.
+pub(crate) fn folders(db: &Connection) -> Result<Vec<(String, String)>> {
+    let mut query =
+        db.prepare("SELECT device, min(path) FROM segments GROUP BY device ORDER BY min(id)")?;
     let mut rows = query.query([])?;
     let mut used = Vec::new();
     while let Some(row) = rows.next()? {
@@ -100,22 +103,30 @@ fn media_folder(db: &Connection, device: &str, name: &str) -> Result<String> {
                     .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')),
             "Invalid device folder"
         );
-        if row.get::<_, String>(0)? == device {
-            return Ok(folder.to_owned());
-        }
-        used.push(folder.to_lowercase());
+        used.push((row.get(0)?, folder.to_owned()));
+    }
+    Ok(used)
+}
+
+pub(crate) fn assign_folder(used: &mut Vec<(String, String)>, device: &str, name: &str) -> String {
+    if let Some((_, folder)) = used.iter().find(|(d, _)| d == device) {
+        return folder.clone();
     }
     let base = folder_name(name);
     let mut folder = base.clone();
     let mut n = 1;
-    while used.contains(&folder.to_lowercase()) {
+    while used
+        .iter()
+        .any(|(_, f)| f.to_lowercase() == folder.to_lowercase())
+    {
         n += 1;
         folder = format!("{base}_{n}");
     }
-    Ok(folder)
+    used.push((device.to_owned(), folder.clone()));
+    folder
 }
 
-fn create_segment(
+pub(crate) fn create_segment(
     path: &Path,
     now: &str,
     folder: &str,
@@ -142,17 +153,25 @@ fn create_segment(
 }
 
 pub struct Project {
-    db: Connection,
+    store: Store,
+    // Ends the database thread before the lock below is released.
+    owner: store::Owner,
     path: PathBuf,
-    folder: String,
+    device: String,
+    format: Format,
+    layout: Option<String>,
     segment: Segment,
     gates: crate::gate::Bank,
     id: i64,
+    /// First frame of the current media file.
     start: u64,
+    /// First frame of this capture session. MIDI offsets count from here, no
+    /// matter how many files the session has gone through since.
+    session: u64,
+    /// Media files of this session, by first frame.
+    files: Vec<(u64, i64)>,
     take: Option<i64>,
     _lock: fs::File,
-    prefix: crate::recovery::Prefix,
-    reader: fs::File,
 }
 
 impl Project {
@@ -174,7 +193,7 @@ impl Project {
             "INSERT INTO project (id,device,channels,rate,bits,status) VALUES(1,?1,?2,?3,?4,'new')",
             params![config.device, f.channels, f.rate, f.bits],
         )?;
-        Self::begin(path, db, config, &now, "new", name)
+        Self::begin(path, db, config, "new", name)
     }
 
     pub fn resume(path: &Path) -> Result<Self> {
@@ -183,7 +202,6 @@ impl Project {
             path.to_owned(),
             open(path)?,
             &config,
-            &stamp(),
             "finished",
             &config.device,
         )
@@ -193,7 +211,6 @@ impl Project {
         path: PathBuf,
         mut db: Connection,
         config: &Settings,
-        now: &str,
         status: &str,
         name: &str,
     ) -> Result<Self> {
@@ -208,33 +225,36 @@ impl Project {
         );
         tx.execute_batch(include_str!("events.sql"))?;
         let mut gates = crate::gate::Bank::new(config.format);
-        if let Some(data)=tx.query_row("SELECT data FROM events WHERE kind IN ('channel.label','channel.set','channel.arm','gates.set','layout') ORDER BY id DESC LIMIT 1",[],|r|r.get::<_,String>(0)).optional()?{
-            gates.configure(&data)?;
+        let layout = tx.query_row("SELECT data FROM events WHERE kind IN ('channel.label','channel.set','channel.arm','gates.set','layout') ORDER BY id DESC LIMIT 1",[],|r|r.get::<_,String>(0)).optional()?;
+        if let Some(data) = &layout {
+            gates.configure(data)?;
         }
         let start: i64 = tx.query_row("SELECT frames FROM project WHERE id=1", [], |r| r.get(0))?;
         let start = u64::try_from(start)?;
-        let folder = media_folder(&tx, &config.device, name)?;
-        let (segment, relative) = create_segment(&path, now, &folder, config.format)?;
-        tx.execute(
-            "INSERT INTO segments(started,device,path,start_frame) VALUES(?1,?2,?3,?4)",
-            params![now, config.device, relative, i64::try_from(start)?],
-        )?;
-        let reader = fs::File::open(path.join(&relative))?;
-        let id = tx.last_insert_rowid();
         tx.commit()?;
+        let (store, owner) = store::start(db, &path, start)?;
+        let (id, segment) = store.open(name, &config.device, config.format, start)?;
+        store.check()?;
         Ok(Self {
-            db,
+            store,
+            owner,
             path,
-            folder,
+            device: config.device.clone(),
+            format: config.format,
+            layout,
             segment,
             gates,
             id,
             start,
+            session: start,
+            files: vec![(start, id)],
             take: None,
             _lock: lock,
-            prefix: Default::default(),
-            reader,
         })
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
     }
 
     pub fn path(&self) -> &Path {
@@ -244,85 +264,78 @@ impl Project {
         self.start + self.segment.frames() + self.gates.buffered()
     }
     pub fn write(&mut self, samples: &[f32]) -> Result<()> {
-        self.gates.write(&mut self.segment, samples, false)
+        self.gates.write(&mut self.segment, samples, false)?;
+        self.store.position(self.frame());
+        Ok(())
     }
 
     pub fn event(&mut self, kind: &str, data: &str) -> Result<()> {
+        self.event_at(self.frame(), kind, data)
+    }
+
+    /// An event anywhere on the timeline. New gates still apply from the frame
+    /// being written.
+    pub fn event_at(&mut self, frame: u64, kind: &str, data: &str) -> Result<()> {
         if matches!(kind, "channel.set" | "gates.set") {
             self.gates.write(&mut self.segment, &[], true)?;
             self.gates.configure(data)?;
         }
-        self.db.execute(
-            "INSERT INTO events(segment,frame,kind,data) VALUES(?1,?2,?3,?4)",
-            params![self.id, i64::try_from(self.frame())?, kind, data],
-        )?;
+        self.store.event(Some(self.id), frame, kind, data)?;
         Ok(())
     }
 
+    /// Stores MIDI by its offset from the start of the session.
     pub fn midi(&mut self, events: impl Iterator<Item = (u64, String, Vec<u8>)>) -> Result<()> {
-        let tx = self.db.transaction()?;
-        {
-            let mut insert =
-                tx.prepare("INSERT INTO midi(segment,frame,port,message) VALUES(?1,?2,?3,?4)")?;
-            for (offset, port, data) in events {
-                insert.execute(params![
-                    self.id,
-                    i64::try_from(self.start + offset)?,
+        let rows = events
+            .map(|(offset, port, message)| {
+                let frame = self.session + offset;
+                // A message can wait in its queue while the media file changes.
+                let file = self.files.iter().rev().find(|(start, _)| *start <= frame);
+                MidiRow {
+                    segment: file.map_or(self.id, |f| f.1),
+                    frame,
                     port,
-                    data
-                ])?;
-            }
-        }
-        tx.commit()?;
-        Ok(())
+                    message,
+                }
+            })
+            .collect();
+        self.store.midi(rows)
     }
 
+    /// Frames recorded in this session.
+    pub fn elapsed(&self) -> u64 {
+        self.frame() - self.session
+    }
+
+    /// Waits until everything recorded so far is durable. Capture itself never
+    /// calls this: the store syncs on its own.
     pub fn checkpoint(&mut self) -> Result<u64> {
-        self.prefix.scan(&mut self.reader)?;
-        let frame = i64::try_from(self.frame())?;
-        let tx = self.db.transaction()?;
-        tx.execute("UPDATE project SET frames=?1", [frame])?;
-        tx.execute(
-            "UPDATE segments SET frame_count=?1 WHERE id=?2",
-            params![i64::try_from(self.prefix.frames)?, self.id],
-        )?;
-        tx.commit()?;
-        Ok(fs2::available_space(&self.path)?)
+        self.store.check()?;
+        Ok(self.store.space())
     }
 
     pub fn change_precision(&mut self, bits: u8) -> Result<()> {
-        let mut cfg = settings(&self.path)?;
-        if bits == cfg.format.bits {
+        if bits == self.format.bits {
             return Ok(());
         }
-        cfg.format.bits = bits;
-        cfg.format.validate()?;
+        let format = Format {
+            bits,
+            ..self.format
+        };
+        format.validate()?;
         self.gates.write(&mut self.segment, &[], true)?;
-        let end = i64::try_from(self.frame())?;
-        let now = stamp();
-        let (next, path) = create_segment(&self.path, &now, &self.folder, cfg.format)?;
-        let reader = fs::File::open(self.path.join(&path))?;
-        let count = std::mem::replace(&mut self.segment, next).finish()?;
-        let tx = self.db.transaction()?;
-        tx.execute(
-            "UPDATE segments SET frame_count=?1 WHERE id=?2",
-            params![i64::try_from(count)?, self.id],
-        )?;
-        tx.execute("UPDATE project SET bits=?1,frames=?2", params![bits, end])?;
-        tx.execute(
-            "INSERT INTO segments(started,device,path,start_frame) VALUES(?1,?2,?3,?4)",
-            params![now, cfg.device, path, end],
-        )?;
-        self.id = tx.last_insert_rowid();
-        tx.execute(
-            "INSERT INTO events(segment,frame,kind,data) VALUES(?1,?2,'precision',?3)",
-            params![self.id, end, bits.to_string()],
-        )?;
-        tx.commit()?;
-        self.reader = reader;
-        self.prefix = Default::default();
-        self.start = end as u64;
-        Ok(())
+        let end = self.frame();
+        let (id, next) = self.store.open(&self.device, &self.device, format, end)?;
+        let count = std::mem::replace(&mut self.segment, next).close();
+        let old = std::mem::replace(&mut self.id, id);
+        self.format = format;
+        self.start = end;
+        self.files.push((end, id));
+        self.store.close(old, count.as_ref().ok().copied())?;
+        self.store.precision(bits)?;
+        self.store
+            .event(Some(id), end, "precision", &bits.to_string())?;
+        count.map(|_| ())
     }
 
     pub fn add_input(
@@ -332,68 +345,54 @@ impl Project {
         format: Format,
         start: u64,
     ) -> Result<(i64, Segment)> {
-        let now = stamp();
-        let folder = media_folder(&self.db, device, name)?;
-        let (segment, path) = create_segment(&self.path, &now, &folder, format)?;
-        self.db.execute(
-            "INSERT INTO segments(started,device,path,start_frame) VALUES(?1,?2,?3,?4)",
-            params![now, device, path, i64::try_from(start)?],
-        )?;
-        Ok((self.db.last_insert_rowid(), segment))
+        self.store.open(name, device, format, start)
     }
     pub fn close_input(&self, id: i64, frames: u64) -> Result<()> {
-        self.db.execute(
-            "UPDATE segments SET frame_count=?1 WHERE id=?2",
-            params![i64::try_from(frames)?, id],
-        )?;
-        Ok(())
+        self.store.close(id, Some(frames))
     }
-    pub fn layout(&self) -> Result<Option<String>> {
-        Ok(self.db.query_row("SELECT data FROM events WHERE kind IN ('channel.label','channel.set','channel.arm','gates.set','layout') ORDER BY id DESC LIMIT 1",[],|r|r.get(0)).optional()?)
+    /// The channel layout the project was opened with.
+    pub fn layout(&self) -> Option<String> {
+        self.layout.clone()
     }
 
     pub fn rec(&mut self) -> Result<()> {
+        self.rec_at(self.frame())
+    }
+
+    pub fn rec_at(&mut self, frame: u64) -> Result<()> {
         ensure!(self.take.is_none(), "A take is already open");
-        self.db.execute(
-            "INSERT INTO takes(segment,start_frame) VALUES(?1,?2)",
-            params![self.id, i64::try_from(self.frame())?],
-        )?;
-        self.take = Some(self.db.last_insert_rowid());
+        self.take = Some(self.store.take_start(self.id, frame)?);
         Ok(())
     }
 
     pub fn stop(&mut self) -> Result<()> {
+        self.stop_at(self.frame())
+    }
+
+    pub fn stop_at(&mut self, frame: u64) -> Result<()> {
         let take = self.take.ok_or_else(|| anyhow::anyhow!("No open take"))?;
-        self.db.execute(
-            "UPDATE takes SET end_frame=?1 WHERE id=?2",
-            params![i64::try_from(self.frame())?, take],
-        )?;
+        self.store.take_end(take, frame)?;
         self.take = None;
         Ok(())
     }
 
+    /// Closes the project whatever state it is in, so that a failure still
+    /// leaves every complete block on record.
     pub fn finish(mut self, failure: Option<&str>) -> Result<()> {
-        if self.take.is_some() {
-            self.stop()?;
+        let mut closing = self.gates.write(&mut self.segment, &[], true);
+        let end = self.frame();
+        if let Some(take) = self.take.take() {
+            closing = closing.and(self.store.take_end(take, end));
         }
-        self.gates.write(&mut self.segment, &[], true)?;
-        let frames = self.segment.finish()?;
-        let tx = self.db.transaction()?;
-        tx.execute(
-            "UPDATE segments SET frame_count=?1 WHERE id=?2",
-            params![i64::try_from(frames)?, self.id],
-        )?;
-        let status = if failure.is_some() {
-            "incomplete"
-        } else {
-            "finished"
-        };
-        tx.execute(
-            "UPDATE project SET frames=?1,status=?2,error=?3 WHERE id=1",
-            params![i64::try_from(self.start + frames)?, status, failure],
-        )?;
-        tx.commit()?;
-        Ok(())
+        let count = self.segment.close();
+        closing = closing
+            .and(self.store.close(self.id, count.as_ref().ok().copied()))
+            .and(count.map(|_| ()));
+        let reason = failure
+            .map(str::to_owned)
+            .or_else(|| closing.as_ref().err().map(|e| e.to_string()));
+        self.owner.finish(end, reason)?;
+        if failure.is_none() { closing } else { Ok(()) }
     }
 }
 
@@ -440,18 +439,8 @@ mod tests {
         p.finish(None)?;
         assert_eq!(settings(&path)?, config());
         let db = open(&path)?;
-        let (now, file): (String, String) =
-            db.query_row("SELECT started,path FROM segments", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
-        let mut p = Project::begin(
-            path.clone(),
-            open(&path)?,
-            &config(),
-            &now,
-            "finished",
-            "test",
-        )?;
+        let file: String = db.query_row("SELECT path FROM segments", [], |r| r.get(0))?;
+        let mut p = Project::begin(path.clone(), open(&path)?, &config(), "finished", "test")?;
         assert_eq!(p.frame(), 7);
         p.rec()?;
         p.write(&samples[..4])?;
@@ -480,7 +469,7 @@ mod tests {
             [],
             |r| r.get(0),
         )?;
-        assert!(second.ends_with("_1.wv"));
+        assert_ne!(second, file);
         for (f, n) in [(file, 7), (second, 2)] {
             let mut reader = WavpackReader::open(path.join(f))?.build()?;
             let mut buf = [0; 14];
@@ -526,8 +515,9 @@ mod tests {
         assert_eq!(rows.len(), 4);
         assert!(rows[0].3.starts_with("media/X18-XR18/"));
         assert!(rows[1..].iter().all(|r| r.3.starts_with("media/Zoom_R16/")));
-        assert_eq!(media_folder(&db, "R16", "Renamed")?, "Zoom_R16");
-        assert_eq!(media_folder(&db, "other", "zoom R16")?, "zoom_R16_2");
+        let mut used = folders(&db)?;
+        assert_eq!(assign_folder(&mut used, "R16", "Renamed"), "Zoom_R16");
+        assert_eq!(assign_folder(&mut used, "other", "zoom R16"), "zoom_R16_2");
         assert_eq!(folder_name("AUX"), "AUX_");
         for (i, (device, start, count, file)) in rows.into_iter().enumerate() {
             let expected = if i == 0 {
@@ -550,6 +540,46 @@ mod tests {
         p.write(&[0.1, 0.2])?;
         p.finish(Some("Input lost"))?;
         assert!(Project::resume(&path).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn midi_keeps_its_frame_through_precision_changes_and_resume() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut p = Project::create(dir.path(), &config())?;
+        let path = p.path().to_owned();
+        let n = usize::from(config().format.channels);
+        let note = |offset: u64| (offset, "keys".to_owned(), vec![0x90, 60, 100]);
+        p.write(&vec![0.1; n * 48_000])?;
+        p.change_precision(20)?;
+        p.write(&vec![0.1; n * 4096])?;
+        p.change_precision(16)?;
+        p.write(&vec![0.1; n * 904])?;
+        // The queue still holds messages from every file so far.
+        p.midi([note(47_999), note(48_000), note(52_095), note(52_096)].into_iter())?;
+        p.finish(None)?;
+        let mut p = Project::resume(&path)?;
+        p.write(&vec![0.1; n * 1000])?;
+        p.change_precision(24)?;
+        p.write(&vec![0.1; n * 1000])?;
+        p.midi([note(10), note(1500)].into_iter())?;
+        p.finish(None)?;
+        let db = open(&path)?;
+        let rows: Vec<(i64, i64)> = db
+            .prepare("SELECT frame,segment FROM midi ORDER BY id")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(
+            rows,
+            [
+                (47_999, 1),
+                (48_000, 2),
+                (52_095, 2),
+                (52_096, 3),
+                (53_010, 4),
+                (54_500, 5)
+            ]
+        );
         Ok(())
     }
 }

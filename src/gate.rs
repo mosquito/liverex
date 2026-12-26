@@ -118,6 +118,11 @@ impl Bank {
         Ok(())
     }
 
+    /// Forgets the look-ahead of a stream that broke off.
+    pub fn reset(&mut self) {
+        self.raw.clear();
+    }
+
     pub fn buffered(&self) -> u64 {
         (self.raw.len() / self.gates.len()) as u64
     }

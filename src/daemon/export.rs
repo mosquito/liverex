@@ -149,6 +149,7 @@ impl Work {
         } else {
             stems::write(self, &plan)?
         }
+        plan.dropouts(self)?;
         let midi = midi::write(self, &plan, &db)?;
         if self.options["format"] == "RPP" {
             rpp::write(self, &plan, midi)?
@@ -316,11 +317,19 @@ impl Plan {
                 if kind == "precision" {
                     rotations.push(segment.context("Missing segment")?)
                 }
-                events.push(Event {
-                    frame,
-                    kind,
-                    data: serde_json::from_str(&data)?,
-                })
+                let mut data = serde_json::from_str(&data)?;
+                let mut kind = kind;
+                if let Some(mut gap) = archive::gap(&kind, &data) {
+                    if let Some(bank) = array(&w.project["banks"])
+                        .iter()
+                        .find(|b| b["id"] == gap["source"])
+                    {
+                        gap["source"] = bank["name"].clone()
+                    }
+                    kind = "gap".into();
+                    data = gap;
+                }
+                events.push(Event { frame, kind, data })
             }
         }
         let mut end = frames;
@@ -386,6 +395,59 @@ impl Plan {
             spans,
         })
     }
+    fn gaps(&self) -> impl Iterator<Item = &Event> {
+        self.events.iter().filter(|e| e.kind == "gap")
+    }
+
+    /// Name of a gap for a marker, so that it cannot pass for one of the user's.
+    fn gap_label(&self, e: &Event) -> String {
+        let source = e.data["source"].as_str().unwrap_or("input");
+        let cause = e.data["cause"].as_str().unwrap_or("unknown");
+        match e.data["frames"].as_i64() {
+            Some(n) => format!(
+                "Dropout {source} {cause} {:.1} ms",
+                n as f64 * 1000. / self.rate as f64
+            ),
+            None => format!("Dropout {source} {cause}"),
+        }
+    }
+
+    /// Every gap in full. `position` is where it is in the exported files, empty
+    /// if it lies outside the takes that were exported.
+    fn dropouts(&self, w: &Work) -> Result<()> {
+        if self.gaps().next().is_none() {
+            return Ok(());
+        }
+        let mut out = String::from(
+            "position,project_frame,frames,estimated,uncertainty,source,cause,count\n",
+        );
+        for e in self.gaps() {
+            let length = e.data["frames"].as_i64();
+            let mut offset = 0;
+            let mut position = String::new();
+            for &(a, b) in &self.spans {
+                // One that began before the span still sounds in it.
+                if e.frame < b && e.frame + length.unwrap_or(0).max(1) > a {
+                    let at = offset + (e.frame - a).max(0);
+                    position = format!("{:.6}", at as f64 / self.rate as f64);
+                    break;
+                }
+                offset += b - a;
+            }
+            let source = e.data["source"].as_str().unwrap_or("").replace('"', "\"\"");
+            out.push_str(&format!(
+                "{position},{},{},{},{},\"{source}\",{},{}\n",
+                e.frame,
+                length.map(|n| n.to_string()).unwrap_or_default(),
+                e.data["estimated"] == true,
+                num(&e.data["spread"]),
+                e.data["cause"].as_str().unwrap_or("unknown"),
+                num(&e.data["count"]).max(1),
+            ));
+        }
+        w.write("dropouts.csv", out.as_bytes())
+    }
+
     fn blocks(
         &self,
         bank: &V,
@@ -521,6 +583,76 @@ mod tests {
             Ok(())
         })?;
         assert_eq!(frames, 14);
+        Ok(())
+    }
+
+    #[test]
+    fn exports_name_every_dropout_apart_from_user_markers() -> Result<()> {
+        use liverex::project::{Project, Settings};
+        let root = tempfile::tempdir()?;
+        let format = liverex::audio::Format {
+            channels: 1,
+            rate: 48000,
+            bits: 24,
+        };
+        let device = "main".to_owned();
+        let mut p = Project::create(root.path(), &Settings { device, format })?;
+        let layout = format!("[{}]", include_str!("../channel.json"));
+        p.event("gates.set", &layout)?;
+        p.write(&vec![0.25; 96_000])?;
+        p.rec_at(48_000)?;
+        p.stop_at(96_000)?;
+        let long = "x".repeat(150);
+        let gap = |source: &str, cause: &str, frames: Option<u64>, estimated: bool| {
+            json!({"source":source,"cause":cause,"frames":frames,"estimated":estimated,"spread":7,"count":2})
+                .to_string()
+        };
+        p.event_at(1000, "gap", &gap("main", "xrun", Some(4096), true))?;
+        p.event_at(47_000, "gap", &gap(&long, "overflow", Some(4800), false))?;
+        p.event_at(60_000, "marker.add", "null")?;
+        p.event_at(70_000, "gap", &gap("main", "xrun", None, true))?;
+        p.event_at(80_000, "marker.add", r#"{"dropout":3}"#)?;
+        let dir = p.path().to_owned();
+        p.finish(None)?;
+        let id = dir.file_name().unwrap().to_str().unwrap();
+        let devices = [json!({"id":"main","name":"Desk","rate":48000,"count":1})];
+        let project = archive::read(root.path(), id, &devices)?;
+        assert_eq!(project["markers"], json!([1250]));
+        assert_eq!(array(&project["gaps"]).len(), 4);
+        assert_eq!(
+            project["gaps"][0],
+            json!({"source":"Desk","cause":"xrun","start":21,"length":85,"estimated":true,"count":2})
+        );
+        for format in ["RPP", "STEMS"] {
+            let out = tempfile::tempdir()?;
+            Work {
+                dir: dir.clone(),
+                out: out.path().to_owned(),
+                project: project.clone(),
+                options: json!({"format":format,"codec":"WAV","raw":false,"markers":true,"metronome":false}),
+                cancel: Default::default(),
+                millionths: Default::default(),
+            }
+            .run()?;
+            let csv = fs::read_to_string(out.path().join("dropouts.csv"))?;
+            let rows: Vec<_> = csv.lines().skip(1).collect();
+            assert_eq!(rows.len(), 4);
+            if format == "RPP" {
+                assert_eq!(rows[0], "0.020833,1000,4096,true,7,\"Desk\",xrun,2");
+                let rpp = fs::read_to_string(out.path().join("session.rpp"))?;
+                assert!(rpp.contains("MARKER 2 1.2500000000 \"Marker 1\""));
+                assert!(rpp.contains("MARKER 3 0.0208333333 \"Dropout Desk xrun 85.3 ms\""));
+                assert!(!rpp.contains("Marker 2"));
+            } else {
+                // Before the take, and one that reaches into it.
+                assert_eq!(rows[0], ",1000,4096,true,7,\"Desk\",xrun,2");
+                assert!(rows[1].starts_with("0.000000,47000,4800,false"));
+                assert_eq!(rows[2], "0.458333,70000,,true,7,\"Desk\",xrun,2");
+                let midi = fs::read(out.path().join("markers.mid"))?;
+                let has = |s: &str| midi.windows(s.len()).any(|w| w == s.as_bytes());
+                assert!(has("Marker 1") && has("Dropout Desk xrun"));
+            }
+        }
         Ok(())
     }
 }

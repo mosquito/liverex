@@ -44,6 +44,30 @@ pub fn media(dir: &Path, path: &str) -> Result<PathBuf> {
     }
     Ok(file)
 }
+/// Audio the project knows to be missing. Recordings from before gaps had their
+/// own kind marked an overrun by a marker with a count and nothing else.
+pub fn gap(kind: &str, data: &V) -> Option<V> {
+    match kind {
+        "gap" => Some(data.clone()),
+        "marker.add" if !data["dropout"].is_null() => Some(json!({
+            "source": null, "cause": "xrun", "frames": null, "estimated": true,
+            "spread": 0, "count": data["dropout"]
+        })),
+        _ => None,
+    }
+}
+
+/// Leaves the reason with the project, for whoever recovers it later.
+pub fn blame(root: &Path, id: &str, reason: &str) -> Result<()> {
+    let path = root.join(id).join("project.sqlite3");
+    ensure!(valid(id) && path.canonicalize()? == path, "Invalid path");
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?.execute(
+        "UPDATE project SET error=?1 WHERE status='active' AND error IS NULL",
+        [reason],
+    )?;
+    Ok(())
+}
+
 pub fn read(root: &Path, id: &str, devices: &[V]) -> Result<V> {
     ensure!(valid(id), "Invalid project");
     let dir = root.join(id);
@@ -94,7 +118,7 @@ pub fn read(root: &Path, id: &str, devices: &[V]) -> Result<V> {
             Ok(json!({"start":ms(r.get(0)?),"end":r.get::<_,Option<i64>>(1)?.map(ms)}))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut p = json!({"id":id,"device":device,"rate":rate,"currentBits":bits,"bits":bits,"duration":ms(frames),"size":size as f64/1e9,"maxFile":max,"periods":periods,"takes":takes,"reason":error,"incomplete":status!="finished","secondary":[],"inactive":[],"midi":[],"exportOptions":{},"channels":[],"markers":[]});
+    let mut p = json!({"id":id,"device":device,"rate":rate,"currentBits":bits,"bits":bits,"duration":ms(frames),"size":size as f64/1e9,"maxFile":max,"periods":periods,"takes":takes,"reason":error,"incomplete":status!="finished","secondary":[],"inactive":[],"midi":[],"exportOptions":{},"channels":[],"markers":[],"gaps":[]});
     let mut rotations = 0;
     if db.table_exists(None, "events")? {
         for row in db
@@ -108,6 +132,16 @@ pub fn read(root: &Path, id: &str, devices: &[V]) -> Result<V> {
             })?
         {
             let (kind, frame, data) = row?;
+            if matches!(kind.as_str(), "gap" | "marker.add")
+                && let Some(gap) = gap(&kind, &serde_json::from_str(&data)?)
+            {
+                p["gaps"].as_array_mut().unwrap().push(json!({
+                    "start": ms(frame), "source": gap["source"], "cause": gap["cause"],
+                    "length": gap["frames"].as_i64().map(ms), "estimated": gap["estimated"],
+                    "count": gap["count"]
+                }));
+                continue;
+            }
             let key = match kind.as_str() {
                 "marker.add" => {
                     p["markers"].as_array_mut().unwrap().push(ms(frame).into());
@@ -155,6 +189,11 @@ pub fn read(root: &Path, id: &str, devices: &[V]) -> Result<V> {
         offset += n;
     }
     p["banks"] = json!(banks);
+    for gap in p["gaps"].as_array_mut().unwrap() {
+        if let Some(bank) = banks.iter().find(|b| b["id"] == gap["source"]) {
+            gap["source"] = bank["name"].clone()
+        }
+    }
     p["inputs"] = V::Array(banks.iter().map(|b| b["name"].clone()).collect());
     let channels = p["channels"].as_array_mut().context("Invalid layout")?;
     channels.resize(

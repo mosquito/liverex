@@ -5,12 +5,9 @@ use rubato::{
     Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
 };
 use serde_json::Value;
-use std::{
-    io::Write,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
-    },
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
 };
 
 pub fn list() -> Result<()> {
@@ -212,7 +209,13 @@ pub fn start(
     macro_rules! output {
         ($sample:ty) => {
             d.build_output_stream(
-                cfg.config(),
+                {
+                    let mut c = cfg.config();
+                    if let n @ 1.. = crate::capture::period() {
+                        c.buffer_size = cpal::BufferSize::Fixed(n);
+                    }
+                    c
+                },
                 move |out: &mut [$sample], _| {
                     if let Ok(current) = mix.try_lock() {
                         player.period = step_frames(rate, current.bpm, unit, division);
@@ -229,11 +232,11 @@ pub fn start(
                     player.render(out, n, target, rate);
                 },
                 move |e| {
-                    eprintln!("Click output failed: {e}");
+                    crate::output::note(format!("Click output failed: {e}"));
                     if idle {
                         failed.store(true, Relaxed);
                     } else {
-                        report!("CLICK_ERROR");
+                        crate::output::event("CLICK_ERROR");
                     }
                 },
                 None,

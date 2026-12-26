@@ -62,7 +62,7 @@ impl Capture {
                             notify(&bus, "midi.activity", &v)
                         }
                     }
-                    "READY" | "REC" | "STOP" | "CONFIG" | "EVENT" => {
+                    "READY" | "REC" | "STOP" | "CONFIG" | "EVENT" | "ERROR" => {
                         let _ = tx.send(line);
                     }
                     _ => {
@@ -88,6 +88,7 @@ impl Capture {
             .recv_timeout(Duration::from_secs(15))
             .context("Recorder did not reply")?;
         let (kind, value) = line.split_once(' ').context("Invalid response")?;
+        ensure!(kind != "ERROR", "{value}");
         ensure!(kind == expected, "Unexpected recorder response");
         Ok(value.into())
     }
@@ -122,6 +123,29 @@ pub struct Recorder {
     tick: Instant,
     job: Option<export::Job>,
 }
+/// How the recorder process ended.
+fn ending(status: std::process::ExitStatus) -> String {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return format!("Recorder killed by signal {signal}");
+    }
+    match status.code() {
+        Some(code) => format!("Recorder exited with code {code}"),
+        None => "Recorder ended".into(),
+    }
+}
+
+fn clock_time(ms: u64) -> String {
+    let s = ms / 1000;
+    format!(
+        "{}:{:02}:{:02}.{:03}",
+        s / 3600,
+        s / 60 % 60,
+        s % 60,
+        ms % 1000
+    )
+}
+
 fn list(kind: &str) -> Result<Vec<V>> {
     let out = command(env::current_exe()?).arg(kind).output()?;
     ensure!(out.status.success(), "Cannot list {kind}");
@@ -204,7 +228,7 @@ impl Recorder {
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
             "midiPorts": [], "journal": [],
             "stopLocked": false, "fault": "", "projectId": null, "offline": [],
-            "periods": [], "takes": [], "markers": [], "used": 0, "ms": 0,
+            "periods": [], "takes": [], "markers": [], "used": 0, "ms": 0, "dropouts": 0,
             "beatOrigin": 0, "bpm": 120, "click": false, "drives": [],
             "recording": {"midi": [], "inputs": [], "bits": 18, "count": 0},
             "clock": {"zone": iana_time_zone::get_timezone().unwrap_or("UTC".into()), "ntp": null}
@@ -386,6 +410,48 @@ impl Recorder {
         log.insert(0, json!({"at":now(),"message":message}));
         log.truncate(50);
     }
+    /// Puts a dropout into the journal. A series from one input stays one line,
+    /// otherwise a bad cable would push everything else out.
+    fn log_gap(&mut self, data: &str) -> Option<()> {
+        let (frame, data) = data.split_once(' ')?;
+        let frame: u64 = frame.parse().ok()?;
+        let gap: V = serde_json::from_str(data).ok()?;
+        let source = array(&self.s["banks"])
+            .iter()
+            .find(|b| b["id"] == gap["source"])
+            .map(|b| &b["name"])
+            .unwrap_or(&gap["source"])
+            .as_str()?
+            .to_owned();
+        let cause = gap["cause"].as_str()?;
+        let at = clock_time(self.ms(frame));
+        let key = json!([source, cause]);
+        let last = self.s["journal"][0].clone();
+        let repeated = last["gap"] == key;
+        // The same gap is reported again once its length is known.
+        let known = repeated && last["frame"] == frame;
+        let count = if repeated { num(&last["count"]) } else { 0 } + u64::from(!known);
+        let mut message = match gap["frames"].as_u64() {
+            Some(n) if n < 1000 => format!("Dropout {source} {cause} {n} frames at {at}"),
+            Some(n) => format!("Dropout {source} {cause} {} ms at {at}", self.ms(n)),
+            None => format!("Dropout {source} {cause} since {at}"),
+        };
+        if count > 1 {
+            message.push_str(&format!(", {count} in a row"));
+        }
+        if repeated {
+            self.s["journal"].as_array_mut()?.remove(0);
+        }
+        if !known {
+            self.s["dropouts"] = (num(&self.s["dropouts"]) + 1).into();
+        }
+        self.log(message);
+        let entry = &mut self.s["journal"][0];
+        entry["gap"] = key;
+        entry["frame"] = frame.into();
+        entry["count"] = count.into();
+        Some(())
+    }
     fn storage(&mut self) -> Result<()> {
         let mut storage = json!({"disk":fs2::available_space(&self.root)? as f64/1e9,"total":fs2::total_space(&self.root)? as f64/1e9});
         if let Some(cap) = &self.cap {
@@ -458,8 +524,11 @@ impl Recorder {
                 changed = true
             } else {
                 let before = self.s["offline"].clone();
-                for line in cap.events.try_iter() {
-                    if let Some(data) = line.strip_prefix("PORTS ") {
+                let lines: Vec<String> = cap.events.try_iter().collect();
+                for line in lines {
+                    if let Some(gap) = line.strip_prefix("GAP ") {
+                        changed |= self.log_gap(gap).is_some();
+                    } else if let Some(data) = line.strip_prefix("PORTS ") {
                         if let Ok(ports) = serde_json::from_str::<Vec<V>>(data) {
                             let mut offline: Vec<_> = array(&self.s["offline"])
                                 .iter()
@@ -525,8 +594,20 @@ impl Recorder {
     fn finish(&mut self, requested: bool) -> Result<()> {
         let mut cap = self.cap.take().context("No active project")?;
         drop(cap.child.stdin.take());
-        let ok = cap.child.wait()?.success() && requested;
+        let status = cap.child.wait()?;
+        let ok = status.success() && requested;
         let id = string(&self.s["projectId"])?.to_owned();
+        // Ends once the reader has seen the end of the pipe.
+        for line in cap.events.iter() {
+            if let Some(gap) = line.strip_prefix("GAP ") {
+                self.log_gap(gap);
+            }
+        }
+        // A recorder that could still close the project has left its reason there.
+        // One that was killed could not.
+        if !ok && let Err(e) = archive::blame(&self.root, &id, &ending(status)) {
+            eprintln!("Cannot save the reason for {id}: {e}");
+        }
         let banks = array(&self.s["banks"])
             .iter()
             .filter(|b| array(&self.s["recording"]["inputs"]).contains(&b["name"]))
@@ -539,7 +620,7 @@ impl Recorder {
         for key in ["click", "stopLocked", "resumed"] {
             self.s[key] = false.into()
         }
-        for key in ["ms", "used", "beatOrigin"] {
+        for key in ["ms", "used", "beatOrigin", "dropouts"] {
             self.s[key] = 0.into()
         }
         self.clear_preview();
@@ -550,8 +631,14 @@ impl Recorder {
         self.reload(&id)?;
         self.storage()?;
         if !ok {
-            self.s["fault"] = "Capture stopped. Check the input and disk.".into();
-            self.log(format!("Capture stopped {id}"));
+            let reason = array(&self.s["archive"])
+                .iter()
+                .find(|p| p["id"] == id)
+                .and_then(|p| p["reason"].as_str())
+                .map_or_else(|| ending(status), str::to_owned);
+            self.s["fault"] =
+                format!("Capture stopped: {reason}. Recording does not continue by itself.").into();
+            self.log(format!("Capture stopped {id}: {reason}"));
             bail!("Capture stopped")
         }
         self.log(format!("Finished {id}"));

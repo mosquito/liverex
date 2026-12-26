@@ -87,11 +87,23 @@ impl Segment {
         Ok(())
     }
 
-    pub fn finish(mut self) -> Result<u64> {
+    /// A second handle, to sync the file from another thread.
+    pub(crate) fn handle(&self) -> Result<File> {
+        Ok(self.file.try_clone()?)
+    }
+
+    /// Writes the last block and leaves the sync to the caller.
+    pub fn close(mut self) -> Result<u64> {
         ensure!(self.frames > 0, "No audio frames");
         self.encoder.close()?;
-        self.file.sync_all()?;
         Ok(self.frames)
+    }
+
+    pub fn finish(self) -> Result<u64> {
+        let file = self.handle()?;
+        let frames = self.close()?;
+        file.sync_all()?;
+        Ok(frames)
     }
 }
 

@@ -16,6 +16,8 @@ export function loadTimeline(dir, raw) {
           .prepare('SELECT * FROM events ORDER BY frame,id')
           .all()
           .map((e) => ({ ...e, data: JSON.parse(e.data) }))
+          // Older recordings marked an overrun by a marker with a count.
+          .map((e) => (e.kind === 'marker.add' && e.data?.dropout ? { ...e, kind: 'gap' } : e))
       : [];
     for (const e of events)
       if (e.kind === 'capture.start' || e.kind === 'precision') project.bits = Math.max(project.bits, e.data);

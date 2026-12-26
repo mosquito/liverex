@@ -1,9 +1,9 @@
+use crate::{capture::Shared, output};
 use liverex::project::Project;
 use midir::MidiInput;
-use std::io::Write;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    atomic::{AtomicBool, Ordering::Relaxed},
     mpsc,
 };
 use std::thread;
@@ -32,7 +32,7 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    pub fn start(ids: Vec<String>, clock: Arc<AtomicU64>) -> Self {
+    pub fn start(ids: Vec<String>, clock: Arc<Shared>) -> Self {
         let (tx, rx) = mpsc::sync_channel(8192);
         let stop = Arc::new(AtomicBool::new(false));
         let done = stop.clone();
@@ -61,14 +61,14 @@ impl Inputs {
                         }
                         let (clock, tx, key, lost) =
                             (clock.clone(), tx.clone(), id.clone(), lost.clone());
+                        // The estimate of time may step back a little, a port may not.
+                        let mut last = 0;
                         if let Ok(conn) = input.connect(
                             &port,
                             "LiveRex",
                             move |_, data, _| {
-                                if tx
-                                    .try_send((clock.load(Relaxed), key.clone(), data.to_vec()))
-                                    .is_err()
-                                {
+                                last = clock.now().max(last);
+                                if tx.try_send((last, key.clone(), data.to_vec())).is_err() {
                                     lost.store(true, Relaxed);
                                 }
                             },
@@ -80,9 +80,9 @@ impl Inputs {
                         active.remove(id);
                     }
                 }
-                report!(
-                    "PORTS {}",
-                    serde_json::json!(active.keys().collect::<Vec<_>>())
+                output::state(
+                    "PORTS",
+                    serde_json::json!(active.keys().collect::<Vec<_>>()).to_string(),
                 );
                 thread::park_timeout(Duration::from_secs(1));
             }
@@ -95,6 +95,20 @@ impl Inputs {
             last: Instant::now(),
             overflow,
         }
+    }
+
+    #[cfg(test)]
+    pub fn manual() -> (Self, mpsc::SyncSender<(u64, String, Vec<u8>)>) {
+        let (tx, rx) = mpsc::sync_channel(8192);
+        let inputs = Self {
+            rx,
+            selection: mpsc::channel().0,
+            stop: Arc::default(),
+            worker: None,
+            last: Instant::now(),
+            overflow: Arc::default(),
+        };
+        (inputs, tx)
     }
 
     pub fn select(&self, ids: Vec<String>) {
@@ -114,9 +128,16 @@ impl Inputs {
         }
         self.last = Instant::now();
         if self.overflow.swap(false, Relaxed) {
-            report!("MIDI_LOSS");
+            output::event("MIDI_LOSS");
         }
-        let mut events = self.rx.try_iter().take(8192).peekable();
+        // Audio still in the driver when the stream closed is not in the project.
+        let end = if finish { project.elapsed() } else { u64::MAX };
+        let mut events = self
+            .rx
+            .try_iter()
+            .take(8192)
+            .map(|(offset, port, data)| (offset.min(end), port, data))
+            .peekable();
         if events.peek().is_some() {
             let mut activity = std::collections::BTreeMap::<String, u16>::new();
             project.midi(events.inspect(|(_, id, data)| {
@@ -124,7 +145,7 @@ impl Inputs {
                     *activity.entry(id.clone()).or_default() |= 1 << (status & 15);
                 }
             }))?;
-            report!("MIDI {}", serde_json::json!(activity));
+            output::state("MIDI", serde_json::json!(activity).to_string());
         }
         Ok(())
     }

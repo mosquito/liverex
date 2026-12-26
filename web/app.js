@@ -894,6 +894,11 @@ function drawMidi() {
   ports.forEach((port, i) => ($('midiMonitor').children[i].dataset.port = port.id));
 }
 const sizeLabel = (size) => (size < 1 ? Math.ceil(size * 1000) + ' MB' : Math.round(size) + ' GB');
+// Only an overrun is measured by the clock, everything else is counted.
+function gapLength(gap) {
+  if (gap.length == null) return 'length unknown';
+  return (gap.estimated ? '~' : '') + gap.length + ' ms';
+}
 function escapeText(value) {
   const span = document.createElement('span');
   span.textContent = value;
@@ -1122,6 +1127,7 @@ function drawProjects() {
     ${project.incomplete ? '<button id="recover">Recover complete audio blocks</button>' : ''}
     <h3>Markers · ${project.markers?.length ?? 0}</h3>
     ${(project.markers ?? []).map((ms, i) => `<div class="row">Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('')}
+    ${project.gaps?.length ? `<h3>Dropouts · ${project.gaps.length}</h3>` + project.gaps.map((g) => `<div class="row">${escapeText((g.source ?? 'Input') + ' · ' + g.cause)}<time>${time(g.start)} · ${gapLength(g)}</time></div>`).join('') : ''}
     <div class="row"><h3>Export layout</h3><button id="archiveTemplates">Templates</button></div><div id="archivePairs"></div>
     <h3>Recording periods · ${project.periods.length}</h3>
     ${project.periods.map((p) => `<div class="period"><code>${escapeText(p.path)}</code></div>`).join('')}
@@ -1938,6 +1944,11 @@ function health() {
             : name === recording.clock
               ? 'Clock source'
               : 'Active');
+      panel.append(row);
+    }
+    if (projectId && state.dropouts) {
+      const row = document.createElement('div');
+      row.textContent = `Dropouts · ${state.dropouts}`;
       panel.append(row);
     }
     for (const item of state.journal ?? []) {

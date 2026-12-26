@@ -90,17 +90,19 @@ pub(super) fn write(
         save(w, plan, "metronome.mid", vec![])?
     }
     if w.options["markers"] == true {
+        let marker = |frame, label: String| {
+            let mut bytes = vec![255, 6];
+            variable(&mut bytes, label.len());
+            bytes.extend(label.as_bytes());
+            (frame, bytes, None)
+        };
         let events = plan
             .events
             .iter()
             .filter(|e| e.kind == "marker.add")
             .enumerate()
-            .map(|(i, e)| {
-                let label = format!("Marker {}", i + 1);
-                let mut bytes = vec![255, 6, label.len() as u8];
-                bytes.extend(label.as_bytes());
-                (e.frame, bytes, None)
-            })
+            .map(|(i, e)| marker(e.frame, format!("Marker {}", i + 1)))
+            .chain(plan.gaps().map(|e| marker(e.frame, plan.gap_label(e))))
             .collect();
         save(w, plan, "markers.mid", events)?
     }

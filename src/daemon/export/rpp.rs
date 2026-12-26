@@ -66,6 +66,21 @@ pub(super) fn write(w: &Work, plan: &Plan, midi: Vec<(String, String)>) -> Resul
             i + 1
         )?
     }
+    let marks = plan.takes.len()
+        + plan
+            .events
+            .iter()
+            .filter(|e| e.kind == "marker.add")
+            .count();
+    for (i, e) in plan.gaps().enumerate() {
+        writeln!(
+            out,
+            "  MARKER {} {:.10} {} 0 0 1",
+            marks + i + 1,
+            e.frame as f64 / rate,
+            quote(&plan.gap_label(e))
+        )?
+    }
     let mut tempo = plan.events.iter().filter(|e| e.kind == "metro").peekable();
     if let Some(first) = tempo.peek() {
         out.push_str("  <TEMPOENVEX\n    ACT 1 -1\n");
