@@ -614,6 +614,11 @@ mod tests {
         p.event_at(60_000, "marker.add", "null")?;
         p.event_at(70_000, "gap", &gap("main", "xrun", None, true))?;
         p.event_at(80_000, "marker.add", r#"{"dropout":3}"#)?;
+        p.event_at(
+            48_000,
+            "metro",
+            r#"{"bpm":67,"click":true,"metro":{"signature":"7/8"}}"#,
+        )?;
         let dir = p.path().to_owned();
         p.finish(None)?;
         let id = dir.file_name().unwrap().to_str().unwrap();
@@ -631,7 +636,7 @@ mod tests {
                 dir: dir.clone(),
                 out: out.path().to_owned(),
                 project: project.clone(),
-                options: json!({"format":format,"codec":"WAV","raw":false,"markers":true,"metronome":false}),
+                options: json!({"format":format,"codec":"WAV","raw":false,"markers":true,"metronome":format == "STEMS"}),
                 cancel: Default::default(),
                 millionths: Default::default(),
             }
@@ -645,6 +650,11 @@ mod tests {
                 assert!(rpp.contains("MARKER 2 1.2500000000 \"Marker 1\""));
                 assert!(rpp.contains("MARKER 3 0.0208333333 \"Dropout Desk xrun 85.3 ms\""));
                 assert!(!rpp.contains("Marker 2"));
+                assert!(
+                    rpp.contains(
+                        "    PT 0 120 1 262148 0 1\n    PT 1.0000000000 67 1 524295 0 1\n"
+                    )
+                );
             } else {
                 // Before the take, and one that reaches into it.
                 assert_eq!(rows[0], ",1000,4096,true,7,\"Desk\",xrun,2");
@@ -653,6 +663,8 @@ mod tests {
                 let midi = fs::read(out.path().join("markers.mid"))?;
                 let has = |s: &str| midi.windows(s.len()).any(|w| w == s.as_bytes());
                 assert!(has("Marker 1") && has("Dropout Desk xrun"));
+                let midi = fs::read(out.path().join("metronome.mid"))?;
+                assert!(midi.windows(5).any(|w| w == [255, 88, 4, 7, 3]));
             }
         }
         Ok(())

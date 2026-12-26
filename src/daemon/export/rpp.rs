@@ -85,13 +85,15 @@ pub(super) fn write(w: &Work, plan: &Plan, midi: Vec<(String, String)>) -> Resul
     if let Some(first) = tempo.peek() {
         out.push_str("  <TEMPOENVEX\n    ACT 1 -1\n");
         if first.frame != 0 {
-            out.push_str("    PT 0 120 1 262148\n")
+            out.push_str("    PT 0 120 1 262148 0 1\n")
         }
+        // The last field says that the point sets a time signature. REAPER shows
+        // none without it.
         for e in tempo {
             let (n, d) = signature(string(&e.data["metro"]["signature"])?)?;
             writeln!(
                 out,
-                "    PT {:.10} {} 1 {}",
+                "    PT {:.10} {} 1 {} 0 1",
                 e.frame as f64 / rate,
                 e.data["bpm"],
                 65536 * d + n

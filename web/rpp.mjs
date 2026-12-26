@@ -29,10 +29,10 @@ export function writeRpp(out, raw, midi, deviceNames = []) {
   const changes = raw.events.filter((e) => e.kind === 'metro');
   if (changes.length) {
     lines.push('  <TEMPOENVEX', '    ACT 1 -1');
-    if (changes[0].frame) lines.push('    PT 0 120 1 262148');
+    if (changes[0].frame) lines.push('    PT 0 120 1 262148 0 1');
     for (const { frame, data } of changes) {
       const [n, d] = data.metro.signature.split('/').map(Number);
-      lines.push('    PT ' + seconds(frame) + ' ' + data.bpm + ' 1 ' + (65536 * d + n));
+      lines.push('    PT ' + seconds(frame) + ' ' + data.bpm + ' 1 ' + (65536 * d + n) + ' 0 1');
     }
     lines.push('  >');
   }
