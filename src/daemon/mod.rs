@@ -310,10 +310,13 @@ pub async fn run() -> Result<()> {
     let clock = server.clone();
     tokio::spawn(async move {
         loop {
-            let Ok(ntp) = tokio::task::spawn_blocking(platform::ntp).await else {
-                break;
-            };
-            clock.control.lock().unwrap().set_ntp(ntp);
+            // The answer is not worth any risk to a recording.
+            if !clock.control.lock().unwrap().capturing() {
+                let Ok(ntp) = tokio::task::spawn_blocking(platform::ntp).await else {
+                    break;
+                };
+                clock.control.lock().unwrap().set_ntp(ntp);
+            }
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
     });

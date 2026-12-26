@@ -18,9 +18,33 @@ fn ps(script: &str) -> Result<String> {
         ],
     )
 }
+const TIME_SERVICES: [&str; 6] = [
+    "systemd-timesyncd",
+    "chrony",
+    "chronyd",
+    "ntp",
+    "ntpd",
+    "ntpsec",
+];
+/// Reads one state per line. Without systemd there is none.
+fn any_active(states: &str) -> Option<bool> {
+    let mut states = states.lines().map(str::trim).peekable();
+    states.peek()?;
+    Some(states.any(|s| matches!(s, "active" | "activating" | "reloading")))
+}
+/// Must not disturb the system: it runs again and again.
 pub fn ntp() -> Option<bool> {
     let value = match env::consts::OS {
-        "linux" => run("timedatectl", &["show", "-p", "NTP", "--value"]),
+        // timedatectl would start a service that stops again half a minute later.
+        // The kernel logs both, and on a slow console that costs audio.
+        "linux" => {
+            let units = command("systemctl")
+                .arg("is-active")
+                .args(TIME_SERVICES)
+                .output()
+                .ok()?;
+            return any_active(&String::from_utf8_lossy(&units.stdout));
+        }
         "macos" => run("/usr/sbin/systemsetup", &["-getusingnetworktime"]),
         "windows" => ps("(Get-Service W32Time).Status.ToString()"),
         _ => return None,
@@ -321,4 +345,17 @@ pub fn usb(s: &mut V, method: &str, p: &V, root: &Path, exports: &Path) -> Resul
     }
     s["drives"] = json!(list);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_running_time_service_counts() {
+        assert_eq!(any_active("active\ninactive\n"), Some(true));
+        assert_eq!(any_active("inactive\nactivating\n"), Some(true));
+        assert_eq!(any_active("inactive\nfailed\n"), Some(false));
+        assert_eq!(any_active(""), None);
+    }
 }

@@ -488,6 +488,9 @@ impl Recorder {
         let rate = num(&self.s["recording"]["rate"]).max(1);
         (f * 1000 + rate / 2) / rate
     }
+    pub fn capturing(&self) -> bool {
+        self.cap.is_some()
+    }
     pub fn set_ntp(&mut self, ntp: Option<bool>) {
         let value = json!(ntp);
         if self.s["clock"]["ntp"] != value {
