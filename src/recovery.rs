@@ -538,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_block_with_a_good_header_and_bad_audio_is_not_trusted() -> Result<()> {
-        use std::os::unix::fs::FileExt;
+        use std::io::Write;
         let dir = tempfile::tempdir()?;
         let mut project = project(dir.path())?;
         let path = project.path().to_owned();
@@ -550,16 +550,17 @@ mod tests {
         drop(project);
         let db = crate::project::open(&path)?;
         let file: String = db.query_row("SELECT path FROM segments", [], |r| r.get(0))?;
-        let file = File::options()
+        let mut file = File::options()
             .read(true)
             .write(true)
             .open(path.join(file))?;
-        let size = file.metadata()?.len();
         // The last checkpoint was before this block reached the disk.
-        file.write_all_at(&[0; 64], size - 512)?;
+        file.seek(SeekFrom::End(-512))?;
+        file.write_all(&[0; 64])?;
+        file.rewind()?;
         db.execute("UPDATE segments SET frame_count=1", [])?;
         let mut prefix = Prefix::default();
-        prefix.scan(&mut file.try_clone()?)?;
+        prefix.scan(&mut file)?;
         recover(&path)?;
         let frames = rows(&db)?[0].2;
         assert!(frames > 0 && (frames as u64) < prefix.frames, "{frames}");
@@ -567,6 +568,8 @@ mod tests {
     }
 
     /// Repeats itself under a file size limit, so that the copy runs out of room.
+    /// Windows has no such limit.
+    #[cfg(unix)]
     #[test]
     fn a_copy_that_does_not_fit_leaves_everything_as_it_was() -> Result<()> {
         const CHILD: &str = "LIVEREX_TEST_LIMITED";

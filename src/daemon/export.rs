@@ -590,13 +590,15 @@ mod tests {
     fn exports_name_every_dropout_apart_from_user_markers() -> Result<()> {
         use liverex::project::{Project, Settings};
         let root = tempfile::tempdir()?;
+        // The server resolves its folder too. On macOS the temporary one is a link.
+        let root = root.path().canonicalize()?;
         let format = liverex::audio::Format {
             channels: 1,
             rate: 48000,
             bits: 24,
         };
         let device = "main".to_owned();
-        let mut p = Project::create(root.path(), &Settings { device, format })?;
+        let mut p = Project::create(&root, &Settings { device, format })?;
         let layout = format!("[{}]", include_str!("../channel.json"));
         p.event("gates.set", &layout)?;
         p.write(&vec![0.25; 96_000])?;
@@ -616,7 +618,7 @@ mod tests {
         p.finish(None)?;
         let id = dir.file_name().unwrap().to_str().unwrap();
         let devices = [json!({"id":"main","name":"Desk","rate":48000,"count":1})];
-        let project = archive::read(root.path(), id, &devices)?;
+        let project = archive::read(&root, id, &devices)?;
         assert_eq!(project["markers"], json!([1250]));
         assert_eq!(array(&project["gaps"]).len(), 4);
         assert_eq!(

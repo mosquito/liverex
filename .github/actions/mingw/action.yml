@@ -1,5 +1,5 @@
 name: MinGW
-description: Prepare the GNU toolchain that the Windows build needs
+description: Prepare the GNU toolchain and FFmpeg for the tests on Windows
 
 runs:
   using: composite
@@ -13,6 +13,7 @@ runs:
           mingw-w64-x86_64-make
           mingw-w64-x86_64-cmake
           mingw-w64-x86_64-clang
+          mingw-w64-x86_64-ffmpeg
     - shell: pwsh
       run: Add-Content $env:GITHUB_PATH 'C:\msys64\mingw64\bin'
     - shell: pwsh
