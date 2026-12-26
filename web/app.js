@@ -1410,7 +1410,7 @@ function drawClock() {
     state.clock.zone +
     ' · ' +
     (state.clock.ntp == null ? 'NTP status unknown' : state.clock.ntp ? 'NTP on' : 'NTP off');
-  $('editClock').disabled = state.clock.ntp !== false;
+  $('editClock').disabled = state.clock.ntp !== false || (state.live && !!state.projectId);
 }
 function editClock() {
   show(

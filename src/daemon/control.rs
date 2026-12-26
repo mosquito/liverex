@@ -857,7 +857,14 @@ impl Recorder {
                 return self.template(method, p);
             }
             "devices.list" => return self.refresh(),
-            "clock.set" => return platform::set_time(string(&p["local"])?),
+            "clock.set" => {
+                // The clock only names new projects, and setting it starts a service.
+                ensure!(
+                    !self.capturing(),
+                    "Finish the project before you set the clock"
+                );
+                return platform::set_time(string(&p["local"])?);
+            }
             "usb.list" | "usb.mkdir" | "usb.mount" | "usb.eject" => {
                 return platform::usb(&mut self.s, method, p, &self.root, &self.exports);
             }
