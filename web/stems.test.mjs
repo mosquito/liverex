@@ -88,7 +88,9 @@ test('keep the length and the start in lossy files', async (t) => {
   ]) {
     await stems(dir, dir, plan, codec, undefined, undefined, 128);
     const sound = execFileSync('ffmpeg', ['-v', 'error', '-i', join(dir, file), '-f', 's24le', 'pipe:1']);
-    assert.equal(sound.length, pcm.length);
+    // Older versions of FFmpeg return the last AAC block in full.
+    const tail = sound.length / 3 - length;
+    assert.ok(tail >= 0 && tail < (codec === 'AAC' ? 1024 : 1), `${codec} ${tail}`);
     const match = (shift) => {
       let sum = 0;
       for (let i = 24000; i < 28000; i++) sum += pcm.readIntLE(i * 3, 3) * sound.readIntLE((i + shift) * 3, 3);

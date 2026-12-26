@@ -755,8 +755,10 @@ mod tests {
                         .iter()
                         .map(|b| f32::from_le_bytes(*b))
                         .collect();
+                    // Older versions of FFmpeg return the last AAC block in full.
+                    let tail = if codec == "AAC" { 1023 } else { 1 };
                     assert!(
-                        sound.len().abs_diff(frames) <= 1,
+                        (frames - 1..=frames + tail).contains(&sound.len()),
                         "{codec} {rate} {}",
                         sound.len()
                     );
