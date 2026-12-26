@@ -452,7 +452,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1545,7 +1545,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1825,7 +1825,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.7",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2132,8 +2132,7 @@ dependencies = [
 [[package]]
 name = "wavpack"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7edc65012fdb670a1c2e6dc5f3e97cd9ee0c651921a3c35db98767dc0c21147a"
+source = "git+https://github.com/irh/wavpack-rs?rev=ac230918#ac23091847ebabd83fe165d41ab2d0dda75639d0"
 dependencies = [
  "thiserror 1.0.69",
  "wavpack-sys",
@@ -2142,8 +2141,7 @@ dependencies = [
 [[package]]
 name = "wavpack-sys"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eeb64ebea7786e7f9ee4c6391d8da68776422ed3aaa49e480ea88ba891e58c77"
+source = "git+https://github.com/irh/wavpack-rs?rev=ac230918#ac23091847ebabd83fe165d41ab2d0dda75639d0"
 dependencies = [
  "bindgen",
  "cmake",
@@ -2311,15 +2309,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets",
 ]

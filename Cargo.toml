@@ -6,7 +6,11 @@ publish = false
 
 [dependencies]
 cpal = "0.18.2"
-wavpack = "0.4"
+# 0.4.0 (2023-11-30) casts to *mut i8 where c_char is expected. On ARM and RISC-V
+# c_char == u8, so the build fails with E0308 and only x86_64 compiles. Upstream
+# fixed it in ac230918 "Avoid casts to i8 when c_char is expected" (2024-01-29),
+# but there has been no release since, so the dependency is pinned to that revision.
+wavpack = { git = "https://github.com/irh/wavpack-rs", rev = "ac230918" }
 anyhow = "1"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
