@@ -11,13 +11,17 @@ const OVERFLOW: u8 = 1;
 const XRUN: u8 = 2;
 const JUMP: u8 = 4;
 const MARKS: usize = 1024;
-/// Longest block that can be held back, in frames.
-const HELD: usize = 8192;
+/// Late blocks in a row that prove a loss. They are held back until then, since
+/// the silence belongs in front of the first one.
+const PROOF: usize = 4;
+/// Frames that can be held back.
+const HELD: usize = PROOF * 8192;
 /// Callbacks before a step in time means anything: streams start unevenly.
 const STEADY: u32 = 4;
-/// Timestamps wander by microseconds. A step forward like this is audio lost
-/// without a word from the driver, which sound servers are known to do.
-const SKEW: i64 = 50_000_000;
+/// The smallest step forward that is taken for lost audio. Sound servers are
+/// known to drop some without a word. Anything below is left to the resampler,
+/// which cannot tell it from drift.
+const STEP: i64 = 10_000_000;
 
 /// Bytes in the rings of all inputs, whenever they were added.
 static RINGS: AtomicUsize = AtomicUsize::new(0);
@@ -136,10 +140,17 @@ pub struct Input {
     pending: Gap,
     /// Mean deviation of the origin, in nanoseconds.
     spread: i64,
-    /// A block that came late for no known reason, and its time. The next one
-    /// tells a loss from a bad timestamp.
+    /// Blocks that came late for no known reason.
     held: Vec<f32>,
-    late: Option<i64>,
+    late: Vec<Late>,
+}
+
+/// A block held back: its samples, its time, and how late it was.
+#[derive(Clone, Copy)]
+struct Late {
+    len: usize,
+    time: i64,
+    error: i64,
 }
 
 /// The recording thread's end.
@@ -176,7 +187,7 @@ pub fn ring(frames: usize, channels: usize, shared: &Arc<Shared>) -> (Input, Tap
             pending: Gap::default(),
             spread: 0,
             held: Vec::with_capacity(HELD * channels),
-            late: None,
+            late: Vec::with_capacity(PROOF),
         },
         Tap {
             queue: reader,
@@ -205,27 +216,70 @@ impl Input {
         }
         let k = shared.rounds.load(Relaxed);
         let breaks = shared.breaks.load(Relaxed);
-        let frames = shared.frames.load(Relaxed) + (self.held.len() / self.channels) as u64;
-        let step = self.measure(time, frames) - shared.origin.load(Relaxed);
-        let late = k >= STEADY && step > SKEW;
-        if let Some(time) = self.late.take() {
-            let held = std::mem::take(&mut self.held);
-            let real = late || breaks != self.breaks;
-            self.place::<f32>(&held, time, if real { JUMP } else { 0 }, 1);
-            self.held = held;
-            self.held.clear();
-        } else if late && breaks == self.breaks && data.len() <= self.held.capacity() {
-            self.held.extend(data.iter().map(|s| s.to_sample::<f32>()));
-            self.late = Some(time);
-            shared.rounds.fetch_add(1, Relaxed);
+        let count = breaks.wrapping_sub(self.breaks);
+        if count > 0 {
+            self.release(true);
+            self.breaks = breaks;
+            // Before the first block there is nothing yet to interrupt.
+            let cause = if k > 0 { XRUN } else { 0 };
+            self.place(data, time, cause, None, count);
+        } else {
+            let frames = shared.frames.load(Relaxed) + (self.held.len() / self.channels) as u64;
+            let error = self.measure(time, frames) - shared.origin.load(Relaxed);
+            let late = k >= STEADY && error > self.step();
+            if late && self.held.len() + data.len() <= self.held.capacity() {
+                self.held.extend(data.iter().map(|s| s.to_sample::<f32>()));
+                self.late.push(Late {
+                    len: data.len(),
+                    time,
+                    error,
+                });
+                if self.late.len() == PROOF {
+                    self.release(true);
+                }
+            } else {
+                // One block on time clears those before it.
+                self.release(late);
+                self.place(data, time, 0, None, 0);
+            }
+        }
+        shared.rounds.fetch_add(1, Relaxed);
+    }
+
+    /// How late a block must be to look like a loss. A noisy clock needs more.
+    fn step(&self) -> i64 {
+        STEP.max(self.spread * 8)
+    }
+
+    /// The loss that the blocks held back agree on, and how far they differ.
+    fn verdict(&self) -> Option<(i64, i64)> {
+        let errors = self.late.iter().map(|l| l.error);
+        let (min, max) = (errors.clone().min()?, errors.max()?);
+        // A lost piece delays all that follows by the same time. A backlog that is
+        // being worked off does not. Scheduling only ever adds, so the least is
+        // the closest.
+        (self.late.len() > 1 && max - min <= self.step() / 2).then_some((min, max - min))
+    }
+
+    /// Lets go of the blocks held back, behind a hole if they prove one.
+    fn release(&mut self, suspect: bool) {
+        if self.late.is_empty() {
             return;
         }
-        // Zero before the first block: there is nothing yet for it to interrupt.
-        let count = breaks.wrapping_sub(self.breaks);
-        self.breaks = breaks;
-        let cause = if count > 0 && k > 0 { XRUN } else { 0 };
-        self.place(data, time, cause, count);
-        shared.rounds.fetch_add(1, Relaxed);
+        let mut loss = self.verdict().filter(|_| suspect);
+        let held = std::mem::take(&mut self.held);
+        let mut late = std::mem::take(&mut self.late);
+        let mut rest = &held[..];
+        for block in late.drain(..) {
+            let (data, next) = rest.split_at(block.len);
+            rest = next;
+            let cause = if loss.is_some() { JUMP } else { 0 };
+            self.place::<f32>(data, block.time, cause, loss.take(), 1);
+        }
+        // Back in place with their memory: the callback must not allocate.
+        self.held = held;
+        self.held.clear();
+        self.late = late;
     }
 
     /// Where frame zero must have been, if this frame was played at `time`.
@@ -234,8 +288,15 @@ impl Input {
     }
 
     /// Puts a block on the timeline, after the hole that `cause` says is there.
-    fn place<T: SizedSample>(&mut self, data: &[T], time: i64, cause: u8, count: u32)
-    where
+    /// Its length and error come from `loss`, or else from the time of the block.
+    fn place<T: SizedSample>(
+        &mut self,
+        data: &[T],
+        time: i64,
+        cause: u8,
+        loss: Option<(i64, i64)>,
+        count: u32,
+    ) where
         f32: FromSample<T>,
     {
         let shared = self.shared.clone();
@@ -245,8 +306,14 @@ impl Input {
             // Frames went missing below us, and only the clock can tell how many.
             // Counting them here keeps origin where it was, so the resampler sees
             // no step and has nothing to stretch.
-            let missing = shared.frame_at(time).saturating_sub(frames);
-            let spread = self.spread * shared.rate / 1_000_000_000;
+            let frames_in = |time: i64| {
+                (i128::from(time) * i128::from(shared.rate) + 500_000_000) / 1_000_000_000
+            };
+            let missing = loss.map_or_else(
+                || shared.frame_at(time).saturating_sub(frames),
+                |(length, _)| frames_in(length) as u64,
+            );
+            let spread = frames_in(self.spread.max(loss.map_or(0, |l| l.1)));
             self.pending.add(missing, count, spread as u64, cause);
             frames += missing;
         }
@@ -254,11 +321,12 @@ impl Input {
         let old = shared.origin.load(Relaxed);
         if k > 0 {
             let error = measured - old;
-            if k >= STEADY && error < -SKEW {
+            let step = self.step();
+            if k >= STEADY && error < -step {
                 shared.skew.fetch_max(-error, Relaxed);
             }
             // One bad timestamp must not drag the origin along.
-            let error = error.clamp(-SKEW, SKEW);
+            let error = error.clamp(-step, step);
             self.spread += (error.abs() - self.spread) / i64::from(k.min(32));
             shared
                 .origin
@@ -343,14 +411,13 @@ impl Drop for Input {
     /// The stream has ended. Whatever was missing at that point has no block
     /// after it to carry the mark.
     fn drop(&mut self) {
-        if let Some(time) = self.late.take() {
+        if self.verdict().is_none() && !self.late.is_empty() {
             // Something may be missing here, but one late block proves neither that
             // nor how much. Say so, and invent no silence.
             self.pending.add(0, 1, 0, JUMP);
             self.pending.open = true;
-            let held = std::mem::take(&mut self.held);
-            self.place::<f32>(&held, time, 0, 0);
         }
+        self.release(true);
         let breaks = self.shared.breaks.load(Relaxed);
         if breaks != self.breaks && self.accepted > 0 {
             self.pending
@@ -762,6 +829,64 @@ pub mod tests {
             assert_eq!(out.len(), 5632);
             assert!(out[5120..].iter().all(|s| *s == 0.5));
             assert_eq!((gaps.len(), gaps[0].0, gaps[0].1.length()), (1, 5120, None));
+        }
+    }
+
+    #[test]
+    fn a_short_loss_is_found_down_to_the_threshold() {
+        // 480 frames are 10 ms.
+        for (lost, found) in [(1920, true), (500, true), (460, false)] {
+            let (mut device, mut tap) = Device::new(Instant::now(), 96000, 1, 0);
+            for _ in 0..10 {
+                device.play(512, number);
+            }
+            device.played += lost;
+            for _ in 0..100 {
+                device.play(512, number);
+            }
+            // An event goes by the same clock, before and after.
+            let time = device.played as i64 * 1_000_000_000 / 48000;
+            let stamp = device.shared.frame_at(time);
+            let end = device.played;
+            drop(device);
+            let (out, gaps) = all(&mut tap, 4096);
+            if found {
+                assert_eq!(gaps.len(), 1);
+                assert_eq!((gaps[0].0, gaps[0].1.length()), (5120, Some(lost)));
+                assert_eq!(out.len() as u64, end);
+                assert!(stamp.abs_diff(end) <= 1);
+                for (i, s) in out.iter().enumerate() {
+                    let i = i as u64;
+                    let hole = (5120..5120 + lost).contains(&i);
+                    assert_eq!(*s, if hole { 0. } else { number(i) }, "frame {i}");
+                }
+            } else {
+                assert!(gaps.is_empty());
+                assert_eq!(out.len() as u64, end - lost);
+            }
+        }
+    }
+
+    #[test]
+    fn jitter_and_a_shrinking_backlog_are_no_loss() {
+        let mut jitter = 1u32;
+        for case in 0..2 {
+            let (mut device, mut tap) = Device::new(Instant::now(), 480_000, 1, 0);
+            for i in 0..790i64 {
+                jitter = jitter.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                device.start = match case {
+                    // Up to 8 ms, and now and then a much later block.
+                    0 if i % 50 == 49 => 60_000_000,
+                    0 => i64::from(jitter >> 9),
+                    // 100 ms late, catching up by 8 ms with every block.
+                    _ => (100 - (i % 200) * 8).max(0) * 1_000_000,
+                };
+                device.play(512, number);
+            }
+            drop(device);
+            let (out, gaps) = all(&mut tap, 4096);
+            assert!(gaps.is_empty(), "case {case}: {gaps:?}");
+            assert_eq!(out.len(), 790 * 512);
         }
     }
 
