@@ -1,4 +1,4 @@
-import { usbFiles, usbError, exportPlan, gigabytesPerHour, bitrates, lossy } from './projects.mjs';
+import { usbFiles, usbError, exportPlan, gigabytesPerHour, bitrates, codecs, medias, lossy, validCodec } from './projects.mjs';
 import {
   tapTempo,
   beatUnits,
@@ -1077,7 +1077,7 @@ function drawProjects() {
     $('jobTitle').textContent =
       (state.live ? '' : 'Demo · ') +
       job.format +
-      (job.codec ? ' / ' + job.codec + (job.bitrate ? ' ' + job.bitrate : '') + (job.raw ? ' RAW' : '') : '') +
+      (job.codec || job.media ? ' / ' + (job.codec ?? job.media) + (job.bitrate ? ' ' + job.bitrate : '') + (job.raw ? ' RAW' : '') : '') +
       ' · ' +
       job.status;
     $('jobInfo').textContent =
@@ -1256,7 +1256,7 @@ function exportDialog(project, toUsb) {
       <div id="formatsOut" role="group" aria-label="Export format">
         <button value="RPP">RPP</button><button value="STEMS">STEMS</button><button value="Copy" id="nativeCopy">LiveRex</button>
       </div>
-      <label id="codecRow">Audio format<select id="codec"><option>WAV</option>${project.bits === 32 ? '' : '<option>FLAC</option>'}<option>Opus</option><option>AAC</option></select></label>
+      <label id="codecRow">Audio format<select id="codec"></select></label>
       <label id="bitrateRow">Bitrate<select id="bitrate">${bitrates.map((n) => `<option value="${n}">${n} kbit/s per channel</option>`).join('')}</select></label>
       <label id="rawRow"><input id="raw" type="checkbox" checked>RAW Export</label>
       <div id="midiStems">
@@ -1274,8 +1274,21 @@ function exportDialog(project, toUsb) {
   const saved = project.exportOptions ?? {};
   let format = saved.format ?? 'RPP';
   $('bitrate').value = saved.bitrate ?? 128;
+  // Each format remembers its own choice.
+  const chosen = { RPP: saved.media ?? 'WavPack', STEMS: saved.codec ?? 'WAV' };
+  function chooseCodec() {
+    const list = (format === 'RPP' ? medias : codecs).filter(
+      (c) => c === 'WavPack' || validCodec(c, project.bits, 64),
+    );
+    if ($('codec').dataset.format === format) chosen[format] = $('codec').value;
+    $('codec').dataset.format = format;
+    $('codec').innerHTML = list.map((c) => `<option>${c}</option>`).join('');
+    $('codec').value = list.includes(chosen[format]) ? chosen[format] : list[0];
+    const vorbis = $('codec').value === 'Vorbis';
+    $('bitrate').lastElementChild.hidden = $('bitrate').lastElementChild.disabled = vorbis;
+    if (vorbis && $('bitrate').value === '256') $('bitrate').value = 192;
+  }
   if (saved.codec) {
-    if (saved.codec !== 'FLAC' || project.bits !== 32) $('codec').value = saved.codec;
     $('raw').checked = saved.raw;
     $('metroStem').checked = saved.metronome;
     $('markerStem').checked = saved.markers;
@@ -1288,7 +1301,9 @@ function exportDialog(project, toUsb) {
     const options = { id: project.id, target: $('target').value, format };
     $('nativeCopy').hidden = !usb;
     $('sendJob').textContent = (copy ? 'Copy project' : 'Export') + (state.live ? '' : ' · Demo');
-    $('midiStems').hidden = $('rawRow').hidden = $('codecRow').hidden = !stems;
+    $('midiStems').hidden = $('rawRow').hidden = !stems;
+    $('codecRow').hidden = copy;
+    if (!copy) chooseCodec();
     for (const b of $('formatsOut').children) b.setAttribute('aria-pressed', b.value === format);
     if (stems)
       Object.assign(options, {
@@ -1296,13 +1311,14 @@ function exportDialog(project, toUsb) {
         markers: $('markerStem').checked,
         raw: $('raw').checked,
         codec: $('codec').value,
-        ...(lossy($('codec').value) ? { bitrate: +$('bitrate').value } : {}),
       });
+    else if (!copy) options.media = $('codec').value;
+    if (!copy && lossy($('codec').value)) options.bitrate = +$('bitrate').value;
     $('bitrateRow').hidden = !options.bitrate;
     $('explain').textContent = copy
       ? 'Copy the full LiveRex project, including audio between takes.'
       : !stems
-        ? 'REAPER project with original WavPack files, MIDI and icons. Includes audio between takes.'
+        ? `REAPER project with ${options.media === 'WavPack' ? 'original WavPack files' : 'one ' + options.media + ' file for each track'}, MIDI and icons. Includes audio between takes.`
         : options.raw
           ? 'Full session, including disarmed inputs and audio between takes.'
           : 'Join takes without pauses. Use silence for disarmed inputs.';
@@ -1322,7 +1338,7 @@ function exportDialog(project, toUsb) {
           ? [
               {
                 size:
-                  plan.format !== 'STEMS'
+                  !plan.codec && (plan.media ?? 'WavPack') === 'WavPack'
                     ? project.maxFile / 1e9
                     : (plan.size * (project.channels.some((c) => c.partner !== null) ? 2 : 1)) /
                       project.channels.length,

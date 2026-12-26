@@ -455,11 +455,12 @@ function command(method, p) {
         if (plan.format === 'STEMS')
           Object.assign(exportOptions, {
             codec: plan.codec,
-            ...(plan.bitrate ? { bitrate: plan.bitrate } : {}),
             raw: plan.raw,
             metronome: !!p.metronome,
             markers: !!p.markers,
           });
+        if (plan.media) exportOptions.media = plan.media;
+        if (plan.bitrate) exportOptions.bitrate = plan.bitrate;
         const settings = { ...source.settings, exportOptions };
         saveProject({ ...source, settings });
         source.settings = settings;

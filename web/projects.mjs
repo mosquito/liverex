@@ -9,21 +9,35 @@ export const gigabytesPerHour = ({ inputs, bits }) =>
 
 // What a lossy file may take for each of its channels, in kbit/s.
 export const bitrates = [64, 96, 128, 192, 256];
-export const lossy = (codec) => ['Opus', 'AAC'].includes(codec);
+export const codecs = ['WAV', 'FLAC', 'ALAC', 'Opus', 'Vorbis', 'AAC'];
+// What a REAPER project may contain. WavPack stands for the recorded files.
+export const medias = ['WavPack', 'FLAC', 'ALAC', 'Opus', 'Vorbis'];
+export const lossy = (codec) => ['Opus', 'Vorbis', 'AAC'].includes(codec);
 // Bytes per millisecond. The bitrate is an average, and loud music takes more.
-const packedRate = (bitrate) => (bitrate * 1.1) / 8;
-export const extension = (codec) => (codec === 'AAC' ? 'm4a' : codec.toLowerCase());
+const packedRate = (bitrate) => (bitrate * 1.2) / 8;
+export const extension = (codec) => ({ AAC: 'm4a', ALAC: 'm4a', Vorbis: 'ogg' })[codec] ?? codec.toLowerCase();
 export const validCodec = (codec, bits, bitrate) =>
-  codec === 'WAV' || (codec === 'FLAC' && bits !== 32) || (lossy(codec) && bitrates.includes(bitrate));
+  lossy(codec)
+    ? bitrates.includes(bitrate) && (codec !== 'Vorbis' || bitrate < 256)
+    : codecs.includes(codec) && (codec === 'WAV' || bits !== 32);
+
+function mediaSize(project, codec, bitrate, duration) {
+  const plain = 48 * (project.bits === 32 ? 4 : 3) * (codec === 'WAV' ? 1 : 0.65);
+  return (channelCount(project.inputs) * duration * (lossy(codec) ? packedRate(bitrate) : plain)) / 1e9;
+}
 
 export function exportPlan(project, options) {
-  const { format, raw, codec, bitrate, target, metronome = false, markers = false } = options;
+  const { format, raw, codec, media = 'WavPack', bitrate, target, metronome = false, markers = false } = options;
   if (
     typeof metronome !== 'boolean' ||
     typeof markers !== 'boolean' ||
     (format !== 'STEMS' && (markers || metronome))
   )
     return null;
+  const encoded = format === 'STEMS' ? codec : format === 'RPP' && media !== 'WavPack' ? media : null;
+  if (format === 'RPP' && !medias.includes(media)) return null;
+  if (encoded !== null && !validCodec(encoded, project?.bits, bitrate)) return null;
+  const extra = lossy(encoded) ? { bitrate } : {};
   if (project?.channels && project.rate) {
     if (!['disk', 'usb'].includes(target)) return null;
     const count = project.channels.length;
@@ -33,28 +47,28 @@ export function exportPlan(project, options) {
     const duration =
       raw || format === 'RPP' ? project.duration : project.takes.reduce((sum, t) => sum + t.end - t.start, 0);
     if (!duration || !['RPP', 'STEMS'].includes(format)) return null;
-    if (format === 'STEMS' && (typeof raw !== 'boolean' || !validCodec(codec, project.bits, bitrate)))
-      return null;
-    const packed = format === 'STEMS' && lossy(codec);
+    if (format === 'STEMS' && typeof raw !== 'boolean') return null;
+    const packed = lossy(encoded);
     return {
       duration,
       size: (packed ? duration * packedRate(bitrate) * count : (duration / 1000) * project.rate * count * bytes) / 1e9,
       format,
       target,
-      ...(format === 'STEMS' ? { raw, codec, ...(packed ? { bitrate } : {}), metronome, markers } : {}),
+      ...(format === 'STEMS' ? { raw, codec, metronome, markers } : { media }),
+      ...extra,
     };
   }
   if (!project || !['disk', 'usb'].includes(target)) return null;
   if (format === 'Copy' || format === 'RPP') {
     if ((format === 'Copy' && target !== 'usb') || raw !== undefined || codec !== undefined) return null;
-    return { duration: project.duration, size: project.size, format, target };
+    const { duration, size } = project;
+    if (format === 'Copy') return { duration, size, format, target };
+    return { duration, size: encoded ? mediaSize(project, encoded, bitrate, duration) : size, format, target, media, ...extra };
   }
-  if (format !== 'STEMS' || typeof raw !== 'boolean' || !validCodec(codec, project.bits, bitrate)) return null;
+  if (format !== 'STEMS' || typeof raw !== 'boolean') return null;
   const duration = raw ? project.duration : project.takes.reduce((ms, t) => ms + t.end - t.start, 0);
-  const bytes = project.bits === 32 ? 4 : 3;
   if (!duration) return null;
-  const rate = lossy(codec) ? packedRate(bitrate) : 48 * bytes * (codec === 'FLAC' ? 0.65 : 1);
-  const size = (channelCount(project.inputs) * duration * rate) / 1e9;
+  const size = mediaSize(project, codec, bitrate, duration);
   const midi = [];
   if (metronome || markers) {
     const changes = [],
@@ -76,7 +90,7 @@ export function exportPlan(project, options) {
     if (metronome) midi.push({ name: 'metronome.mid', changes });
     if (markers) midi.push({ name: 'markers.mid', points });
   }
-  return { format, target, raw, codec, ...(lossy(codec) ? { bitrate } : {}), duration, size, midi };
+  return { format, target, raw, codec, ...extra, duration, size, midi };
 }
 
 export function deviceFolder(name, used) {
@@ -97,11 +111,14 @@ export function deviceFolder(name, used) {
 export function usbFiles(project, plan) {
   const files = [];
   const add = (path, size = 0) => files.push({ path, size });
-  if (plan.format === 'STEMS') {
+  const encoded = plan.codec ?? (plan.media !== 'WavPack' && plan.media);
+  if (encoded) {
     const count = channelCount(project.inputs);
+    const folder = plan.format === 'RPP' ? 'media/' : '';
+    if (folder) add('session.rpp');
     for (let i = 1; i <= count; i++)
-      add('Input ' + String(i).padStart(2, '0') + '.' + extension(plan.codec), plan.size / count);
-    for (const item of plan.midi) add(item.name);
+      add(folder + 'Input ' + String(i).padStart(2, '0') + '.' + extension(encoded), plan.size / count);
+    for (const item of plan.midi ?? []) add(item.name);
   } else {
     add(plan.format === 'Copy' ? 'project.sqlite3' : 'session.rpp');
     const used = new Set();

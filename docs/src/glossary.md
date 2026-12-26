@@ -23,7 +23,7 @@
 **Export**
 : To make files for other programs from a recording.
 
-**FLAC**, **WavPack**
+**FLAC**, **ALAC**, **WavPack**
 : Formats that make sound files smaller without changing the sound.
 
 **Gate**
@@ -35,7 +35,7 @@
 **MIDI**
 : The notes that you play on a keyboard or a pad, not their sound.
 
-**Opus**, **AAC**
+**Opus**, **Vorbis**, **AAC**
 : Formats that make sound files much smaller by leaving out what you hardly hear.
 
 **Project**

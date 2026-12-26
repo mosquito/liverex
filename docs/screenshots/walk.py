@@ -214,6 +214,7 @@ def walk(url, out, only):
         shot("export-stems")
         page.select_option("#codec", "Opus")
         shot("export-opus")
+        page.select_option("#codec", "WAV")
         close()
         page.click("#exportUsb")
         page.click("#formatsOut button[value=RPP]")

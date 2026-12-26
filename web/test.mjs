@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { deviceFolder, exportPlan } from './projects.mjs';
+import { deviceFolder, exportPlan, usbFiles } from './projects.mjs';
 import { tapTempo, zeroLevel } from './recording.mjs';
 import { autoGate } from './gate.mjs';
 import { defaults } from './channels.mjs';
@@ -79,11 +79,24 @@ test('plan full and joined exports without changing the source', () => {
     const small = exportPlan({ ...project, bits: 32 }, { ...options, codec, bitrate: 96 });
     const wav = exportPlan(project, options);
     assert.equal(small.bitrate, 96);
-    assert.ok(Math.abs(wav.size / small.size - (48 * 8 * (project.bits === 32 ? 4 : 3)) / 96 / 1.1) < 1e-9);
+    assert.ok(Math.abs(wav.size / small.size - (48 * 8 * (project.bits === 32 ? 4 : 3)) / 96 / 1.2) < 1e-9);
     assert.equal(exportPlan(project, { ...options, codec }), null);
     assert.equal(exportPlan(project, { ...options, codec, bitrate: 100 }), null);
   }
   assert.equal(exportPlan(project, { format: 'RPP', target: 'disk', raw: true }), null);
+  const rpp = { format: 'RPP', target: 'usb' };
+  assert.equal(exportPlan(project, rpp).media, 'WavPack');
+  const small = exportPlan(project, { ...rpp, media: 'Vorbis', bitrate: 96 });
+  assert.equal(small.duration, 10000);
+  assert.deepEqual(
+    usbFiles(project, small)
+      .slice(0, 2)
+      .map((f) => f.path),
+    ['session.rpp', 'media/Input 01.ogg'],
+  );
+  for (const bad of [{ media: 'MP3' }, { media: 'WAV' }, { media: 'Opus' }, { media: 'Vorbis', bitrate: 256 }])
+    assert.equal(exportPlan(project, { ...rpp, ...bad }), null);
+  assert.equal(exportPlan({ ...project, bits: 32 }, { ...rpp, media: 'ALAC' }), null);
   assert.equal(exportPlan(project, { format: 'Copy', target: 'disk' }), null);
 });
 for (const live of [false, true]) {

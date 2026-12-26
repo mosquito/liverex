@@ -1,5 +1,6 @@
 use super::*;
 use resvg::{tiny_skia, usvg};
+use std::collections::HashMap;
 use std::fmt::Write;
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace(['"', '\n', '\r'], "'"))
@@ -37,7 +38,22 @@ fn item(
     )?;
     Ok(())
 }
-pub(super) fn write(w: &Work, plan: &Plan, midi: Vec<(String, String)>) -> Result<()> {
+/// `media` has the file of each track by its first channel, if the project does
+/// not use the recorded files themselves.
+pub(super) fn write(
+    w: &Work,
+    plan: &Plan,
+    midi: Vec<(String, String)>,
+    media: Option<HashMap<usize, String>>,
+) -> Result<()> {
+    let kind = match w.options["media"].as_str() {
+        Some("FLAC") => "FLAC",
+        Some("Opus") => "OPUS",
+        Some("Vorbis") => "VORBIS",
+        // REAPER reads MP4 files with its video decoder.
+        Some("ALAC") => "VIDEO",
+        _ => "WAVPACK",
+    };
     let rate = plan.rate as f64;
     let mut out = format!(
         "<REAPER_PROJECT 0.1 \"7.0\" 0\n  TIMELOCKMODE 0\n  TEMPO 120 4 4\n  SAMPLERATE {} 1 0\n",
@@ -102,7 +118,7 @@ pub(super) fn write(w: &Work, plan: &Plan, midi: Vec<(String, String)>) -> Resul
         out.push_str("  >\n")
     }
     fs::create_dir(w.out.join("icons"))?;
-    let mut images = std::collections::HashMap::new();
+    let mut images = HashMap::new();
     let banks = array(&w.project["banks"]);
     for (index, bank) in banks.iter().enumerate() {
         let label = device_label(string(&bank["name"])?);
@@ -156,6 +172,16 @@ pub(super) fn write(w: &Work, plan: &Plan, midi: Vec<(String, String)>) -> Resul
                 } else {
                     1
                 };
+                if let Some(media) = &media {
+                    let own = &media[&(num(&bank["offset"]) as usize + track.left)];
+                    // One side of a pair, or the file as it is.
+                    let mode = match (track.right, l, r) {
+                        (Some(_), true, false) => 3,
+                        (Some(_), false, true) => 4,
+                        _ => 0,
+                    };
+                    return item(&mut out, rate, pos, count, pos, (kind, own), (mode, side));
+                }
                 let channel = if l { track.left } else { track.left + 1 };
                 ensure!(channel < 128, "Unsupported REAPER channel");
                 let mode = 3 + channel + 64 * usize::from(channel >= 64) + 64 * usize::from(l && r);
@@ -165,7 +191,7 @@ pub(super) fn write(w: &Work, plan: &Plan, midi: Vec<(String, String)>) -> Resul
                     pos,
                     count,
                     pos - file.start,
-                    ("WAVPACK", &file.target),
+                    (kind, &file.target),
                     (mode, side),
                 )
             })?;

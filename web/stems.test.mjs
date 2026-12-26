@@ -84,6 +84,7 @@ test('keep the length and the start in lossy files', async (t) => {
   await assert.rejects(stems(dir, dir, plan, 'Opus', undefined, undefined, 100));
   for (const [codec, file] of [
     ['Opus', '01 Test.opus'],
+    ['Vorbis', '01 Test.ogg'],
     ['AAC', '01 Test.m4a'],
   ]) {
     await stems(dir, dir, plan, codec, undefined, undefined, 128);

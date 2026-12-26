@@ -110,7 +110,21 @@ impl Work {
         use std::io::{Read, Write};
         let db = archive::db(&self.dir)?;
         let plan = Plan::new(&db, self)?;
-        if self.options["format"] != "STEMS" {
+        let mut media = None;
+        if self.options["format"] == "STEMS" {
+            stems::write(
+                self,
+                &plan,
+                "",
+                string(&self.options["codec"])?,
+                self.options["raw"] == true,
+            )?;
+        } else if self.options["format"] == "RPP"
+            && let Some(codec) = self.options["media"].as_str().filter(|c| *c != ORIGINAL)
+        {
+            // The whole session, so that an item can be pulled open in REAPER.
+            media = Some(stems::write(self, &plan, "media/", codec, true)?);
+        } else {
             let mut files = plan
                 .segments
                 .iter()
@@ -146,19 +160,38 @@ impl Work {
             if self.options["format"] == "Copy" {
                 return Ok(());
             }
-        } else {
-            stems::write(self, &plan)?
         }
         plan.dropouts(self)?;
         let midi = midi::write(self, &plan, &db)?;
         if self.options["format"] == "RPP" {
-            rpp::write(self, &plan, midi)?
+            rpp::write(self, &plan, midi, media)?
         }
         self.check()
     }
 }
+/// The files of the recording as they are, in a REAPER project.
+const ORIGINAL: &str = "WavPack";
 /// What a lossy file may take for each of its channels, in kbit/s.
 const BITRATES: [u64; 5] = [64, 96, 128, 192, 256];
+
+/// Checks an audio format that was asked for and says whether it is lossy.
+fn check_codec(codec: &V, float: bool, bitrate: &V) -> Result<bool> {
+    let codec = codec.as_str().unwrap_or_default();
+    let lossy = matches!(codec, "Opus" | "Vorbis" | "AAC");
+    ensure!(
+        codec == "WAV" || lossy || !float && matches!(codec, "FLAC" | "ALAC"),
+        "Invalid audio format"
+    );
+    // Vorbis has no more than 240 for one channel.
+    ensure!(
+        !lossy
+            || bitrate
+                .as_u64()
+                .is_some_and(|b| BITRATES.contains(&b) && (codec != "Vorbis" || b < 256)),
+        "Invalid bitrate"
+    );
+    Ok(lossy)
+}
 
 pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V)> {
     let id = string(&project["id"])?;
@@ -167,36 +200,40 @@ pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V
     let mut duration = num(&project["duration"]);
     let mut bytes = project["size"].as_f64().unwrap_or_default() * 1e9;
     let mut max = num(&project["maxFile"]);
-    if format == "STEMS" {
+    let encoded = match format {
+        "STEMS" => Some(&p["codec"]),
+        "RPP" => Some(&p["media"]).filter(|m| !m.is_null() && **m != ORIGINAL),
+        _ => None,
+    };
+    if format == "RPP" {
+        options["media"] = encoded.cloned().unwrap_or(ORIGINAL.into());
+    }
+    if let Some(codec) = encoded {
         let float = project["bits"] == 32;
-        let lossy = p["codec"] == "Opus" || p["codec"] == "AAC";
-        ensure!(
-            p["raw"].is_boolean()
-                && (p["codec"] == "WAV" || lossy || !float && p["codec"] == "FLAC"),
-            "Invalid STEMS format"
-        );
+        let lossy = check_codec(codec, float, &p["bitrate"])?;
         if lossy {
-            ensure!(
-                p["bitrate"].as_u64().is_some_and(|b| BITRATES.contains(&b)),
-                "Invalid bitrate"
-            );
             options["bitrate"] = p["bitrate"].clone();
         }
-        if p["raw"] == false {
+        if format == "RPP" {
+            ensure!(*codec != "WAV" && *codec != "AAC", "Invalid audio format");
+        } else {
+            ensure!(p["raw"].is_boolean(), "Invalid STEMS format");
+            options["raw"] = p["raw"].clone();
+            options["codec"] = codec.clone();
+            for key in ["markers", "metronome"] {
+                options[key] = p.get(key).cloned().unwrap_or(json!(false));
+                ensure!(options[key].is_boolean(), "Invalid MIDI option")
+            }
+        }
+        if options["raw"] == false {
             duration = array(&project["takes"])
                 .iter()
                 .map(|t| num(&t["end"]).saturating_sub(num(&t["start"])))
                 .sum()
         }
-        options["raw"] = p["raw"].clone();
-        options["codec"] = p["codec"].clone();
-        for key in ["markers", "metronome"] {
-            options[key] = p.get(key).cloned().unwrap_or(json!(false));
-            ensure!(options[key].is_boolean(), "Invalid MIDI option")
-        }
         let unit = if lossy {
             // The bitrate is an average, and loud music takes more.
-            duration * num(&p["bitrate"]) * 11 / 80
+            duration * num(&p["bitrate"]) * 3 / 20
         } else {
             duration * num(&project["rate"]) * (if float { 4 } else { 3 }) / 1000
         };
@@ -210,7 +247,8 @@ pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V
             } else {
                 1
             }) + 4096;
-    } else {
+    }
+    if format != "STEMS" {
         ensure!(
             (format == "RPP" || format == "Copy" && p["target"] == "usb")
                 && p["markers"] != true
@@ -726,7 +764,7 @@ mod tests {
             let id = dir.file_name().unwrap().to_str().unwrap();
             let devices = [json!({"id":"main","name":"Desk","rate":rate,"count":9})];
             let project = archive::read(dir.parent().unwrap(), id, &devices)?;
-            for (codec, ext) in [("Opus", "opus"), ("AAC", "m4a")] {
+            for (codec, ext) in [("Opus", "opus"), ("Vorbis", "ogg"), ("AAC", "m4a")] {
                 let out = tempfile::tempdir()?;
                 Work {
                     dir: dir.clone(),
@@ -772,6 +810,98 @@ mod tests {
                     assert!(shift.abs() <= 1, "{codec} {rate} moved by {shift}");
                 }
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rpp_can_use_a_file_for_each_track() -> Result<()> {
+        use liverex::project::{Project, Settings};
+        let root = tempfile::tempdir()?;
+        let root = root.path().canonicalize()?;
+        let format = liverex::audio::Format {
+            channels: 9,
+            rate: 48000,
+            bits: 24,
+        };
+        let device = "main".to_owned();
+        let mut p = Project::create_named(&root, &Settings { device, format }, "Desk")?;
+        let mut layout: V = serde_json::from_str(&format!(
+            "[{}]",
+            [include_str!("../channel.json"); 9].join(",")
+        ))?;
+        layout[2]["pairLabel"] = json!({"preset":"Audio","suffix":"","custom":"Keys"});
+        layout[2]["partner"] = 3.into();
+        layout[3]["partner"] = 2.into();
+        p.event("gates.set", &layout.to_string())?;
+        // Each channel has its own tone, and it gets louder all the time.
+        let audio: Vec<_> = (0..96_000 * 9)
+            .map(|i| {
+                let t = (i / 9) as f32 / 48000.;
+                (t * 200. * (1 + i % 9) as f32 * std::f32::consts::TAU).sin() * 0.2 * (1. + t)
+            })
+            .collect();
+        p.write(&audio)?;
+        p.rec_at(24_000)?;
+        layout[3]["arm"] = false.into();
+        p.event_at(48_000, "channel.arm", &layout.to_string())?;
+        layout[2]["arm"] = false.into();
+        layout[3]["arm"] = true.into();
+        p.event_at(60_000, "channel.arm", &layout.to_string())?;
+        p.stop_at(72_000)?;
+        let dir = p.path().to_owned();
+        p.finish(None)?;
+        let id = dir.file_name().unwrap().to_str().unwrap();
+        let devices = [json!({"id":"main","name":"Desk","rate":48000,"count":9})];
+        let mut project = archive::read(&root, id, &devices)?;
+        for (media, ext, kind) in [
+            ("FLAC", "flac", "FLAC"),
+            ("ALAC", "m4a", "VIDEO"),
+            ("Opus", "opus", "OPUS"),
+            ("Vorbis", "ogg", "VORBIS"),
+        ] {
+            let out = tempfile::tempdir()?;
+            let options =
+                json!({"id":id,"format":"RPP","target":"disk","media":media,"bitrate":128});
+            let (job, _) = start(&root, out.path(), &mut project, &options)?;
+            let path = job.worker.join().unwrap()?;
+            let rpp = fs::read_to_string(path.join("session.rpp"))?;
+            assert_eq!(fs::read_dir(path.join("media"))?.count(), 8);
+            // Seven mono tracks, and a pair with both sides, the left, the right.
+            assert_eq!(rpp.matches(&format!("<SOURCE {kind}\n")).count(), 7 * 3 + 3);
+            let pair = format!("FILE \"media/03 Keys.{ext}\"");
+            let modes: Vec<_> = rpp
+                .split("<ITEM")
+                .filter(|item| item.contains(&pair))
+                .map(|item| {
+                    let line = |key| {
+                        let mut lines = item.lines().map(str::trim);
+                        lines.find(|l| l.starts_with(key)).unwrap().to_owned()
+                    };
+                    [line("SOFFS"), line("VOLPAN"), line("CHANMODE")]
+                })
+                .collect();
+            assert_eq!(
+                modes,
+                [
+                    ["SOFFS 0.5000000000", "VOLPAN 1 0 1 -1", "CHANMODE 0"],
+                    ["SOFFS 1.0000000000", "VOLPAN 1 -1 1 -1", "CHANMODE 3"],
+                    ["SOFFS 1.2500000000", "VOLPAN 1 1 1 -1", "CHANMODE 4"]
+                ]
+            );
+        }
+        for bad in [
+            json!({"media":"MP3"}),
+            json!({"media":"WAV"}),
+            json!({"media":"Opus"}),
+            json!({"media":"Vorbis","bitrate":256}),
+        ] {
+            let mut options = json!({"id":id,"format":"RPP","target":"disk"});
+            options
+                .as_object_mut()
+                .unwrap()
+                .extend(bad.as_object().unwrap().clone());
+            assert!(start(&root, &root, &mut project, &options).is_err());
         }
         Ok(())
     }

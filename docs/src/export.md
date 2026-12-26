@@ -8,7 +8,7 @@ can export the same project as often as you like.
 | Format | You get | Choose it when |
 | --- | --- | --- |
 | **RPP** | A project for [REAPER](https://www.reaper.fm) with named tracks, pictures, takes, markers, MIDI and a [tempo map](metronome.md#the-tempo-goes-into-the-project) | You mix in REAPER |
-| **STEMS** | One file for each channel as WAV, FLAC, Opus or AAC, and the MIDI files | You use any other program, or send the tracks to somebody |
+| **STEMS** | One file for each channel and the MIDI files | You use any other program, or send the tracks to somebody |
 | **LiveRex** | A complete copy of the project (USB only) | You want a backup |
 
 > [!IMPORTANT]
@@ -41,20 +41,39 @@ folder of the recorder.
 
 ![Export as REAPER project](images/export-rpp.png)
 
+## Audio format
+
+| Format | Sound | Size of one hour, 18 channels | For |
+| --- | --- | --- | --- |
+| **WavPack** | Exact | As recorded, nothing is converted | RPP |
+| **WAV** | Exact | About 9 GB | STEMS |
+| **FLAC**, **ALAC** | Exact | Less than WAV | RPP, STEMS |
+| **Opus**, **Vorbis** | Loses a little | About 1 GB at 128 kbit/s | RPP, STEMS |
+| **AAC** | Loses a little | About 1 GB at 128 kbit/s | STEMS |
+
+WAV works everywhere. ALAC and AAC open in Logic and on an iPhone. Take Opus,
+Vorbis or AAC to listen, to rehearse and to send, and an exact format to mix.
+A 32-bit float recording cannot become FLAC or ALAC. LiveRex needs FFmpeg for
+everything except WavPack.
+
+![Choose the bitrate](images/export-opus.png)
+
+**Bitrate** appears for the formats that lose sound. More is better and larger.
+It is an average, so loud places can take more than quiet ones. It counts for
+each channel, so a stereo file gets twice as much. Opus files always have 48 kHz.
+
+With WavPack, a REAPER project uses the recorded files, with all channels of an
+interface in one file. With any other format you get one file for each track,
+mono or stereo as you linked the channels, from the beginning of the evening to
+the end. So you can still pull an item longer in REAPER.
+
+> [!NOTE]
+> REAPER can start an ALAC or Vorbis item one or two samples early. That is less
+> than 0.05 ms and the same for all tracks, so they stay together.
+
 ## Options for STEMS
 
 ![Export as separate files](images/export-stems.png)
-
-- **Audio format**: WAV works everywhere. FLAC is smaller and sounds exactly the
-  same. **Opus** and **AAC** are much smaller, but lose a little sound. Take
-  them to listen and to rehearse, not to mix. AAC also opens on an iPhone and
-  in Logic. LiveRex needs FFmpeg for all of them.
-- **Bitrate**, only for Opus and AAC: more is better and larger. It is an
-  average, so loud places can take more than quiet ones. It counts for each
-  channel, so a stereo file gets twice as much. One hour of 18 channels takes
-  about 1 GB at 128 kbit/s, and about 9 GB as WAV. Opus files always have 48 kHz.
-
-  ![Choose the bitrate](images/export-opus.png)
 
 - **RAW Export** on: the whole evening, from beginning to end.
 - **RAW Export** off: only the takes, one directly after the other. Channels

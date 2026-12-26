@@ -40,6 +40,9 @@ export async function stems(dir, out, plan, codec, signal, progress = () => {}, 
     const rate = bitrate * t.indices.length + 'k';
     if (codec === 'WAV') args.push('pcm_' + format, '-rf64', 'auto');
     else if (codec === 'Opus') args.push('libopus', '-vbr', 'on', '-ar', '48000', '-b:a', rate);
+    else if (codec === 'Vorbis')
+      args.push('libvorbis', '-ar', plan.rate === 44100 ? '44100' : '48000', '-b:a', rate);
+    else if (codec === 'ALAC') args.push('alac');
     else if (codec === 'AAC') args.push('aac', '-ar', String(Math.min(plan.rate, 96000)), '-b:a', rate);
     else args.push('flac', '-frame_size', '4096');
     args.push(join(out, t.file));

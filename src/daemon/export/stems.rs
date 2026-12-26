@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::process::{Child, Stdio};
 use wavpack::WavpackReader;
@@ -85,19 +86,29 @@ impl Source {
         Ok(())
     }
 }
-pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
+/// Writes one file for each track, all of one length, and names them by the first
+/// channel of the track in the project.
+pub(super) fn write(
+    w: &Work,
+    plan: &Plan,
+    folder: &str,
+    codec: &str,
+    raw: bool,
+) -> Result<HashMap<usize, String>> {
     let bytes = if w.project["bits"] == 32 { 4 } else { 3 };
     let format = if bytes == 4 { "f32le" } else { "s24le" };
-    let codec = string(&w.options["codec"])?;
     let extension = match codec {
         "WAV" => "wav",
         "Opus" => "opus",
-        "AAC" => "m4a",
+        "Vorbis" => "ogg",
+        "AAC" | "ALAC" => "m4a",
         _ => "flac",
     };
     let banks = array(&w.project["banks"]);
     let length = plan.spans.iter().map(|(a, b)| b - a).sum::<i64>();
     ensure!(length > 0, "Empty selection");
+    fs::create_dir_all(w.out.join(folder))?;
+    let mut names = HashMap::new();
     for (index, bank) in banks.iter().enumerate() {
         let channels = num(&bank["count"]) as usize;
         let stride = bytes * channels;
@@ -117,11 +128,10 @@ pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
             let name = t
                 .name
                 .replace(|c: char| c.is_control() || "\\/:*?\"<>|".contains(c), "_");
-            let file = w.out.join(format!(
-                "{:02} {name}.{}",
-                i + 1 + num(&bank["offset"]) as usize,
-                extension
-            ));
+            let offset = num(&bank["offset"]) as usize;
+            let name = format!("{folder}{:02} {name}.{extension}", i + 1 + offset);
+            let file = w.out.join(&name);
+            names.insert(offset + t.left, name);
             let filter = if let Some(r) = t.right {
                 format!("pan=stereo|c0=c{}|c1=c{r}", t.left)
             } else {
@@ -134,6 +144,12 @@ pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
                 "WAV" => cmd.arg(format!("pcm_{format}")).args(["-rf64", "auto"]),
                 // Opus knows no other rate that keeps the whole range.
                 "Opus" => cmd.args(["libopus", "-vbr", "on", "-ar", "48000", "-b:a", &bitrate]),
+                "Vorbis" => {
+                    // It has no such bitrates for a higher rate.
+                    let rate = if plan.rate == 44100 { "44100" } else { "48000" };
+                    cmd.args(["libvorbis", "-ar", rate, "-b:a", &bitrate])
+                }
+                "ALAC" => cmd.arg("alac"),
                 "AAC" => {
                     let rate = plan.rate.min(96000).to_string();
                     cmd.args(["aac", "-ar", &rate, "-b:a", &bitrate])
@@ -149,58 +165,54 @@ pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
         let mut cursor = 0;
         let mut written = 0;
         let mut buf = vec![0; stride * 4096];
-        plan.blocks(
-            bank,
-            w.options["raw"] == true,
-            |start, count, segment, armed| {
-                if let Some(s) = segment
-                    && current != Some(s.id)
-                {
-                    if let Some(done) = reader.take() {
-                        done.close(w)?;
-                    }
-                    reader = Some(Source::open(&w.dir.join(&s.path), channels, format)?);
-                    cursor = s.start;
-                    current = Some(s.id);
+        plan.blocks(bank, raw, |start, count, segment, armed| {
+            if let Some(s) = segment
+                && current != Some(s.id)
+            {
+                if let Some(done) = reader.take() {
+                    done.close(w)?;
                 }
-                let mut pos = start;
-                while pos < start + count {
-                    w.check()?;
-                    let skip = segment.is_some() && cursor < pos;
-                    let n = if skip {
-                        pos - cursor
-                    } else {
-                        start + count - pos
+                reader = Some(Source::open(&w.dir.join(&s.path), channels, format)?);
+                cursor = s.start;
+                current = Some(s.id);
+            }
+            let mut pos = start;
+            while pos < start + count {
+                w.check()?;
+                let skip = segment.is_some() && cursor < pos;
+                let n = if skip {
+                    pos - cursor
+                } else {
+                    start + count - pos
+                }
+                .min(4096);
+                let data = &mut buf[..n as usize * stride];
+                if segment.is_some() {
+                    reader.as_mut().unwrap().read(data, bytes)?;
+                    cursor += n;
+                    if skip {
+                        continue;
                     }
-                    .min(4096);
-                    let data = &mut buf[..n as usize * stride];
-                    if segment.is_some() {
-                        reader.as_mut().unwrap().read(data, bytes)?;
-                        cursor += n;
-                        if skip {
-                            continue;
-                        }
-                        for (i, on) in armed.iter().enumerate() {
-                            if !on {
-                                for frame in data.chunks_exact_mut(stride) {
-                                    frame[i * bytes..(i + 1) * bytes].fill(0)
-                                }
+                    for (i, on) in armed.iter().enumerate() {
+                        if !on {
+                            for frame in data.chunks_exact_mut(stride) {
+                                frame[i * bytes..(i + 1) * bytes].fill(0)
                             }
                         }
-                    } else {
-                        data.fill(0)
                     }
-                    encoder.0.stdin.as_mut().unwrap().write_all(data)?;
-                    pos += n;
-                    written += n;
-                    w.advance(
-                        (index as i64 * length + written) as u64,
-                        length as u64 * banks.len() as u64,
-                    )
+                } else {
+                    data.fill(0)
                 }
-                Ok(())
-            },
-        )?;
+                encoder.0.stdin.as_mut().unwrap().write_all(data)?;
+                pos += n;
+                written += n;
+                w.advance(
+                    (index as i64 * length + written) as u64,
+                    length as u64 * banks.len() as u64,
+                )
+            }
+            Ok(())
+        })?;
         drop(encoder.0.stdin.take());
         ensure!(encoder.0.wait()?.success(), "Cannot encode STEMS");
         if let Some(done) = reader {
@@ -210,5 +222,5 @@ pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
             fs::OpenOptions::new().write(true).open(file)?.sync_all()?
         }
     }
-    Ok(())
+    Ok(names)
 }

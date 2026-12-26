@@ -89,7 +89,7 @@ only projects that closed successfully.
 
 Get the click samples with `git lfs pull`. Then build the Rust executable and
 start the server. It contains the browser files and the clicks.
-Install FFmpeg for WAV, FLAC, Opus and AAC export.
+Install FFmpeg for every export except RPP with the original files.
 
 ```sh
 cargo build --release --bin liverex
@@ -148,11 +148,12 @@ the default template. Resume uses the settings from the selected project.
 In Projects, select an archive to change the stereo layout or export.
 Select **Export to USB** to select a drive and a folder. Select **RPP**
 for REAPER, **STEMS** for separate tracks, or **LiveRex** to copy the
-complete project. STEMS supports WAV, FLAC, Opus and AAC. FLAC cannot hold 32-bit float.
-RAW includes all stored audio. Without
+complete project. STEMS supports WAV, FLAC, ALAC, Opus, Vorbis and AAC.
+FLAC and ALAC cannot hold 32-bit float. RAW includes all stored audio. Without
 RAW, the export joins takes and inserts silence for disabled channels.
-RPP copies the original WavPack files to `media/<device>/`. Each item uses
-the local input channels and the start offset in its source file.
+By default RPP copies the original WavPack files to `media/<device>/`. Each
+item uses the local input channels and the start offset in its source file.
+With FLAC, ALAC, Opus or Vorbis it writes one file for each track to `media/`.
 Set `EXPORTS` to change the local export directory. Allow space for the
 full source files, including audio between takes. USB operations require access to the selected volume.
 
