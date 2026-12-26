@@ -7,7 +7,7 @@ can export the same project as often as you like.
 
 | Format | You get | Choose it when |
 | --- | --- | --- |
-| **RPP** | A project for [REAPER](https://www.reaper.fm) with named tracks, pictures, takes, markers, tempo and MIDI | You mix in REAPER |
+| **RPP** | A project for [REAPER](https://www.reaper.fm) with named tracks, pictures, takes, markers, MIDI and a [tempo map](metronome.md#the-tempo-goes-into-the-project) | You mix in REAPER |
 | **STEMS** | One WAV or FLAC file for each channel, and the MIDI files | You use any other program, or send the tracks to somebody |
 | **LiveRex** | A complete copy of the project (USB only) | You want a backup |
 
@@ -50,8 +50,9 @@ folder of the recorder.
 - **RAW Export** on: the whole evening, from beginning to end.
 - **RAW Export** off: only the takes, one directly after the other. Channels
   that you switched off are silent.
-- **Metronome** and **Markers** add small MIDI files with the tempo and your
-  markers.
+- **Metronome** adds `metronome.mid` with every change of the tempo and the time
+  signature. See [The tempo goes into the project](metronome.md#the-tempo-goes-into-the-project).
+- **Markers** adds `markers.mid` with your markers.
 
 All files have the same length and start together. In your music program, put
 them all at the beginning of the timeline, and they fit.

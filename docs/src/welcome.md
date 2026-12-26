@@ -44,7 +44,8 @@ A project with one track for each channel, already named: *Kick*, *Bass*,
 - Record **several USB interfaces at once** and keep them in time with each
   other.
 - Record **MIDI** from keyboards and pads together with the sound.
-- Play a **metronome** into the headphones of the band.
+- Play a **metronome** into the headphones of the band and save **every change of
+  tempo**. In REAPER, the bars then fit the music, song by song.
 - Set **noise gates** by listening to the quiet room for a few seconds.
 - Remember your **channel names, icons and stereo pairs** for the next time.
 - Compress the sound **without loss** to save space.

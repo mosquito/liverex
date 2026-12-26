@@ -9,6 +9,7 @@ At home you open a ready REAPER project, or separate WAV and FLAC files, and mix
 ![The band plays into the mixer. The mixer is connected by USB to a small computer with LiveRex. A phone controls it.](docs/src/images/setup.svg)
 
 - Records all channels of several USB interfaces at once and keeps them in time. MIDI too.
+- Saves every change of the metronome's tempo and time signature. The REAPER project gets a tempo map, the stems a MIDI file.
 - Never pauses: start it when you arrive, and it records until you go home. REC and Stop only mark the songs.
 - Runs in any browser. There is no app to install.
 - Runs on Linux, Windows and macOS: a mini PC, an old laptop, a Raspberry Pi.

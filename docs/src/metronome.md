@@ -1,8 +1,11 @@
 # Use the metronome
 
-LiveRex can play a click for the band. The tempo is saved with the project, so
-the bars in REAPER match your music. **The click itself is not mixed into your
-tracks**, unless a microphone hears it.
+The metronome does two things. It plays a click for the band, and it **writes the
+tempo of the whole evening into your project**.
+
+At home, the grid of your music program then fits what you played. You can cut on
+the bar, copy a chorus, add drums or correct MIDI notes, and everything falls into
+place.
 
 You do not need the metronome. Recording works without it.
 
@@ -16,6 +19,37 @@ Use the box on the right of the screen.
 
 If the button says **Visual only**, LiveRex found no audio output. You see the
 beat but hear nothing.
+
+## The tempo goes into the project
+
+Every song has its own tempo, and some change it in the middle. LiveRex remembers
+**each change** of the tempo and the time signature, and the exact place in the
+recording where you made it.
+
+```text
+Song      [---- Song 1 ----]   [--------- Song 2 ---------]   [- Song 3 -]
+Tempo     120                  92               98            140
+Beats     4/4                  6/8                            4/4
+```
+
+When you [export](export.md), all these changes go along:
+
+- **REAPER**: the project has a tempo map. The bars and beats on the timeline
+  change where you changed them.
+- **STEMS**: switch on **Metronome**, and you get `metronome.mid`. It has every
+  change of the tempo and the time signature. Import it together with the tracks,
+  and let your music program use its tempo. If you export only the takes, the
+  tempo moves along with them.
+
+For the best result, set the tempo before each song and press **Start** on the
+first beat. A new bar begins there.
+
+> [!NOTE]
+> LiveRex saves the tempo that you **set**. It does not listen to the band and
+> guess. If you play without the click, the grid fits only as well as you kept the
+> tempo.
+
+**The click itself is not mixed into your tracks**, unless a microphone hears it.
 
 ## Settings
 
