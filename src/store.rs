@@ -181,7 +181,11 @@ pub(crate) fn claim_path(dir: &Path, path: &str) -> PathBuf {
 }
 
 /// Makes the names in a directory durable, where the filesystem can do that.
+/// Windows does not open a directory as a file. NTFS keeps names in its journal.
 fn sync_dir(dir: &Path) -> Result<()> {
+    if cfg!(windows) {
+        return Ok(());
+    }
     use std::io::ErrorKind::{InvalidInput, Unsupported};
     match File::open(dir)?.sync_all() {
         Err(e) if !matches!(e.kind(), InvalidInput | Unsupported) => Err(e.into()),
@@ -539,7 +543,11 @@ fn work(mut db: Connection, rx: Receiver<Job>, state: &State) -> Result<()> {
 
 /// Makes a new media file findable, with or without the database.
 fn register(dir: &Path, path: &str) -> Result<()> {
-    File::open(claim_path(dir, path))?.sync_all()?;
+    // Windows syncs only what is open for writing.
+    File::options()
+        .write(true)
+        .open(claim_path(dir, path))?
+        .sync_all()?;
     let folder = dir.join(path);
     for dir in folder.ancestors().skip(1).take(3) {
         sync_dir(dir)?;
