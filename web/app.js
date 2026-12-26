@@ -1037,6 +1037,36 @@ function drawProgress({ progress, eta }) {
   const text = Math.floor(progress) + '% · ' + label;
   if ($('jobEta').textContent !== text) $('jobEta').textContent = text;
 }
+// The list stays as it is until something changes, so a button can be held.
+let shownExports = null;
+function drawExports() {
+  const list = state.exports ?? [];
+  const box = $('exportList');
+  box.hidden = !!selectedProject || !list.length;
+  const key = JSON.stringify(list);
+  if (key === shownExports) return;
+  shownExports = key;
+  const names = { WV: 'WavPack', OPUS: 'Opus', OGG: 'Vorbis' };
+  box.innerHTML = `<h3>Local exports · ${list.length}</h3>`;
+  for (const item of list) {
+    const row = document.createElement('div');
+    const title = projectLabel(item.id);
+    const kind = item.format + (item.media ? ' / ' + (names[item.media] ?? item.media) : '');
+    row.innerHTML = `<span><strong>${escapeText(title)}</strong><small>${escapeText(kind)} · ${sizeLabel(item.size)} · Exported ${escapeText(projectLabel(item.timestamp))}</small></span>
+      <a download>Download</a><button class="hold">Hold to delete</button>`;
+    const link = row.querySelector('a');
+    link.href = '/exports/' + encodeURIComponent(item.name) + '.tar';
+    link.setAttribute('aria-label', 'Download ' + kind + ' of ' + title);
+    const remove = row.querySelector('button');
+    remove.setAttribute('aria-label', 'Hold to delete ' + kind + ' of ' + title);
+    bindHold(
+      remove,
+      () => item.name,
+      (name) => rpc('export.delete', { name }),
+    );
+    box.append(row);
+  }
+}
 function drawProjects() {
   const { projectId, archive, recording, job } = state;
   const project = archive.find((p) => p.id === selectedProject);
@@ -1047,6 +1077,7 @@ function drawProjects() {
   $('projectsTitle').hidden = $('deviceFilter').hidden = !!project;
   $('backList').hidden = !project;
   $('projectList').hidden = !!project;
+  drawExports();
   $('projectDetail').hidden = !project;
   document.querySelector('.overview').hidden = !!project;
   $('captureState').textContent = !projectId

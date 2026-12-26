@@ -1,5 +1,6 @@
 mod archive;
 mod control;
+mod download;
 mod export;
 mod platform;
 use anyhow::{Context, Result, bail, ensure};
@@ -39,6 +40,7 @@ struct Server {
     password: Option<String>,
     origin: Option<String>,
     events: Events,
+    exports: PathBuf,
     control: Mutex<control::Recorder>,
 }
 fn now() -> i64 {
@@ -291,11 +293,13 @@ pub async fn run() -> Result<()> {
         password,
         origin,
         events,
+        exports: control.exports().to_owned(),
         control: Mutex::new(control),
     });
     let app = Router::new()
         .route("/session", get(session).post(login))
         .route("/ws", get(upgrade))
+        .route("/exports/{file}", get(download::send))
         .fallback(get(files))
         .layer(DefaultBodyLimit::max(1024))
         .layer(axum::middleware::map_response(
@@ -341,14 +345,29 @@ pub async fn run() -> Result<()> {
             eprintln!("{}", json!({"event":"tcp.accept","peer":peer}));
         }
     });
-    axum::serve(
+    let serve = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown())
-    .await?;
+    .with_graceful_shutdown(shutdown());
+    // A download that takes an hour must not keep the recording from closing.
+    let late = async {
+        shutdown().await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    };
+    tokio::select! {
+        done = serve => done?,
+        () = late => (),
+    }
     server.control.lock().unwrap().shutdown();
     Ok(())
+}
+/// For threads that work for a long time. They would inherit the priority of the
+/// recorder and compete with it. On Linux this counts for one thread and the
+/// processes it starts.
+fn give_way() {
+    #[cfg(target_os = "linux")]
+    let _ = rustix::process::setpriority_process(None, 19);
 }
 fn command(bin: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(bin);

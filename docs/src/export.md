@@ -41,6 +41,20 @@ folder of the recorder.
 
 ![Export as REAPER project](images/export-rpp.png)
 
+Finished exports stand under the list of projects, the newest first.
+
+![The list of local exports](images/exports.png)
+
+- **Download** saves an **RPP** or **STEMS** export on the device where the page
+  is open, as one `.tar` file. macOS and Linux open it with a double click, and
+  so does Windows 11. On older Windows use [7-Zip](https://www.7-zip.org). The
+  recorder packs the file while it sends it, so it needs no extra space.
+- **Hold to delete** removes the export and frees its space. The recording stays,
+  so you can export it again.
+
+You can download while a recording runs. Over Wi-Fi a long evening takes a while,
+so a small format such as Opus helps.
+
 ## Audio format
 
 | Format | Sound | Size of one hour, 18 channels | For |

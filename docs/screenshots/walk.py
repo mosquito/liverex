@@ -2,6 +2,7 @@
 
 import os
 import signal
+import tarfile
 import time
 from pathlib import Path
 
@@ -214,6 +215,26 @@ def walk(url, out, only):
         shot("export-stems")
         page.select_option("#codec", "Opus")
         shot("export-opus")
+        page.click("#sendJob")
+        page.wait_for_selector("#exportList > div:nth-of-type(1)", state="attached", timeout=30000)
+        page.click("#exportProject")
+        page.click("#formatsOut button[value=RPP]")
+        page.click("#sendJob")
+        page.wait_for_selector("#exportList > div:nth-of-type(2)", state="attached", timeout=30000)
+        page.click("#backList")
+        page.locator("#exportList").scroll_into_view_if_needed()
+        shot("exports")
+        with page.expect_download() as download:
+            page.click("#exportList > div:has-text('RPP') a")
+        with tarfile.open(download.value.path()) as archive:
+            assert any(name.endswith("/session.rpp") for name in archive.getnames())
+        # The next pictures show the page without exports.
+        for left in (1, 0):
+            hold("#exportList button")
+            page.wait_for_function("n => document.querySelectorAll('#exportList > div').length === n", arg=left)
+        items.nth(1).click()
+        page.click("#exportProject")
+        page.click("#formatsOut button[value=STEMS]")
         page.select_option("#codec", "WAV")
         close()
         page.click("#exportUsb")

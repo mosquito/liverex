@@ -59,9 +59,23 @@ function session(req, res) {
   });
 }
 
+// Archives of the demo exports by name.
+export const archives = new Map();
 export const server = createServer((req, res) => {
   if (req.url === '/session') return session(req, res);
   res.setHeader('Cache-Control', 'no-store');
+  const file = req.url.match(/^\/exports\/([\w-]+\.tar)$/)?.[1];
+  if (file) {
+    if (!signedIn(req)) return res.writeHead(401).end();
+    const archive = archives.get(file);
+    if (!archive) return res.writeHead(404).end();
+    res.writeHead(200, {
+      'Content-Type': 'application/x-tar',
+      'Content-Length': archive.length,
+      'Content-Disposition': `attachment; filename="${file}"`,
+    });
+    return res.end(archive);
+  }
   const name = files.get(req.url.split('?')[0]);
   if (!name) return res.writeHead(404).end();
   res.setHeader(

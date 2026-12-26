@@ -1194,6 +1194,45 @@ progress {
   width: 18px;
   flex: none;
 }
+#exportList > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 6px;
+  border-top: 1px solid var(--line);
+}
+#exportList span {
+  flex: 1 1 220px;
+}
+#exportList small {
+  display: block;
+  font-size: 13px;
+  letter-spacing: 0;
+  font-weight: 400;
+  color: #aab1be;
+  margin-top: 5px;
+}
+#exportList a,
+#exportList button {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid #343943;
+  border-radius: 10px;
+  background: #22262e;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  touch-action: manipulation;
+}
 #projectDetail {
   padding: 20px 0;
 }
@@ -1978,4 +2017,13 @@ body:not(.editing) #templateBar,
 }
 #templateBar button {
   min-width: max-content;
+}
+@media (max-width: 560px) {
+  #exportList span {
+    flex-basis: 100%;
+  }
+  #exportList a,
+  #exportList button {
+    flex: 1;
+  }
 }

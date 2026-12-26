@@ -228,7 +228,7 @@ impl Recorder {
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
             "midiPorts": [], "journal": [],
             "stopLocked": false, "fault": "", "projectId": null, "offline": [],
-            "periods": [], "takes": [], "markers": [], "resumes": [], "used": 0, "ms": 0, "dropouts": 0,
+            "periods": [], "takes": [], "markers": [], "resumes": [], "exports": [], "used": 0, "ms": 0, "dropouts": 0,
             "beatOrigin": 0, "bpm": 120, "click": false, "drives": [],
             "recording": {"midi": [], "inputs": [], "bits": 18, "count": 0},
             "clock": {"zone": iana_time_zone::get_timezone().unwrap_or("UTC".into()), "ntp": null}
@@ -275,6 +275,8 @@ impl Recorder {
                 eprintln!("{id} {e}")
             }
         }
+        download::sweep(&r.exports);
+        r.list_exports();
         r.storage()?;
         Ok(r)
     }
@@ -502,6 +504,12 @@ impl Recorder {
         let rate = num(&self.s["recording"]["rate"]).max(1);
         (f * 1000 + rate / 2) / rate
     }
+    pub fn exports(&self) -> &Path {
+        &self.exports
+    }
+    fn list_exports(&mut self) {
+        self.s["exports"] = json!(download::list(&self.exports));
+    }
     pub fn capturing(&self) -> bool {
         self.cap.is_some()
     }
@@ -528,6 +536,7 @@ impl Recorder {
             }
             if job.finished() {
                 self.job.take().unwrap().finish(&mut self.s["job"]);
+                self.list_exports();
                 changed = true
             }
         }
@@ -844,7 +853,10 @@ impl Recorder {
     }
     fn handle(&mut self, peer: SocketAddr, method: &str, p: &V) -> Result<()> {
         match method {
-            "state.get" => return self.storage(),
+            "state.get" => {
+                self.list_exports();
+                return self.storage();
+            }
             "metro.preview" => {
                 if self.s["click"] == true {
                     let tempo = settings::tempo(&self.s, &self.outputs, "metro.set", p)?;
@@ -876,6 +888,11 @@ impl Recorder {
             "clock.set" => return platform::set_time(string(&p["local"])?),
             "usb.list" | "usb.mkdir" | "usb.mount" | "usb.eject" => {
                 return platform::usb(&mut self.s, method, p, &self.root, &self.exports);
+            }
+            "export.delete" => {
+                let deleted = download::delete(&self.exports, string(&p["name"])?);
+                self.list_exports();
+                return deleted;
             }
             "export.cancel" => {
                 ensure!(

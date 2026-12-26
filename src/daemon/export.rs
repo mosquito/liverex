@@ -279,7 +279,8 @@ pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V
     let mut info = options.clone();
     info.as_object_mut().unwrap().extend(json!({"start":now(),"status":"Running","progress":0,"id":id,"duration":duration,"size":bytes/1e9,"target":p["target"],"drive":p["drive"],"folder":p["folder"]}).as_object().unwrap().clone());
     let staging = tempfile::Builder::new()
-        .prefix(&format!("{id}-{format}-"))
+        // The dot goes when the export is complete.
+        .prefix(&format!(".{id}-{format}-"))
         .tempdir_in(dest)?;
     let work = Work {
         dir: root.join(id),
@@ -291,12 +292,14 @@ pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V
     };
     let started = Instant::now();
     let worker = std::thread::spawn(move || {
-        // It would inherit the priority of the recorder and compete with it. On
-        // Linux this counts for one thread and the processes it starts.
-        #[cfg(target_os = "linux")]
-        rustix::process::setpriority_process(None, 19)?;
+        give_way();
         work.run()?;
-        Ok(staging.keep())
+        let hidden = staging.path().to_owned();
+        let name = hidden.file_name().unwrap().to_string_lossy();
+        let done = hidden.with_file_name(name.trim_start_matches('.'));
+        fs::rename(&hidden, &done)?;
+        let _ = staging.keep();
+        Ok(done)
     });
     Ok((
         Job {

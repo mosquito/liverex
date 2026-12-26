@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { deviceFolder, exportPlan, usbFiles } from './projects.mjs';
@@ -105,6 +105,9 @@ test('require a signed cookie and matching origin on ' + (live ? 'Rust' : 'demo'
   skip: live && !process.env.LIVEREX_TEST_INPUT && !process.env.LIVEREX_BIN,
 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'liverex-login-'));
+  const name = '2026-01-02_10-20-30-STEMS-abc123';
+  mkdirSync(join(root, 'exports', name), { recursive: true });
+  writeFileSync(join(root, 'exports', name, 'a.wav'), 'sound');
   const child = spawn(live ? process.env.LIVEREX_BIN ?? '../target/release/liverex' : process.execPath,
     live ? ['serve'] : ['mock.mjs'], {
     env: {
@@ -114,6 +117,7 @@ test('require a signed cookie and matching origin on ' + (live ? 'Rust' : 'demo'
       LIVEREX_PASSWORD: 'test',
       MOCK_RECORDINGS: root,
       RECORDINGS: root,
+      EXPORTS: join(root, 'exports'),
       MOCK_NTP: '0',
     },
   });
@@ -137,6 +141,10 @@ test('require a signed cookie and matching origin on ' + (live ? 'Rust' : 'demo'
   assert.equal((await fetch(origin + '/session', { headers: options.headers })).status, 204);
   const forged = options.headers.Cookie.replace(/=./, '=9');
   assert.equal((await fetch(origin + '/session', { headers: { Cookie: forged } })).status, 401);
+  const link = `${origin}/exports/${name}.tar`;
+  assert.equal((await fetch(link)).status, 401);
+  assert.equal((await fetch(link, { headers: options.headers })).status, live ? 200 : 404);
+  assert.equal((await fetch(`${origin}/exports/..%2f${name}.tar`, { headers: options.headers })).status, 404);
   const socket = new WebSocket(url, options);
   t.after(() => socket.terminate());
   await once(socket, 'open');
@@ -145,6 +153,49 @@ test('require a signed cookie and matching origin on ' + (live ? 'Rust' : 'demo'
 });
 
 }
+
+test('the demo keeps, sends and deletes a local export', { timeout: 15000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'liverex-'));
+  const child = spawn(process.execPath, ['mock.mjs'], {
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', LIVEREX_PASSWORD: '', MOCK_RECORDINGS: root },
+  });
+  t.after(async () => {
+    if (child.kill()) await once(child, 'exit');
+    rmSync(root, { recursive: true, force: true });
+  });
+  const origin = String((await once(child.stdout, 'data'))[0]).trim();
+  const socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws', { origin });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  const states = [];
+  socket.on('message', (data, binary) => {
+    if (binary) return;
+    const message = JSON.parse(data);
+    states.push(message.result ?? message.params ?? message.error);
+  });
+  const until = async (check) => {
+    while (!states.some(check)) await new Promise((resolve) => setTimeout(resolve, 20));
+    return states.find(check);
+  };
+  const send = (id, method, params) =>
+    socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+  send(1, 'state.get');
+  const { id } = (await until((s) => s.archive)).archive.find((p) => !p.incomplete);
+  send(2, 'export.start', { id, format: 'RPP', media: 'FLAC', target: 'disk' });
+  const [item] = (await until((s) => s.exports?.length)).exports;
+  assert.equal(item.id, id);
+  assert.equal(item.media, 'FLAC');
+  const response = await fetch(`${origin}/exports/${item.name}.tar`);
+  assert.equal(response.status, 200);
+  const list = execFileSync('tar', ['-tf', '-'], { input: Buffer.from(await response.arrayBuffer()) });
+  assert.match(String(list), new RegExp(`^${item.name}/session.rpp\n${item.name}/media/Input 01.flac\n`));
+  states.length = 0;
+  send(3, 'export.delete', { name: item.name });
+  assert.deepEqual((await until((s) => s.exports)).exports, []);
+  assert.equal((await fetch(`${origin}/exports/${item.name}.tar`)).status, 404);
+  send(4, 'export.delete', { name: item.name });
+  assert.equal((await until((s) => s.code)).code, -32602);
+});
 
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'liverex-'));
@@ -819,6 +870,31 @@ test(
         }
       }
     }
+    // The download has the files of the export, and the removal leaves the recording.
+    const { exports } = (await request(c, 'state.get')).result;
+    assert.deepEqual(exports.map((e) => e.format).sort(), ['RPP', 'STEMS']);
+    for (const { name } of exports) {
+      const link = `${origin}/exports/${name}.tar`;
+      const response = await fetch(link);
+      assert.equal(response.status, 200);
+      const data = Buffer.from(await response.arrayBuffer());
+      assert.equal(data.length, Number(response.headers.get('content-length')));
+      const out = mkdtempSync(join(tmpdir(), 'liverex-tar-'));
+      execFileSync('tar', ['-xf', '-', '-C', out], { input: data });
+      const folder = (await request(c, 'state.get')).result.job.path.replace(/[^/\\]+$/, name);
+      const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+      assert.ok(files.length);
+      for (const f of files) {
+        const path = join(f.parentPath, f.name);
+        assert.ok(readFileSync(path).equals(readFileSync(join(out, name, path.slice(folder.length)))), path);
+      }
+      rmSync(out, { recursive: true });
+      assert.ok((await request(c, 'export.delete', { name })).result);
+      assert.equal((await fetch(link)).status, 404);
+    }
+    assert.deepEqual((await request(c, 'state.get')).result.exports, []);
+    assert.ok((await request(c, 'export.delete', { name: '../' + project.id })).error);
+    assert.ok(readdirSync(join(root, project.id)).includes('project.sqlite3'));
     // Project names have one-second resolution.
     await new Promise((resolve) => setTimeout(resolve, 1000));
     if (secondary.length) {
@@ -1051,7 +1127,6 @@ test('map markers at take boundaries and retain the prior tempo', () => {
 });
 
 import { writeRpp } from './rpp.mjs';
-import { readFileSync } from 'node:fs';
 test('reference full source positions for disarmed stereo sides', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'rpp-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -1135,7 +1210,6 @@ test('select local mono and stereo channels in each WavPack file', (t) => {
 });
 
 import { directory, browse, inUse } from './usb.mjs';
-import { symlinkSync } from 'node:fs';
 test('limit USB folder selection to the selected volume', (t) => {
   const path = mkdtempSync(join(tmpdir(), 'usb-'));
   t.after(() => rmSync(path, { recursive: true, force: true }));
@@ -1188,7 +1262,6 @@ test('allow only valid local times when network time is off', async () => {
 
 import { validMediaPath, archiveShare } from './share.mjs';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 test('use safe device folders and accept old recording paths', () => {
   const used = new Set();
   assert.equal(deviceFolder('X18/XR18', used), 'X18-XR18');
