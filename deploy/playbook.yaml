@@ -88,6 +88,16 @@
         regexp: ^127\.0\.1\.1\s
         line: "127.0.1.1\t{{ recorder_hostname }}"
 
+    # Printing to a serial console can stop a processor for 20 ms, and USB audio
+    # is lost meanwhile. The log still gets every message.
+    - name: Show only kernel errors on the console
+      ansible.builtin.copy:
+        content: |
+          kernel.printk = 4 4 1 7
+        dest: /etc/sysctl.d/90-liverex.conf
+        mode: "0644"
+      notify: Apply the kernel settings
+
     # LiveRex
 
     - name: Create the user
@@ -302,6 +312,9 @@
       until: page is success
 
   handlers:
+    - name: Apply the kernel settings
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/90-liverex.conf
+      changed_when: true
     - name: Reload udev
       ansible.builtin.shell: udevadm control --reload && udevadm trigger --action=add --subsystem-match=usb && udevadm settle
       changed_when: true
