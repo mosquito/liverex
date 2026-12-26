@@ -28,6 +28,23 @@ pub fn list() -> Result<()> {
 }
 
 const KEYS: [&str; 3] = ["accent", "beat", "sub"];
+/// The recorded clicks, in the order of `KEYS`.
+const CLICKS: [&[u8]; 3] = [
+    include_bytes!("../samples/accent.wav"),
+    include_bytes!("../samples/beat.wav"),
+    include_bytes!("../samples/sub.wav"),
+];
+// A checkout without Git LFS has text pointers in place of the sound.
+const _: () = {
+    let mut i = 0;
+    while i < CLICKS.len() {
+        assert!(
+            matches!(CLICKS[i], [b'R', b'I', b'F', b'F', ..]),
+            "samples/*.wav are not audio: run `git lfs pull`"
+        );
+        i += 1;
+    }
+};
 
 #[derive(Default)]
 pub struct Samples {
@@ -124,11 +141,9 @@ impl Samples {
 
     fn load(&mut self, rate: u32) -> Result<Arc<Vec<Vec<f32>>>> {
         if self.rate != rate {
-            let dir = std::env::var("LIVEREX_SAMPLES").unwrap_or_else(|_| "samples".into());
             let mut clips = Vec::new();
-            for key in KEYS {
-                let mut wav =
-                    hound::WavReader::open(std::path::Path::new(&dir).join(format!("{key}.wav")))?;
+            for click in CLICKS {
+                let mut wav = hound::WavReader::new(click)?;
                 let spec = wav.spec();
                 ensure!(
                     spec.channels == 1
@@ -344,6 +359,24 @@ fn tempo_change_keeps_the_next_click_and_accent() {
 fn quarter_note_tempo_matches_the_export_clock() {
     assert_eq!(step_frames(48000, 120., 4, 1), 24000.);
     assert_eq!(step_frames(48000, 120., 16, 2), 3000.);
+}
+
+#[test]
+fn the_built_in_clicks_decode_at_every_rate() -> Result<()> {
+    let mut samples = Samples::default();
+    for rate in [44100, 48000, 96000] {
+        let clips = samples.load(rate)?;
+        assert_eq!(clips.len(), KEYS.len());
+        for (key, clip) in KEYS.iter().zip(clips.iter()) {
+            let peak = clip.iter().fold(0f32, |m, s| m.max(s.abs()));
+            assert!(peak > 0.05, "{key} is silent at {rate}: {peak}");
+            assert_eq!(clip.len(), (14440. * rate as f64 / 48000.).round() as usize);
+        }
+        // Three different sounds, and the second load comes from the cache.
+        assert!(clips[0] != clips[1] && clips[1] != clips[2] && clips[0] != clips[2]);
+        assert!(Arc::ptr_eq(&clips, &samples.load(rate)?));
+    }
+    Ok(())
 }
 
 #[test]

@@ -63,7 +63,8 @@ only projects that closed successfully.
 
 ## Browser control
 
-Build the Rust executable and start the server. It contains the browser files.
+Get the click samples with `git lfs pull`. Then build the Rust executable and
+start the server. It contains the browser files and the clicks.
 Install FFmpeg for WAV and FLAC export.
 
 ```sh
@@ -180,18 +181,18 @@ Zero means silence. Values 1 through 255 map to −100 through 0 dBFS.
 
 ## Click samples
 
-Use these file names for the recorded clicks.
+The executable contains the recorded clicks. It does not read them from disk.
 
-| Click | Source | Playback file |
+| Click | Source | Built-in file |
 | --- | --- | --- |
 | Accent | `click-main.flac` | `accent.wav` |
 | Beat | `click-sub.flac` | `beat.wav` |
 | Subdivision | `click-div.flac` | `sub.wav` |
 
-Use Git LFS to get the files in `samples/`. Set `LIVEREX_SAMPLES` to use
-another directory. Use mono PCM16 WAV files of up to five seconds each.
+Use Git LFS to get the files in `samples/` before the build. Without them
+the build stops. Use mono PCM16 WAV files of up to five seconds each.
 The recorder converts the clicks to the output sample rate in memory.
-The input clock controls the tempo. Without the files, Start shows only
+The input clock controls the tempo. Without an audio output, Start shows only
 the visual beat. Select one channel or a stereo pair. Check the output
 route and level before you start the click.
 
@@ -233,7 +234,8 @@ The server does not install or enable the SMB service.
 
 ## Headless operation
 
-On Linux, install the executable as `/opt/liverex/liverex`. Give the
+On Linux, install the executable as `/opt/liverex/liverex`. It needs no
+other files. Give the
 `liverex` account access to the audio devices. The service uses
 `/var/lib/liverex` for data. It starts another copy of the same executable
 for capture. Use Finish before you stop the service. On macOS and Windows,

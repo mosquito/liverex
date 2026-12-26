@@ -304,11 +304,7 @@ impl Recorder {
         if outputs.is_empty() {
             destinations["Visual"] = 2.into()
         }
-        let samples = PathBuf::from(env::var("LIVEREX_SAMPLES").unwrap_or("samples".into()));
-        let play = !outputs.is_empty()
-            && ["accent.wav", "beat.wav", "sub.wav"]
-                .iter()
-                .all(|n| samples.join(n).is_file());
+        let play = !outputs.is_empty();
         self.outputs = outputs;
         self.s["outputs"] = destinations;
         self.s["canPlay"] = play.into();
@@ -695,11 +691,7 @@ impl Recorder {
         cmd.env("LIVEREX_METRO", tempo.to_string())
             .env("LIVEREX_INPUTS", extra.to_string())
             .env("LIVEREX_INACTIVE", inactive.to_string())
-            .env("LIVEREX_MIDI", midi.to_string())
-            .env(
-                "LIVEREX_SAMPLES",
-                env::var("LIVEREX_SAMPLES").unwrap_or("samples".into()),
-            );
+            .env("LIVEREX_MIDI", midi.to_string());
         let (mut cap, id) = Capture::start(cmd, self.bus.clone())?;
         let p = archive::read(&self.root, &id, &self.inputs)?;
         cap.base = (p["size"].as_f64().unwrap_or_default(), num(&p["duration"]));
