@@ -26,8 +26,9 @@ cd liverex-macos-amd64
 > instead, macOS refuses to open it. Then run `xattr -d com.apple.quarantine
 > liverex` in the unpacked folder.
 
-If you want WAV, FLAC, Opus or AAC files later, install [Homebrew](https://brew.sh) and run
-`brew install ffmpeg`.
+If you want WAV, FLAC, ALAC, Opus or AAC files later, install
+[Homebrew](https://brew.sh) and run `brew install ffmpeg`. This FFmpeg cannot
+write Vorbis: take Opus instead.
 
 ## 2. Allow the microphone
 

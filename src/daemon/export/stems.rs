@@ -31,6 +31,22 @@ fn ffmpeg() -> Command {
     cmd
 }
 
+/// Homebrew, for one, builds FFmpeg without Vorbis.
+pub(super) fn can_write(codec: &str) -> Result<bool> {
+    let encoder = match codec {
+        "Opus" => "libopus",
+        "Vorbis" => "libvorbis",
+        // The others are part of every FFmpeg.
+        _ => return Ok(true),
+    };
+    let mut cmd = command("ffmpeg");
+    cmd.args(["-hide_banner", "-v", "error", "-h"]);
+    let answer = cmd.arg(format!("encoder={encoder}")).output();
+    let answer = answer.context("Cannot start FFmpeg")?;
+    // It reports success for an unknown encoder too.
+    Ok(answer.stdout.starts_with(b"Encoder "))
+}
+
 /// One recorded file, read from its start.
 enum Source {
     /// Decodes on several cores.
@@ -107,6 +123,10 @@ pub(super) fn write(
     let banks = array(&w.project["banks"]);
     let length = plan.spans.iter().map(|(a, b)| b - a).sum::<i64>();
     ensure!(length > 0, "Empty selection");
+    ensure!(
+        can_write(codec)?,
+        "FFmpeg on this computer cannot write {codec}. Choose another format."
+    );
     fs::create_dir_all(w.out.join(folder))?;
     let mut names = HashMap::new();
     for (index, bank) in banks.iter().enumerate() {

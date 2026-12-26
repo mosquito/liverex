@@ -768,6 +768,9 @@ mod tests {
             let devices = [json!({"id":"main","name":"Desk","rate":rate,"count":9})];
             let project = archive::read(dir.parent().unwrap(), id, &devices)?;
             for (codec, ext) in [("Opus", "opus"), ("Vorbis", "ogg"), ("AAC", "m4a")] {
+                if !stems::can_write(codec)? {
+                    continue;
+                }
                 let out = tempfile::tempdir()?;
                 Work {
                     dir: dir.clone(),
@@ -867,7 +870,14 @@ mod tests {
             let options =
                 json!({"id":id,"format":"RPP","target":"disk","media":media,"bitrate":128});
             let (job, _) = start(&root, out.path(), &mut project, &options)?;
-            let path = job.worker.join().unwrap()?;
+            let done = job.worker.join().unwrap();
+            if !stems::can_write(media)? {
+                let message = done.unwrap_err().to_string();
+                assert!(message.contains("cannot write"), "{message}");
+                assert_eq!(fs::read_dir(out.path())?.count(), 0);
+                continue;
+            }
+            let path = done?;
             let rpp = fs::read_to_string(path.join("session.rpp"))?;
             assert_eq!(fs::read_dir(path.join("media"))?.count(), 8);
             // Seven mono tracks, and a pair with both sides, the left, the right.
