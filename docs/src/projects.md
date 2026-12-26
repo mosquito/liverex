@@ -30,6 +30,10 @@ under **Export layout**.
 sound, takes and markers stay as they are. Connect the same interfaces first.
 After you resume, press **REC** to start the next take.
 
+LiveRex sets a marker where the recording goes on. It is called **Resumed** and
+shows the date and time, on the page and in the export. It does not change the
+numbers of your own markers.
+
 For a new evening, a new project is usually easier to find later.
 
 ## Free some space

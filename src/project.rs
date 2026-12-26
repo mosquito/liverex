@@ -1,7 +1,7 @@
 use crate::audio::{Format, Segment};
 use crate::store::{self, MidiRow, Store};
 use anyhow::{Result, ensure};
-use chrono::Local;
+use chrono::{DateTime, Local};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::fs;
 use std::io::ErrorKind;
@@ -60,7 +60,11 @@ pub fn settings(path: &Path) -> Result<Settings> {
 }
 
 pub(crate) fn stamp() -> String {
-    Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()
+    stamp_at(Local::now())
+}
+
+pub(crate) fn stamp_at(time: DateTime<Local>) -> String {
+    time.format("%Y-%m-%d_%H-%M-%S").to_string()
 }
 
 pub fn folder_name(name: &str) -> String {
@@ -234,6 +238,10 @@ impl Project {
         tx.commit()?;
         let (store, owner) = store::start(db, &path, start)?;
         let (id, segment) = store.open(name, &config.device, config.format, start)?;
+        if status == "finished" {
+            // Its time is that of the segment, which follows the clock.
+            store.event(Some(id), start, "marker.add", r#"{"resume":true}"#)?;
+        }
         store.check()?;
         Ok(Self {
             store,
@@ -455,7 +463,8 @@ mod tests {
             [
                 (1, "marker.add".into()),
                 (1, "channel.set".into()),
-                (1, "marker.add".into())
+                (1, "marker.add".into()),
+                (7, "marker.add".into())
             ]
         );
         assert_eq!(db.query_row("SELECT group_concat(port) FROM midi WHERE frame=1 AND segment=1 AND message=x'b00000'",[],|r|r.get::<_,String>(0))?,"A,B");

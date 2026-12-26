@@ -57,6 +57,11 @@ pub fn gap(kind: &str, data: &V) -> Option<V> {
     }
 }
 
+/// Whether a marker says that the project was resumed there.
+pub fn resume(data: &V) -> bool {
+    data["resume"] == true
+}
+
 /// Leaves the reason with the project, for whoever recovers it later.
 pub fn blame(root: &Path, id: &str, reason: &str) -> Result<()> {
     let path = root.join(id).join("project.sqlite3");
@@ -118,20 +123,21 @@ pub fn read(root: &Path, id: &str, devices: &[V]) -> Result<V> {
             Ok(json!({"start":ms(r.get(0)?),"end":r.get::<_,Option<i64>>(1)?.map(ms)}))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut p = json!({"id":id,"device":device,"rate":rate,"currentBits":bits,"bits":bits,"duration":ms(frames),"size":size as f64/1e9,"maxFile":max,"periods":periods,"takes":takes,"reason":error,"incomplete":status!="finished","secondary":[],"inactive":[],"midi":[],"exportOptions":{},"channels":[],"markers":[],"gaps":[]});
+    let mut p = json!({"id":id,"device":device,"rate":rate,"currentBits":bits,"bits":bits,"duration":ms(frames),"size":size as f64/1e9,"maxFile":max,"periods":periods,"takes":takes,"reason":error,"incomplete":status!="finished","secondary":[],"inactive":[],"midi":[],"exportOptions":{},"channels":[],"markers":[],"resumes":[],"gaps":[]});
     let mut rotations = 0;
     if db.table_exists(None, "events")? {
         for row in db
-            .prepare("SELECT kind,frame,data FROM events ORDER BY id")?
+            .prepare("SELECT kind,frame,data,segment FROM events ORDER BY id")?
             .query_map([], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, i64>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
                 ))
             })?
         {
-            let (kind, frame, data) = row?;
+            let (kind, frame, data, segment) = row?;
             if matches!(kind.as_str(), "gap" | "marker.add")
                 && let Some(gap) = gap(&kind, &serde_json::from_str(&data)?)
             {
@@ -143,6 +149,18 @@ pub fn read(root: &Path, id: &str, devices: &[V]) -> Result<V> {
                 continue;
             }
             let key = match kind.as_str() {
+                "marker.add" if resume(&serde_json::from_str(&data)?) => {
+                    let (path, timestamp): (String, String) = db.query_row(
+                        "SELECT path,started FROM segments WHERE id=?1",
+                        [segment],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )?;
+                    p["resumes"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({"at":ms(frame),"path":path,"timestamp":timestamp}));
+                    continue;
+                }
                 "marker.add" => {
                     p["markers"].as_array_mut().unwrap().push(ms(frame).into());
                     continue;

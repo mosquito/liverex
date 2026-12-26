@@ -87,6 +87,10 @@ nmcli connection modify Hotspot connection.autoconnect yes
 Try this at home first. A Raspberry Pi has no clock that runs without
 power, so without internet its time can be wrong. Check the date in **Settings**.
 
+You can correct the time while you record. The sound does not change. LiveRex
+only corrects when this recording started, or when you resumed it. The name of
+the project folder stays the same.
+
 ## See what it does
 
 ```sh

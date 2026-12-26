@@ -303,17 +303,18 @@ impl Plan {
         let mut rotations = vec![];
         if db.table_exists(None, "events")? {
             for item in db
-                .prepare("SELECT frame,kind,data,segment FROM events ORDER BY frame,id")?
+                .prepare("SELECT frame,kind,data,segment,(SELECT started FROM segments WHERE id=segment) FROM events ORDER BY frame,id")?
                 .query_map([], |r| {
                     Ok((
                         r.get(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, Option<i64>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
                     ))
                 })?
             {
-                let (frame, kind, data, segment) = item?;
+                let (frame, kind, data, segment, started) = item?;
                 if kind == "precision" {
                     rotations.push(segment.context("Missing segment")?)
                 }
@@ -328,6 +329,9 @@ impl Plan {
                     }
                     kind = "gap".into();
                     data = gap;
+                } else if kind == "marker.add" && archive::resume(&data) {
+                    kind = "resume".into();
+                    data = started.into();
                 }
                 events.push(Event { frame, kind, data })
             }
@@ -397,6 +401,21 @@ impl Plan {
     }
     fn gaps(&self) -> impl Iterator<Item = &Event> {
         self.events.iter().filter(|e| e.kind == "gap")
+    }
+
+    /// Markers of the recorder itself: dropouts, and where the project was resumed.
+    fn notes(&self) -> impl Iterator<Item = (&Event, String)> {
+        let resumed = |e: &Event| {
+            let (date, time) = e.data.as_str().and_then(|s| s.split_once('_'))?;
+            Some(format!("Resumed {date} {}", time.replace('-', ":")))
+        };
+        self.events
+            .iter()
+            .filter_map(move |e| match e.kind.as_str() {
+                "gap" => Some((e, self.gap_label(e))),
+                "resume" => Some((e, resumed(e).unwrap_or("Resumed".into()))),
+                _ => None,
+            })
     }
 
     /// Name of a gap for a marker, so that it cannot pass for one of the user's.
@@ -614,6 +633,7 @@ mod tests {
         p.event_at(60_000, "marker.add", "null")?;
         p.event_at(70_000, "gap", &gap("main", "xrun", None, true))?;
         p.event_at(80_000, "marker.add", r#"{"dropout":3}"#)?;
+        p.event_at(72_000, "marker.add", r#"{"resume":true}"#)?;
         p.event_at(
             48_000,
             "metro",
@@ -626,6 +646,11 @@ mod tests {
         let project = archive::read(&root, id, &devices)?;
         assert_eq!(project["markers"], json!([1250]));
         assert_eq!(array(&project["gaps"]).len(), 4);
+        assert_eq!(project["resumes"][0]["at"], 1500);
+        let started = string(&project["periods"][0]["timestamp"])?;
+        assert_eq!(project["resumes"][0]["timestamp"], started);
+        let (date, time) = started.split_once('_').unwrap();
+        let resumed = format!("Resumed {date} {}", time.replace('-', ":"));
         assert_eq!(
             project["gaps"][0],
             json!({"source":"Desk","cause":"xrun","start":21,"length":85,"estimated":true,"count":2})
@@ -650,6 +675,7 @@ mod tests {
                 assert!(rpp.contains("MARKER 2 1.2500000000 \"Marker 1\""));
                 assert!(rpp.contains("MARKER 3 0.0208333333 \"Dropout Desk xrun 85.3 ms\""));
                 assert!(!rpp.contains("Marker 2"));
+                assert!(rpp.contains(&format!("1.5000000000 \"{resumed}\"")));
                 assert!(
                     rpp.contains(
                         "    PT 0 120 1 262148 0 1\n    PT 1.0000000000 67 1 524295 0 1\n"
@@ -662,7 +688,7 @@ mod tests {
                 assert_eq!(rows[2], "0.458333,70000,,true,7,\"Desk\",xrun,2");
                 let midi = fs::read(out.path().join("markers.mid"))?;
                 let has = |s: &str| midi.windows(s.len()).any(|w| w == s.as_bytes());
-                assert!(has("Marker 1") && has("Dropout Desk xrun"));
+                assert!(has("Marker 1") && has("Dropout Desk xrun") && has(&resumed));
                 let midi = fs::read(out.path().join("metronome.mid"))?;
                 assert!(midi.windows(5).any(|w| w == [255, 88, 4, 7, 3]));
             }

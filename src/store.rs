@@ -6,6 +6,7 @@
 use crate::audio::{Format, Segment};
 use crate::recovery::Prefix;
 use anyhow::{Result, anyhow, bail};
+use chrono::{DateTime, Local};
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use std::{
     fs::File,
@@ -41,6 +42,7 @@ enum Job {
         device: String,
         path: String,
         start: u64,
+        opened: Instant,
         /// Taken by the store thread as soon as it sees the job.
         file: Option<Media>,
     },
@@ -130,6 +132,18 @@ struct State {
     events: AtomicI64,
     takes: AtomicI64,
     folders: Mutex<Vec<(String, String)>>,
+    /// Seconds by which a test has set the clock.
+    #[cfg(test)]
+    shift: AtomicI64,
+}
+
+impl State {
+    fn wall(&self) -> DateTime<Local> {
+        let now = Local::now();
+        #[cfg(test)]
+        let now = now + chrono::Duration::seconds(self.shift.load(Relaxed));
+        now
+    }
 }
 
 #[derive(Clone)]
@@ -229,6 +243,8 @@ fn start_with(db: Connection, dir: &Path, frames: u64, limit: usize) -> Result<(
         events: last("events")?,
         takes: last("takes")?,
         folders: Mutex::new(crate::project::folders(&db)?),
+        #[cfg(test)]
+        shift: AtomicI64::new(0),
     });
     let (tx, rx) = mpsc::channel();
     let shared = state.clone();
@@ -324,6 +340,7 @@ impl Store {
             device: device.to_owned(),
             path,
             start,
+            opened: Instant::now(),
             file: Some(file),
         })?;
         Ok((id, segment))
@@ -447,8 +464,46 @@ fn busy(e: &anyhow::Error) -> bool {
         .is_some_and(|code| matches!(code, DatabaseBusy | DatabaseLocked))
 }
 
+/// Keeps the start times of this session right when somebody sets the clock.
+///
+/// Audio never looks at the time of day. It only says when the session began,
+/// and a clock that was wrong then can be corrected while it lasts.
+struct Starts {
+    /// Every file of the session, and when it was opened.
+    files: Vec<(i64, Instant)>,
+    /// When the store started, by the clock the rows were written with.
+    epoch: DateTime<Local>,
+}
+
+impl Starts {
+    /// Rows count in seconds, so a smaller step changes nothing.
+    const STEP: i64 = 1000;
+
+    /// The epoch by the clock as it is now, if that has moved.
+    fn moved(&self, state: &State) -> Option<DateTime<Local>> {
+        let epoch = state.wall() - state.epoch.elapsed();
+        let step = (epoch - self.epoch).num_milliseconds().abs();
+        (step >= Self::STEP).then_some(epoch)
+    }
+
+    fn correct(&self, tx: &Transaction, epoch: DateTime<Local>, state: &State) -> Result<()> {
+        for (id, opened) in &self.files {
+            let started = epoch + opened.saturating_duration_since(state.epoch);
+            tx.execute(
+                "UPDATE segments SET started=?1 WHERE id=?2",
+                params![crate::project::stamp_at(started), id],
+            )?;
+        }
+        Ok(())
+    }
+}
+
 fn work(mut db: Connection, rx: Receiver<Job>, state: &State) -> Result<()> {
     let mut files: Vec<Open> = Vec::new();
+    let mut starts = Starts {
+        files: Vec::new(),
+        epoch: state.wall() - state.epoch.elapsed(),
+    };
     // Jobs stay here until a commit has them.
     let mut pending: Vec<Job> = Vec::new();
     let mut dead = false;
@@ -463,7 +518,14 @@ fn work(mut db: Connection, rx: Receiver<Job>, state: &State) -> Result<()> {
         let mut due = Instant::now() >= tick;
         for mut job in first.into_iter().chain(rx.try_iter()) {
             let prepared = match &mut job {
-                Job::Open { id, path, file, .. } => {
+                Job::Open {
+                    id,
+                    path,
+                    file,
+                    opened,
+                    ..
+                } => {
+                    starts.files.push((*id, *opened));
                     let path = path.clone();
                     let synced = register(&state.dir, &path);
                     files.extend(file.take().map(|media| Open {
@@ -511,7 +573,8 @@ fn work(mut db: Connection, rx: Receiver<Job>, state: &State) -> Result<()> {
             if dead && end.is_none() {
                 break Ok(());
             }
-            match save(&mut db, &mut pending, &mut files, state, due) {
+            let due = due || end.is_some();
+            match save(&mut db, &mut pending, &mut files, &mut starts, state, due) {
                 Err(e) if busy(&e) && end.is_some() && Instant::now() < deadline => (),
                 result => break result,
             }
@@ -559,6 +622,7 @@ fn save(
     db: &mut Connection,
     pending: &mut Vec<Job>,
     files: &mut Vec<Open>,
+    starts: &mut Starts,
     state: &State,
     due: bool,
 ) -> Result<()> {
@@ -570,6 +634,10 @@ fn save(
         apply(&tx, job)?;
     }
     settle(&tx, files)?;
+    let moved = due.then(|| starts.moved(state)).flatten();
+    if let Some(epoch) = moved {
+        starts.correct(&tx, epoch, state)?;
+    }
     if due {
         // Where the recorder was, which is further than what is safe on disk.
         // Recovery tells the two apart by the frame count of the segments.
@@ -579,6 +647,7 @@ fn save(
         )?;
     }
     tx.commit()?;
+    starts.epoch = moved.unwrap_or(starts.epoch);
     if due {
         let now = state.epoch.elapsed().as_millis() as u64;
         state.saved.store(now, Relaxed);
@@ -786,6 +855,51 @@ mod tests {
         }
         found.sort();
         Ok(found)
+    }
+
+    #[test]
+    fn setting_the_clock_corrects_only_the_start_of_this_session() -> Result<()> {
+        let (_dir, mut project) = project()?;
+        let path = project.path().to_owned();
+        project.write(&[0.25; 2 * 480])?;
+        project.finish(None)?;
+        let db = open(&path)?;
+        let rows = || -> Result<Vec<(String, String, i64)>> {
+            Ok(db
+                .prepare("SELECT started,path,start_frame FROM segments ORDER BY id")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        let mut project = Project::resume(&path)?;
+        project.write(&[0.25; 2 * 480])?;
+        project.change_precision(32)?;
+        project.checkpoint()?;
+        let before = rows()?;
+        assert_eq!(before.len(), 3);
+        let day = 86400;
+        project.store().state.shift.store(day, Relaxed);
+        project.checkpoint()?;
+        let after = rows()?;
+        let time = |s: &str| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d_%H-%M-%S");
+        assert_eq!(after[0], before[0]);
+        for (a, b) in after.iter().zip(&before).skip(1) {
+            let moved = (time(&a.0)? - time(&b.0)?).num_seconds();
+            assert!((day - 1..=day + 1).contains(&moved), "{moved}");
+            assert_eq!((&a.1, a.2), (&b.1, b.2));
+        }
+        // The last moment counts too.
+        project.store().state.shift.store(0, Relaxed);
+        project.write(&[0.25; 2 * 480])?;
+        project.finish(None)?;
+        let last = rows()?;
+        assert!(
+            (time(&last[2].0)? - time(&before[2].0)?)
+                .num_seconds()
+                .abs()
+                <= 1
+        );
+        assert_eq!(count(&db, "SELECT frames FROM project")?, 1440);
+        Ok(())
     }
 
     #[test]

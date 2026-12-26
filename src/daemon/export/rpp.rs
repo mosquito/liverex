@@ -72,13 +72,13 @@ pub(super) fn write(w: &Work, plan: &Plan, midi: Vec<(String, String)>) -> Resul
             .iter()
             .filter(|e| e.kind == "marker.add")
             .count();
-    for (i, e) in plan.gaps().enumerate() {
+    for (i, (e, label)) in plan.notes().enumerate() {
         writeln!(
             out,
             "  MARKER {} {:.10} {} 0 0 1",
             marks + i + 1,
             e.frame as f64 / rate,
-            quote(&plan.gap_label(e))
+            quote(&label)
         )?
     }
     let mut tempo = plan.events.iter().filter(|e| e.kind == "metro").peekable();

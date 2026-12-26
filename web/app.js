@@ -168,7 +168,9 @@ function openSocket(firstAttempt) {
     if (msg.method === 'storage.changed') {
       if (state?.projectId) {
         const low = state.storage.disk < 5;
+        const starts = JSON.stringify([state.periods, state.resumes]);
         Object.assign(state, msg.params);
+        if (starts !== JSON.stringify([state.periods, state.resumes])) render();
         const nowLow = state.storage.disk < 5;
         if (low !== nowLow) rpc('state.get');
         received = performance.now();
@@ -592,11 +594,17 @@ function threshold(s, db) {
   for (const t of s.tracks) t.track.style.setProperty('--gate', position(-db));
   s.gate.querySelector('span').textContent = db + ' dBFS';
 }
-const rows = () =>
-  state.markers
-    .map((ms, i) => `<div class="row">${icon('flag')} Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`)
-    .reverse()
-    .join('') || '<p>No markers yet</p>';
+// The recorder marks each resume itself. Its marks do not count as yours.
+function markerRows({ markers, resumes, periods = [] }) {
+  if (!state.live) resumes = periods.slice(1).map((p) => ({ at: p.start, timestamp: p.timestamp }));
+  return [
+    ...(resumes ?? []).map(({ at, timestamp }) => ({ at, name: 'Resumed · ' + projectLabel(timestamp) })),
+    ...(markers ?? []).map((at, i) => ({ at, name: 'Marker ' + pad(i + 1) })),
+  ]
+    .sort((a, b) => a.at - b.at)
+    .map(({ at, name }) => `<div class="row">${icon('flag')} ${name}<time>${time(at)}</time></div>`);
+}
+const rows = () => markerRows(state).reverse().join('') || '<p>No markers yet</p>';
 function render() {
   if (!strips.length) layout();
   for (const s of strips) {
@@ -1126,7 +1134,7 @@ function drawProjects() {
     <p>${escapeText(project.reason ?? '')}</p>
     ${project.incomplete ? '<button id="recover">Recover complete audio blocks</button>' : ''}
     <h3>Markers · ${project.markers?.length ?? 0}</h3>
-    ${(project.markers ?? []).map((ms, i) => `<div class="row">Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('')}
+    ${markerRows(project).join('')}
     ${project.gaps?.length ? `<h3>Dropouts · ${project.gaps.length}</h3>` + project.gaps.map((g) => `<div class="row">${escapeText((g.source ?? 'Input') + ' · ' + g.cause)}<time>${time(g.start)} · ${gapLength(g)}</time></div>`).join('') : ''}
     <div class="row"><h3>Export layout</h3><button id="archiveTemplates">Templates</button></div><div id="archivePairs"></div>
     <h3>Recording periods · ${project.periods.length}</h3>
@@ -1174,7 +1182,7 @@ function drawProjects() {
     <h3>Takes · ${project.takes.length}</h3>
     ${project.takes.map((t, i) => `<div class="row">Take ${pad(i + 1)}<time>${time(t.start)} – ${time(t.end)}</time></div>`).join('') || '<p>No takes</p>'}
     <h3>Markers · ${project.markers.length}</h3>
-    ${project.markers.map((ms, i) => `<div class="row">${icon('flag')} Marker ${pad(i + 1)}<time>${time(ms)}</time></div>`).join('') || '<p>No markers</p>'}`;
+    ${markerRows(project).join('') || '<p>No markers</p>'}`;
   if ($('recover'))
     $('recover').onclick = () => rpc(state.live ? 'project.recover' : 'demo.recover', { id: project.id });
   const resume = $('resumeProject');
@@ -1410,7 +1418,7 @@ function drawClock() {
     state.clock.zone +
     ' · ' +
     (state.clock.ntp == null ? 'NTP status unknown' : state.clock.ntp ? 'NTP on' : 'NTP off');
-  $('editClock').disabled = state.clock.ntp !== false || (state.live && !!state.projectId);
+  $('editClock').disabled = state.clock.ntp !== false;
 }
 function editClock() {
   show(
@@ -1421,7 +1429,7 @@ function editClock() {
       <label>Date <input id="systemDate" type="date" required></label>
       <label>Time <input id="systemTime" type="time" step="1" required></label>
       <button type="button" id="browserTime">Use this device’s time</button>
-      <p>${state.live ? 'This changes the recorder clock.' : 'Demo only.'} New recordings use this time. Existing files and the recording timer stay unchanged.</p>
+      <p>${state.live ? 'This changes the recorder clock.' : 'Demo only.'} New projects use this time. A running recording goes on and only corrects its start time.</p>
       <button id="setTime">Set date and time</button>
     </form>`,
   );

@@ -228,7 +228,7 @@ impl Recorder {
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
             "midiPorts": [], "journal": [],
             "stopLocked": false, "fault": "", "projectId": null, "offline": [],
-            "periods": [], "takes": [], "markers": [], "used": 0, "ms": 0, "dropouts": 0,
+            "periods": [], "takes": [], "markers": [], "resumes": [], "used": 0, "ms": 0, "dropouts": 0,
             "beatOrigin": 0, "bpm": 120, "click": false, "drives": [],
             "recording": {"midi": [], "inputs": [], "bits": 18, "count": 0},
             "clock": {"zone": iana_time_zone::get_timezone().unwrap_or("UTC".into()), "ntp": null}
@@ -463,6 +463,20 @@ impl Recorder {
                     .map(|m| m.len())
                     .unwrap_or_default()
             }
+            // The recorder corrects these when somebody sets the clock.
+            for key in ["periods", "resumes"] {
+                for period in self.s[key].as_array_mut().unwrap() {
+                    let started: Option<String> =
+                        rusqlite::OptionalExtension::optional(db.query_row(
+                            "SELECT started FROM segments WHERE path=?1",
+                            [string(&period["path"])?],
+                            |r| r.get(0),
+                        ))?;
+                    if let Some(started) = started {
+                        period["timestamp"] = started.into();
+                    }
+                }
+            }
             let size = bytes as f64 / 1e9;
             self.s["used"] = size.into();
             let elapsed = num(&self.s["ms"]).saturating_sub(cap.base.1);
@@ -574,7 +588,7 @@ impl Recorder {
                     notify(
                         &self.bus,
                         "storage.changed",
-                        &json!({"clock":s["clock"],"storage":s["storage"],"used":s["used"],"ms":s["ms"]}),
+                        &json!({"clock":s["clock"],"storage":s["storage"],"used":s["used"],"ms":s["ms"],"periods":s["periods"],"resumes":s["resumes"]}),
                     );
                 }
             }
@@ -613,7 +627,9 @@ impl Recorder {
             .cloned()
             .collect();
         self.banks(banks, &[]);
-        for key in ["channels", "markers", "periods", "takes", "offline"] {
+        for key in [
+            "channels", "markers", "resumes", "periods", "takes", "offline",
+        ] {
             self.s[key] = json!([])
         }
         for key in ["click", "stopLocked", "resumed"] {
@@ -722,7 +738,7 @@ impl Recorder {
         self.s["recording"]["bits"] = p["currentBits"].clone();
         self.s["fault"] = "".into();
         self.s["used"] = p["size"].clone();
-        for k in ["takes", "markers", "channels", "resumed"] {
+        for k in ["takes", "markers", "resumes", "channels", "resumed"] {
             self.s[k] = p[k].clone()
         }
         self.s["periods"] = V::Array(
@@ -857,14 +873,7 @@ impl Recorder {
                 return self.template(method, p);
             }
             "devices.list" => return self.refresh(),
-            "clock.set" => {
-                // The clock only names new projects, and setting it starts a service.
-                ensure!(
-                    !self.capturing(),
-                    "Finish the project before you set the clock"
-                );
-                return platform::set_time(string(&p["local"])?);
-            }
+            "clock.set" => return platform::set_time(string(&p["local"])?),
             "usb.list" | "usb.mkdir" | "usb.mount" | "usb.eject" => {
                 return platform::usb(&mut self.s, method, p, &self.root, &self.exports);
             }
