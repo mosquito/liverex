@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'DejaVu Sans', sans-serif" role="img" aria-label="Microphones and instruments go into the mixer. One USB cable goes from the mixer to a Raspberry Pi with LiveRex. A phone controls it over Wi-Fi. Later, the tracks go to a computer.">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#67edb6"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#8b93a3"/></marker>
+  </defs>
+  <rect width="1280" height="520" rx="16" fill="#14161b"/>
+  <g fill="#1d2027" stroke="#3a3f4a" stroke-width="2">
+    <rect x="50" y="190" width="240" height="150" rx="14"/>
+    <rect x="410" y="190" width="240" height="150" rx="14"/>
+    <rect x="970" y="50" width="260" height="130" rx="14"/>
+    <rect x="970" y="350" width="260" height="130" rx="14" stroke-dasharray="8 7"/>
+  </g>
+  <g text-anchor="middle" fill="#f4f6fa" font-size="26" font-weight="700">
+    <text x="170" y="252">The band</text>
+    <text x="530" y="252">Your mixer</text>
+    <text x="1100" y="105">Your phone</text>
+    <text x="1100" y="405">Later, at home</text>
+  </g>
+  <g text-anchor="middle" fill="#aab1bf" font-size="19">
+    <text x="170" y="284">microphones,</text><text x="170" y="308">instruments</text>
+    <text x="530" y="284">with USB,</text><text x="530" y="308">such as an XR18</text>
+    <text x="1100" y="137">start, stop, levels</text>
+    <text x="1100" y="437">mix every track</text>
+  </g>
+  <path d="M294 265H402" stroke="#8b93a3" stroke-width="4" marker-end="url(#b)"/>
+  <path d="M654 265H722" stroke="#67edb6" stroke-width="5" marker-end="url(#a)"/>
+  <text x="688" y="245" text-anchor="middle" fill="#67edb6" font-size="19" font-weight="700">USB</text>
+  <rect x="730" y="175" width="180" height="180" rx="16" fill="#1c332c" stroke="#67edb6" stroke-width="3"/>
+  <g text-anchor="middle">
+    <text x="820" y="242" fill="#67edb6" font-size="28" font-weight="800">LiveRex</text>
+    <text x="820" y="276" fill="#f4f6fa" font-size="19">on a</text>
+    <text x="820" y="300" fill="#f4f6fa" font-size="19">Raspberry Pi</text>
+  </g>
+  <path d="M866 170C880 130 910 115 960 115" fill="none" stroke="#67edb6" stroke-width="4" stroke-dasharray="4 8" stroke-linecap="round" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text x="872" y="112" text-anchor="middle" fill="#67edb6" font-size="19" font-weight="700">Wi-Fi</text>
+  <path d="M866 360C880 400 910 415 960 415" fill="none" stroke="#8b93a3" stroke-width="4" marker-end="url(#b)"/>
+  <text x="850" y="436" text-anchor="middle" fill="#aab1bf" font-size="19" font-weight="700">USB drive</text>
+  <text x="50" y="80" fill="#f4f6fa" font-size="30" font-weight="800">Every channel recorded.</text>
+  <text x="50" y="118" fill="#f4f6fa" font-size="30" font-weight="800">No laptop on stage.</text>
+</svg>

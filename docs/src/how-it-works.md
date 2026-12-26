@@ -1,23 +1,13 @@
-# How LiveRex works
+# Projects, takes and markers
 
 Think of a tape machine that starts when you arrive and runs until you go home.
 While it runs, you put notes on the tape: "song starts here", "song ends here",
-"great solo". That is LiveRex.
+"great solo". That is how LiveRex records.
 
-## From the stage to your tracks
+The phone is only the remote control. If its battery dies, nothing happens to the
+recording.
 
-1. Microphones and instruments go into your **audio interface**.
-2. The interface sends every input to the **recorder**, a computer that runs
-   LiveRex, over USB.
-3. The recorder writes all of it to its **disk**, all the time.
-4. You watch and control it from a **browser**, on the same computer or on a
-   phone.
-5. Afterwards you **export** the tracks and mix them.
-
-The browser is only a remote control. The recorder does the work. If your phone
-runs out of battery, nothing happens to the recording.
-
-## Project, take, marker
+## Three words to know
 
 These three words are on almost every screen.
 

@@ -1,37 +1,13 @@
-# Set up a recorder box
+# Care for the box
 
-This chapter is for the technical person. It turns a small Linux computer into a
-recorder that starts with the power and needs no screen. It has been used on an
-x86 mini PC and on a Raspberry Pi 4 with 64-bit Debian.
+[A Raspberry Pi at the mixer](raspberry-pi.md) shows how to build the box. This
+chapter has the rest: updates, the network and the log. The same setup has run on
+an x86 mini PC and on a Raspberry Pi 4 with 64-bit Debian. Run the commands as
+root.
 
-## Install the service
-
-[Download and unpack LiveRex](install-linux.md) first. Then run these commands as
-root in the unpacked folder:
-
-```sh
-useradd --system --home-dir /var/lib/liverex --groups audio liverex
-install -D -m 755 liverex /opt/liverex/liverex
-install -m 644 deploy/liverex.service /etc/systemd/system/
-install -m 600 /dev/null /etc/liverex.env
-```
-
-Put a password into `/etc/liverex.env`:
-
-```sh
-LIVEREX_PASSWORD=choose-a-password
-```
-
-Start it:
-
-```sh
-systemctl daemon-reload
-systemctl enable --now liverex
-```
-
-The page is now at `http://ADDRESS/`, without a port number. The service listens
-on port 80, on all networks of the computer. It keeps projects in
-`/var/lib/liverex/recordings`.
+The page listens on port 80 on all networks of the computer. Projects are in
+`/var/lib/liverex/recordings`. To keep them on another disk, set `RECORDINGS` in
+`/etc/liverex.env` to a folder that the user `liverex` may write to.
 
 > [!NOTE]
 > The service needs a dual-stack IPv6 socket for IPv4 access
@@ -52,20 +28,6 @@ systemctl restart liverex
 
 To go back, copy `liverex.old` over `liverex` and restart the service.
 
-## USB drives
-
-To mount USB drives automatically under `/media`, install `udisks2` and the
-rules from the same folder:
-
-```sh
-install -d -m 755 /media
-install -m 644 deploy/49-liverex-usb.rules /etc/polkit-1/rules.d/
-install -m 644 deploy/90-liverex-usb.rules /etc/udev/rules.d/
-install -m 644 deploy/liverex-usb@.service /etc/systemd/system/
-systemctl daemon-reload
-udevadm control --reload
-```
-
 ## Share finished projects on the network
 
 LiveRex can offer finished projects to a Samba share. Set
@@ -79,10 +41,18 @@ LiveRex does not install or start Samba.
 
 ## A Wi-Fi of its own
 
-A box with its own access point (for example with `hostapd`) works in places
-without a network. LiveRex needs no internet connection. Without one, the clock
-of a computer that has no battery-backed clock can be wrong after a power cut.
-Check the date in **Settings**.
+LiveRex needs no internet connection, only a network that the phone can join. The
+box can make one itself. We do it with `hostapd`. On Raspberry Pi OS, which uses
+NetworkManager, one command does the same. It ends the connection to your own
+Wi-Fi, so run it with a network cable connected:
+
+```sh
+nmcli device wifi hotspot ssid LiveRex password 'choose-a-password'
+nmcli connection modify Hotspot connection.autoconnect yes
+```
+
+Try this at home first. Without internet, the clock of a Raspberry Pi can be
+wrong after it was switched off. Check the date in **Settings**.
 
 ## See what it does
 

@@ -1,15 +1,16 @@
 # Summary
 
-[Welcome](welcome.md)
+[What is LiveRex?](welcome.md)
 
 # Get ready
 
-- [How LiveRex works](how-it-works.md)
-- [Install](install.md)
+- [A Raspberry Pi at the mixer](raspberry-pi.md)
+- [Or use your own computer](install.md)
   - [Linux](install-linux.md)
   - [macOS](install-macos.md)
   - [Windows](install-windows.md)
 - [Open the recorder](open.md)
+- [Projects, takes and markers](how-it-works.md)
 
 # Record
 
@@ -34,7 +35,7 @@
 # For the technical person
 
 - [Build from the source code](build.md)
-- [Set up a recorder box](box.md)
+- [Care for the box](box.md)
 - [Settings and commands](reference.md)
 - [Files on the disk](files.md)
 

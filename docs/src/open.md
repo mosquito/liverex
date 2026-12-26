@@ -2,10 +2,11 @@
 
 ## Start LiveRex
 
-If somebody gave you a ready recorder box, it starts by itself. Ask for its
-address and go to [the first screen](#the-first-screen).
+**The box at the mixer** starts by itself. Open <http://liverex.local/> on your
+phone, or the address that you were given, and go on with
+[the first screen](#the-first-screen).
 
-On your own computer, open a terminal in the unpacked LiveRex folder and start it:
+**On your own computer**, open a terminal in the unpacked LiveRex folder and start it:
 
 | System | Command |
 | --- | --- |

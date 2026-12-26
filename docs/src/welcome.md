@@ -1,42 +1,81 @@
-# Welcome
+# What is LiveRex?
 
-LiveRex records live sessions: rehearsals, concerts, jams. It takes every
-microphone and instrument from your USB audio interface and puts each one on its
-own track. It records your MIDI keyboards and pads at the same time.
+**LiveRex records every channel of your rehearsal or gig, without a laptop.**
 
-It has one main job: **what you played should still be there afterwards.**
+Take a Raspberry Pi, connect it to your mixer with one USB cable, and press
+record on your phone. That is all you bring.
 
-- **Recording never pauses between songs.** The REC button marks where a song
-  starts and ends. The sound before and after is kept too, so a missed start is
-  not a lost song.
-- **Everything stays in time.** You can record several interfaces and MIDI
-  devices together. Their tracks line up from the first minute to the last.
-- **Trouble is not hidden.** If sound is lost, the rest stays in its place and
-  LiveRex tells you when, where and for how long.
-- **You control it from a browser.** Use a phone, a tablet or a laptop. If you
-  close the page, the recording goes on.
+![The band plays into the mixer. The mixer is connected to a Raspberry Pi with LiveRex by USB. A phone controls it.](images/setup.svg)
 
-![The mixer during a recording](images/meters.png)
+## Why would I want that?
 
-LiveRex is not a mixer and not a music editor. It does not change what the
-audience hears. When the session is over, you take the tracks to a program such
-as REAPER and mix them there.
+You play a great song at rehearsal, and nobody recorded it. Or somebody did, on
+a phone, and you cannot hear the bass.
 
-## How to read this book
+Your mixer can do better. A digital mixer with USB, such as the Behringer XR18,
+sends every microphone and instrument out as a separate channel. But something
+has to record them. Normally that is a laptop with a music program: somebody has
+to bring it, set it up, watch it, and remember to press record.
 
-Read the chapters in order the first time. Each one continues where the last
-one stopped: from an empty computer to finished tracks on a USB drive.
+LiveRex is a small box that does this job instead.
 
-| You want to | Start here |
+- **It never pauses.** Start it when you arrive, and it records until you go
+  home. REC and Stop only mark where the songs are. Did you forget to press REC?
+  The song is still there.
+- **You get separate tracks.** Turn up the vocals, turn down the drums, make a
+  demo or a live album. A phone recording cannot do that.
+- **It stays out of the way.** The box sits next to the mixer. You look at it on
+  your phone when you want to, and the recording goes on when you do not.
+
+## What do I have at the end of the evening?
+
+A project with one track for each channel, already named: *Kick*, *Bass*,
+*Vocal*. Copy it to a USB drive and open it at home:
+
+- as a ready project for [REAPER](https://www.reaper.fm), with your songs and
+  markers in place, or
+- as separate WAV or FLAC files for any other music program.
+
+![All channels during a recording, as you see them on the screen](images/meters.png)
+
+## What else can it do?
+
+- Record **several USB interfaces at once** and keep them in time with each
+  other.
+- Record **MIDI** from keyboards and pads together with the sound.
+- Play a **metronome** into the headphones of the band.
+- Set **noise gates** by listening to the quiet room for a few seconds.
+- Remember your **channel names, icons and stereo pairs** for the next time.
+- Compress the sound **without loss** to save space.
+- **Show you when sound was lost**, for how long and where, and keep the rest in
+  time.
+
+## What do I need?
+
+| | |
 | --- | --- |
-| Understand the idea first | [How LiveRex works](how-it-works.md) |
-| Set it up on your computer | [Install](install.md) |
-| Record, and somebody has already set it up | [Open the recorder](open.md) |
-| Get your music out | [Export your music](export.md) |
+| **A mixer or audio interface with USB** | It must send its channels to a computer. We use a Behringer XR18. |
+| **A small computer** | A Raspberry Pi 4 is enough for an XR18. An old PC with Linux works too. |
+| **A phone, a tablet or any browser** | There is no app to install. |
+
+**No Raspberry Pi?** LiveRex also runs on a normal computer with
+[Windows, macOS or Linux](install.md). That is a good way to try it first.
+
+## What it is not
+
+LiveRex does not mix and does not change what the audience hears. Your mixer
+still does that. LiveRex only listens and records.
+
+## Where do I start?
+
+| I want to | Go to |
+| --- | --- |
+| Build the box for my mixer | [A Raspberry Pi at the mixer](raspberry-pi.md) |
+| Try it on my computer | [Use your own computer](install.md) |
+| Record. The box is ready. | [Open the recorder](open.md) |
+| Know what the words mean | [Projects, takes and markers](how-it-works.md) |
 | Get help now | [Solve a problem](problems.md) |
 
-If you do not know a word, look in [Words used in this book](glossary.md).
-
 > [!NOTE]
-> The pictures show the real program with two pretend interfaces, an XR18 and a
-> Zoom R16. Your screen shows the names of your own devices.
+> The pictures in this book show the real program with a pretend band on two
+> interfaces, an XR18 and a Zoom R16.
