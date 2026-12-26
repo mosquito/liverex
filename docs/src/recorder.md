@@ -51,6 +51,10 @@ the recorder.
 
 ## 3. Install LiveRex
 
+> [!TIP]
+> Do you know Ansible? [One playbook](box.md#set-it-up-with-ansible) does this step
+> for you, with a network share and a Wi-Fi of its own.
+
 Copy these lines one block at a time.
 
 ```sh

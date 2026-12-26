@@ -1,0 +1,19 @@
+[Match]
+Name={{ wifi_interface }}
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address={{ wifi_address }}
+DHCPServer=yes
+MulticastDNS=yes
+LLMNR=no
+IPv6AcceptRA=no
+
+# No router and no DNS: phones then keep their own internet connection.
+[DHCPServer]
+PoolOffset=10
+PoolSize=100
+EmitDNS=no
+EmitRouter=no
