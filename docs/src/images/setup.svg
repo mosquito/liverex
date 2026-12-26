@@ -1,40 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'DejaVu Sans', sans-serif" role="img" aria-label="Microphones and instruments go into the mixer. One USB cable goes from the mixer to a small computer with LiveRex. A phone controls it over Wi-Fi. Later, the tracks go to a computer.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 580" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'DejaVu Sans', sans-serif" role="img" aria-label="A USB mixer, a USB recorder or audio interface, and USB MIDI keyboards or pads connect to one small computer with LiveRex, one or all at once. A phone controls it over Wi-Fi. At home you get a REAPER project or WAV, FLAC and MIDI files.">
   <defs>
-    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#67edb6"/></marker>
-    <marker id="b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#8b93a3"/></marker>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#67edb6"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 10 5 0 10z" fill="#aab1bf"/></marker>
   </defs>
-  <rect width="1280" height="520" rx="16" fill="#14161b"/>
+  <rect width="980" height="580" rx="16" fill="#14161b"/>
+  <text x="30" y="54" fill="#f4f6fa" font-size="26" font-weight="800">Connect one, or all at once</text>
   <g fill="#1d2027" stroke="#3a3f4a" stroke-width="2">
-    <rect x="50" y="190" width="240" height="150" rx="14"/>
-    <rect x="410" y="190" width="240" height="150" rx="14"/>
-    <rect x="970" y="50" width="260" height="130" rx="14"/>
-    <rect x="970" y="350" width="260" height="130" rx="14" stroke-dasharray="8 7"/>
+    <rect x="30" y="84" width="350" height="136" rx="14"/>
+    <rect x="30" y="244" width="350" height="136" rx="14"/>
+    <rect x="30" y="404" width="350" height="136" rx="14"/>
+    <rect x="730" y="84" width="220" height="136" rx="14"/>
+    <rect x="730" y="404" width="220" height="136" rx="14"/>
   </g>
-  <g text-anchor="middle" fill="#f4f6fa" font-size="26" font-weight="700">
-    <text x="170" y="252">The band</text>
-    <text x="530" y="252">Your mixer</text>
-    <text x="1100" y="105">Your phone</text>
-    <text x="1100" y="405">Later, at home</text>
+  <g fill="none" stroke="#67edb6" stroke-width="4" stroke-linecap="round">
+    <path d="M62 122V182M86 122V182M110 122V182"/>
+    <rect x="50" y="288" width="72" height="48" rx="7"/>
+    <circle cx="72" cy="312" r="8"/><circle cx="100" cy="312" r="8"/>
+    <rect x="50" y="446" width="72" height="52" rx="5"/>
+    <path d="M74 446V498M98 446V498"/>
   </g>
-  <g text-anchor="middle" fill="#aab1bf" font-size="19">
-    <text x="170" y="284">microphones,</text><text x="170" y="308">instruments</text>
-    <text x="530" y="284">with USB,</text><text x="530" y="308">such as an XR18</text>
-    <text x="1100" y="137">start, stop, levels</text>
-    <text x="1100" y="437">mix every track</text>
+  <g fill="#67edb6">
+    <rect x="53" y="154" width="18" height="11" rx="3"/><rect x="77" y="132" width="18" height="11" rx="3"/><rect x="101" y="146" width="18" height="11" rx="3"/>
+    <rect x="68" y="446" width="12" height="29"/><rect x="92" y="446" width="12" height="29"/>
   </g>
-  <path d="M294 265H402" stroke="#8b93a3" stroke-width="4" marker-end="url(#b)"/>
-  <path d="M654 265H722" stroke="#67edb6" stroke-width="5" marker-end="url(#a)"/>
-  <text x="688" y="245" text-anchor="middle" fill="#67edb6" font-size="19" font-weight="700">USB</text>
-  <rect x="730" y="175" width="180" height="180" rx="16" fill="#1c332c" stroke="#67edb6" stroke-width="3"/>
+  <g fill="#f4f6fa" font-size="27" font-weight="700">
+    <text x="146" y="144">USB mixer</text>
+    <text x="146" y="304">USB recorder</text>
+    <text x="146" y="464">USB MIDI</text>
+  </g>
+  <g fill="#b9c0cc" font-size="21">
+    <text x="146" y="176">such as an XR18</text>
+    <text x="146" y="336">or audio interface</text>
+    <text x="146" y="496">keyboard, drum pads</text>
+  </g>
+  <g fill="none" stroke="#67edb6" stroke-width="5">
+    <path d="M384 152C440 152 430 262 478 262" marker-end="url(#a)"/>
+    <path d="M384 312H478" marker-end="url(#a)"/>
+    <path d="M384 472C440 472 430 362 478 362" marker-end="url(#a)"/>
+  </g>
+  <rect x="486" y="212" width="186" height="200" rx="16" fill="#1c332c" stroke="#67edb6" stroke-width="3"/>
   <g text-anchor="middle">
-    <text x="820" y="242" fill="#67edb6" font-size="28" font-weight="800">LiveRex</text>
-    <text x="820" y="276" fill="#f4f6fa" font-size="19">on any</text>
-    <text x="820" y="300" fill="#f4f6fa" font-size="19">small computer</text>
+    <text x="579" y="294" fill="#67edb6" font-size="36" font-weight="800">LiveRex</text>
+    <text x="579" y="332" fill="#f4f6fa" font-size="21">on any small</text>
+    <text x="579" y="359" fill="#f4f6fa" font-size="21">computer</text>
+    <text x="840" y="144" fill="#f4f6fa" font-size="27" font-weight="700">Phone</text>
+    <text x="840" y="176" fill="#b9c0cc" font-size="21">start, stop, levels</text>
+    <text x="840" y="452" fill="#f4f6fa" font-size="27" font-weight="700">At home</text>
+    <text x="840" y="484" fill="#b9c0cc" font-size="21">REAPER project or</text>
+    <text x="840" y="511" fill="#b9c0cc" font-size="21">WAV, FLAC, MIDI</text>
+    <text x="612" y="142" fill="#67edb6" font-size="21" font-weight="700">Wi-Fi</text>
+    <text x="604" y="492" fill="#b9c0cc" font-size="21" font-weight="700">USB drive</text>
   </g>
-  <path d="M866 170C880 130 910 115 960 115" fill="none" stroke="#67edb6" stroke-width="4" stroke-dasharray="4 8" stroke-linecap="round" marker-end="url(#a)" marker-start="url(#a)"/>
-  <text x="872" y="112" text-anchor="middle" fill="#67edb6" font-size="19" font-weight="700">Wi-Fi</text>
-  <path d="M866 360C880 400 910 415 960 415" fill="none" stroke="#8b93a3" stroke-width="4" marker-end="url(#b)"/>
-  <text x="850" y="436" text-anchor="middle" fill="#aab1bf" font-size="19" font-weight="700">USB drive</text>
-  <text x="50" y="80" fill="#f4f6fa" font-size="30" font-weight="800">Every channel recorded.</text>
-  <text x="50" y="118" fill="#f4f6fa" font-size="30" font-weight="800">Nobody at a screen.</text>
+  <path d="M600 204C606 168 650 152 722 152" fill="none" stroke="#67edb6" stroke-width="4" stroke-dasharray="3 9" stroke-linecap="round" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path d="M640 416C646 440 670 460 722 460" fill="none" stroke="#aab1bf" stroke-width="4" marker-end="url(#b)"/>
 </svg>

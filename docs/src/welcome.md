@@ -6,7 +6,11 @@ Put a mini PC or an old laptop next to the mixer, connect one USB cable, and
 press record on your phone. Every microphone and instrument gets its own track.
 You need no music program, and nobody has to sit at a screen.
 
-![The band plays into the mixer. The mixer is connected by USB to a small computer with LiveRex. A phone controls it.](images/setup.svg)
+![A USB mixer, a USB recorder and USB MIDI connect to a small computer with LiveRex, one or all at once. A phone controls it.](images/setup.svg)
+
+One mixer is enough. Do you have more? Connect a second interface, a recorder that
+works as a USB interface, a keyboard and drum pads. LiveRex records them all
+together, in one project.
 
 ## Why would I want that?
 

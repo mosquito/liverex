@@ -6,7 +6,7 @@ Put a mini PC or an old laptop next to the mixer, connect one USB cable, and pre
 Every microphone and instrument gets its own track. Nobody has to sit at a screen.
 At home you open a ready REAPER project, or separate WAV and FLAC files, and mix every track.
 
-![The band plays into the mixer. The mixer is connected by USB to a small computer with LiveRex. A phone controls it.](docs/src/images/setup.svg)
+![A USB mixer, a USB recorder and USB MIDI connect to a small computer with LiveRex, one or all at once. A phone controls it.](docs/src/images/setup.svg)
 
 - Records all channels of several USB interfaces at once and keeps them in time. MIDI too.
 - Saves every change of the metronome's tempo and time signature. The REAPER project gets a tempo map, the stems a MIDI file.
