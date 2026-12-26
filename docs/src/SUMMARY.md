@@ -1,0 +1,42 @@
+# Summary
+
+[Welcome](welcome.md)
+
+# Get ready
+
+- [How LiveRex works](how-it-works.md)
+- [Install](install.md)
+  - [Linux](install-linux.md)
+  - [macOS](install-macos.md)
+  - [Windows](install-windows.md)
+- [Open the recorder](open.md)
+
+# Record
+
+- [Choose your inputs](inputs.md)
+- [Name your channels](channels.md)
+- [Record a session](record.md)
+- [Watch levels and set gates](levels.md)
+- [Record MIDI](midi.md)
+- [Use the metronome](metronome.md)
+
+# After the session
+
+- [Finish and find your projects](projects.md)
+- [Export your music](export.md)
+
+# If something goes wrong
+
+- [What is protected, and what is not](safety.md)
+- [Solve a problem](problems.md)
+- [Checklist for the night](checklist.md)
+
+# For the technical person
+
+- [Set up a recorder box](box.md)
+- [Settings and commands](reference.md)
+- [Files on the disk](files.md)
+
+-----------
+
+[Words used in this book](glossary.md)

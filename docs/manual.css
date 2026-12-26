@@ -1,0 +1,9 @@
+/* The pictures are 1280 by 720. Give them the width of the page and an edge. */
+.content img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 1.5em 0;
+  border-radius: 8px;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 35%);
+}

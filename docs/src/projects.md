@@ -1,0 +1,42 @@
+# Finish and find your projects
+
+## Finish the project
+
+1. If a take is running, hold **Stop**. If Stop is locked, unlock it first.
+2. Open **Projects**.
+3. Hold **Hold to finish**.
+
+Wait until the state at the top says **Idle**. Only now is it safe to switch off
+the recorder.
+
+## Find a project
+
+Finished projects are in the **Archive** below. Each is named after the date and
+time at which it started.
+
+![The list of projects](images/projects.png)
+
+Tap a project to open it.
+
+![One project](images/project.png)
+
+Here you see its takes, its markers and, if there were any, its
+[dropouts](problems.md#dropouts). You can also still change stereo pairs
+under **Export layout**.
+
+## Continue on another day
+
+**Hold to resume** adds a new recording to the end of the same project. The old
+sound, takes and markers stay as they are. Connect the same interfaces first.
+After you resume, press **REC** to start the next take.
+
+For a new evening, a new project is usually easier to find later.
+
+## Free some space
+
+LiveRex never deletes a recording by itself. To make space:
+
+1. [Copy the project](export.md) to another disk.
+2. Open the copy and listen to it.
+3. Finish any active project. Then delete the old project folder on the
+   recorder. See [Files on the disk](files.md).

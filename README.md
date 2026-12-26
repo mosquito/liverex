@@ -1,6 +1,13 @@
 # LiveRex
 
-The Rust recorder uses one input as the clock for all selected devices. The browser demo runs separately.
+LiveRex records live sessions: all inputs of your USB audio interfaces and MIDI, on one timeline.
+
+**Read the [manual](docs/src/SUMMARY.md).** It goes step by step from installation to export, in plain words.
+To read it as a book, install [mdBook](https://rust-lang.github.io/mdBook/) and run `mdbook serve docs --open`.
+`uv run docs/screenshots/take.py` takes its pictures again from the real program (Linux only).
+
+This file has the details for developers. The recorder uses one input as the clock for all selected devices.
+The browser demo runs separately.
 
 ## Build
 
@@ -54,8 +61,10 @@ The recorder stores settings, segment paths and take boundaries in
 
 ## Limits
 
-The queue holds up to five seconds of input, with a limit of 256 MiB.
-A full clock input queue, a clock stream error or five seconds without clock input stops capture.
+Memory holds up to ten seconds of each input, within 512 MiB for all inputs together.
+Set `LIVEREX_DEPTH` (seconds) and `LIVEREX_RINGS` (MiB) to change this.
+If the recorder falls further behind, it puts silence in the hole, reports a dropout and continues.
+A clock stream error or five seconds without clock input stops capture.
 The recorder writes the queued frames and marks the project incomplete.
 The recorder checks free space each second and reserves at least 256 MiB. Use `finish` before you close the terminal.
 A forced exit or disk error can leave the project open. Resume accepts

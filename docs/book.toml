@@ -1,0 +1,14 @@
+[book]
+title = "LiveRex"
+description = "Record a live session without losing it"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "../target/book"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+additional-css = ["manual.css"]
+no-section-label = true

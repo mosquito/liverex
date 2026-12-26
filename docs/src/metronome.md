@@ -1,0 +1,37 @@
+# Use the metronome
+
+LiveRex can play a click for the band. The tempo is saved with the project, so
+the bars in REAPER match your music. **The click itself is not mixed into your
+tracks**, unless a microphone hears it.
+
+You do not need the metronome. Recording works without it.
+
+## Start and stop
+
+Use the box on the right of the screen.
+
+- **−** and **+** change the tempo by one beat per minute.
+- **Tap tempo**: tap in time with the music, and LiveRex works out the tempo.
+- **Start** and **Stop** switch the click. The coloured bars show the beat.
+
+If the button says **Visual only**, LiveRex found no audio output. You see the
+beat but hear nothing.
+
+## Settings
+
+Tap the time signature, for example **4/4**.
+
+![The metronome settings](images/metronome.png)
+
+- **Rhythm**: the tempo, the time signature, which beats are accented and how
+  many steps each beat has.
+- **Click**: the volume of each kind of click.
+- **USB interface** and **USB output**: where the click comes out. Choose the
+  outputs that lead to the headphones of the band.
+
+If the metronome is running, you hear each change at once. **Apply** keeps the
+changes. **Cancel** goes back.
+
+> [!WARNING]
+> Turn the volume down and check the output **before** the audience arrives. The
+> wrong output sends the click to the loudspeakers.

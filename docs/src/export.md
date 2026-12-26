@@ -1,0 +1,60 @@
+# Export your music
+
+Export makes files for other programs. It never changes the recording, so you
+can export the same project as often as you like.
+
+## What to choose
+
+| Format | You get | Choose it when |
+| --- | --- | --- |
+| **RPP** | A project for [REAPER](https://www.reaper.fm) with named tracks, pictures, takes, markers, tempo and MIDI | You mix in REAPER |
+| **STEMS** | One WAV or FLAC file for each channel, and the MIDI files | You use any other program, or send the tracks to somebody |
+| **LiveRex** | A complete copy of the project (USB only) | You want a backup |
+
+> [!IMPORTANT]
+> **RPP** and **LiveRex** contain the whole evening, with the talk between the
+> songs. So does **STEMS** with **RAW Export** switched on. To give away only the
+> songs, use **STEMS** and switch **RAW Export** off.
+
+## Export to a USB drive
+
+1. Connect the drive.
+2. Open the project and press **Export to USB**.
+3. Press the button with the name of the drive. Choose a folder and press
+   **Select folder**.
+
+   ![Choose a folder on the USB drive](images/usb.png)
+
+4. Choose the format and press **Export** (or **Copy project**).
+5. Wait for **Completed**. Press **Safe eject drive** and remove the drive when
+   the button says **Done**.
+
+![The export is complete](images/export-done.png)
+
+Use a drive with the exFAT format if you can. FAT32 cannot store files over
+4 GB. LiveRex warns you before it starts if a file would be too large.
+
+## Export to the recorder itself
+
+Press **Export** and choose **Local exports**. The files go to the `exports`
+folder of the recorder.
+
+![Export as REAPER project](images/export-rpp.png)
+
+## Options for STEMS
+
+![Export as separate files](images/export-stems.png)
+
+- **Audio format**: WAV works everywhere. FLAC is smaller and sounds exactly the
+  same. LiveRex needs FFmpeg for both.
+- **RAW Export** on: the whole evening, from beginning to end.
+- **RAW Export** off: only the takes, one directly after the other. Channels
+  that you switched off are silent.
+- **Metronome** and **Markers** add small MIDI files with the tempo and your
+  markers.
+
+All files have the same length and start together. In your music program, put
+them all at the beginning of the timeline, and they fit.
+
+If sound was lost during the recording, the RPP and STEMS exports also contain a
+file `dropouts.csv` with every place.

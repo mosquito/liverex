@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""Stands in for the system tool, so that the pictures show one pretend USB drive."""
+
+import json
+
+part = {"path": "/dev/sdz1", "type": "part", "tran": None, "fstype": "exfat", "label": "STUDIO", "mountpoint": "/mnt/STUDIO"}
+disk = {"path": "/dev/sdz", "type": "disk", "tran": "usb", "fstype": None, "label": None, "mountpoint": None}
+print(json.dumps({"blockdevices": [disk | {"children": [part]}]}))
