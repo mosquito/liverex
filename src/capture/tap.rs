@@ -344,8 +344,12 @@ impl Drop for Input {
     /// after it to carry the mark.
     fn drop(&mut self) {
         if let Some(time) = self.late.take() {
+            // Something may be missing here, but one late block proves neither that
+            // nor how much. Say so, and invent no silence.
+            self.pending.add(0, 1, 0, JUMP);
+            self.pending.open = true;
             let held = std::mem::take(&mut self.held);
-            self.place::<f32>(&held, time, JUMP, 1);
+            self.place::<f32>(&held, time, 0, 0);
         }
         let breaks = self.shared.breaks.load(Relaxed);
         if breaks != self.breaks && self.accepted > 0 {
@@ -718,7 +722,7 @@ pub mod tests {
 
     #[test]
     fn a_loss_the_driver_did_not_report_is_found() {
-        for (blocks, after) in [(5, 5), (100, 100), (100, 1)] {
+        for (blocks, after) in [(5, 5), (100, 100), (100, 2)] {
             let (mut device, mut tap) = Device::new(Instant::now(), 48000 * 5, 2, 0);
             for _ in 0..blocks {
                 device.play(512, number);
@@ -738,6 +742,26 @@ pub mod tests {
             assert_eq!(gaps[0].1.cause(), "unreported");
             assert_eq!(out.len() as u64 / 2, end);
             check(&out, &[(blocks * 512, 24_000)]);
+        }
+    }
+
+    #[test]
+    fn one_late_block_at_the_end_keeps_its_sound_and_adds_no_silence() {
+        // A bad timestamp and a loss look the same here, so neither gets a length.
+        for lost in [0, 4800] {
+            let (mut device, mut tap) = Device::new(Instant::now(), 48000, 1, 0);
+            for _ in 0..10 {
+                device.play(512, number);
+            }
+            device.start = 100_000_000 - lost as i64 * 1_000_000_000 / 48000;
+            device.played += lost;
+            device.play(512, |_| 0.5);
+            drop(device);
+            assert_eq!(tap.ready(), 5632);
+            let (out, gaps) = all(&mut tap, 4096);
+            assert_eq!(out.len(), 5632);
+            assert!(out[5120..].iter().all(|s| *s == 0.5));
+            assert_eq!((gaps.len(), gaps[0].0, gaps[0].1.length()), (1, 5120, None));
         }
     }
 
