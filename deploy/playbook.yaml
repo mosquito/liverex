@@ -1,0 +1,331 @@
+# Set up a LiveRex recorder on Debian, Ubuntu or Raspberry Pi OS:
+#
+#   ansible-playbook -i root@192.168.1.20, deploy/playbook.yaml
+#
+# The comma after the address is needed. Without root login, use your own user
+# and add --ask-become-pass. Run it again to update. It stops if LiveRex is
+# recording.
+- name: Set up a LiveRex recorder
+  hosts: all
+  become: true
+
+  vars_prompt:
+    - name: liverex_password
+      prompt: Password for the LiveRex page
+    - name: wifi_password
+      prompt: Password for the recorder's own Wi-Fi, 8 to 63 characters (empty for no Wi-Fi)
+
+  # Change these with -e, for example -e recorder_hostname=stage
+  vars:
+    recorder_hostname: liverex
+    data_dir: /srv
+    # The share is open for reading. The user "liverex" can also write.
+    smb_password: "{{ liverex_password }}"
+    # An archive on this computer, instead of the latest release.
+    liverex_archive: ""
+    liverex_url: https://github.com/mosquito/liverex/releases/latest/download/liverex-linux-{{ liverex_arch }}.tar.gz
+    wifi_interface: wlan0
+    wifi_name: LiveRex
+    wifi_address: 172.24.0.1/25
+    # The country where the recorder is used. It sets the permitted channels.
+    wifi_country: NL
+    wifi_channel: 36
+    # 80 MHz on channels 36-48. Works on a Raspberry Pi 4, but not on every adapter.
+    wifi_wide: false
+
+  tasks:
+    - name: Check the settings
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.os_family == "Debian"
+          - liverex_password | length > 0
+          - wifi_password | length == 0 or 8 <= wifi_password | length <= 63
+          - not wifi_wide or wifi_channel | int in [36, 40, 44, 48]
+        quiet: true
+
+    - name: Check that the Wi-Fi is not the way to this computer
+      ansible.builtin.assert:
+        that: ansible_facts.default_ipv4.interface | default("") != wifi_interface
+        fail_msg: Connect the recorder with a network cable, or leave the Wi-Fi password empty.
+        quiet: true
+      when: wifi_password | length > 0
+
+    - name: Look for a recording
+      ansible.builtin.command: pgrep -f '^/opt/liverex/liverex (new|resume) '
+      register: recording
+      changed_when: false
+      failed_when: recording.rc == 0
+      check_mode: false
+
+    - name: Install packages
+      ansible.builtin.apt:
+        name:
+          - alsa-utils
+          - avahi-daemon
+          - ca-certificates
+          - ffmpeg
+          - libnss-mdns
+          - polkitd
+          - samba
+          - udisks2
+          - wsdd2
+        install_recommends: false
+        update_cache: true
+        cache_valid_time: 3600
+      register: packages
+      retries: 5
+      delay: 5
+      until: packages is success
+
+    - name: Set the host name
+      ansible.builtin.hostname:
+        name: "{{ recorder_hostname }}"
+      notify: Restart avahi
+
+    - name: Let the computer find its own name
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: ^127\.0\.1\.1\s
+        line: "127.0.1.1\t{{ recorder_hostname }}"
+
+    # Printing to a serial console can stop a processor for 20 ms, and USB audio
+    # is lost meanwhile. The log still gets every message.
+    - name: Show only kernel errors on the console
+      ansible.builtin.copy:
+        content: |
+          kernel.printk = 4 4 1 7
+        dest: /etc/sysctl.d/90-liverex.conf
+        mode: "0644"
+      notify: Apply the kernel settings
+
+    # LiveRex
+
+    - name: Create the user
+      ansible.builtin.user:
+        name: liverex
+        groups: audio
+        append: true
+        system: true
+        home: /var/lib/liverex
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Create the folders
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "0755"
+      loop:
+        - { path: /opt/liverex, owner: root }
+        - { path: /var/cache/liverex, owner: root }
+        - { path: /media, owner: root }
+        - { path: "{{ data_dir }}/recordings", owner: liverex }
+        - { path: "{{ data_dir }}/exports", owner: liverex }
+
+    - name: Find the kind of processor
+      ansible.builtin.command: dpkg --print-architecture
+      register: arch
+      changed_when: false
+      check_mode: false
+
+    - name: Download LiveRex
+      ansible.builtin.get_url:
+        url: "{{ liverex_url }}"
+        dest: /var/cache/liverex/liverex.tar.gz
+        force: true
+        mode: "0644"
+      vars:
+        liverex_arch: "{{ 'arm' if arch.stdout == 'armhf' else arch.stdout }}"
+      when: liverex_archive | length == 0
+
+    - name: Copy LiveRex
+      ansible.builtin.copy:
+        src: "{{ liverex_archive }}"
+        dest: /var/cache/liverex/liverex.tar.gz
+        mode: "0644"
+      when: liverex_archive | length > 0
+
+    - name: Unpack LiveRex
+      ansible.builtin.unarchive:
+        src: /var/cache/liverex/liverex.tar.gz
+        dest: /var/cache/liverex
+        remote_src: true
+        owner: root
+        group: root
+        extra_opts: --strip-components=1
+
+    - name: Install LiveRex
+      ansible.builtin.copy:
+        src: /var/cache/liverex/liverex
+        dest: /opt/liverex/liverex
+        remote_src: true
+        mode: "0755"
+      notify: Restart liverex
+
+    - name: Install the services and rules
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - { src: liverex.service, dest: /etc/systemd/system/ }
+        - { src: liverex-usb@.service, dest: /etc/systemd/system/ }
+        - { src: 49-liverex-usb.rules, dest: /etc/polkit-1/rules.d/ }
+        - { src: 90-liverex-usb.rules, dest: /etc/udev/rules.d/ }
+        - { src: 90-liverex-audio.rules, dest: /etc/udev/rules.d/ }
+      notify:
+        - Reload udev
+        - Restart liverex
+
+    - name: Create the settings folder
+      ansible.builtin.file:
+        path: /etc/systemd/system/liverex.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Write the settings
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: liverex.env.j2, dest: /etc/liverex.env, mode: "0600" }
+        - { src: liverex.conf.j2, dest: /etc/systemd/system/liverex.service.d/10-data.conf, mode: "0644" }
+      diff: false
+      notify: Restart liverex
+
+    - name: Start LiveRex
+      ansible.builtin.systemd_service:
+        name: liverex
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    # Samba
+
+    - name: Configure Samba
+      ansible.builtin.template:
+        src: smb.conf.j2
+        dest: /etc/samba/smb.conf
+        mode: "0644"
+        validate: testparm -s %s
+      notify: Restart Samba
+
+    - name: Set the Samba password
+      ansible.builtin.command: smbpasswd -s -a liverex
+      args:
+        stdin: "{{ smb_password }}\n{{ smb_password }}"
+      changed_when: false
+      no_log: true
+
+    - name: Announce the recorder in the network
+      ansible.builtin.template:
+        src: avahi.service.j2
+        dest: /etc/avahi/services/liverex.service
+        mode: "0644"
+
+    - name: Start Samba
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: [smbd, avahi-daemon, wsdd2]
+
+    # Wi-Fi
+
+    - name: Make a Wi-Fi network
+      when: wifi_password | length > 0
+      block:
+        - name: Install the access point
+          ansible.builtin.apt:
+            name: [hostapd, iw, rfkill, wireless-regdb]
+            install_recommends: false
+          register: packages
+          retries: 5
+          delay: 5
+          until: packages is success
+
+        - name: Look for NetworkManager
+          ansible.builtin.stat:
+            path: /etc/NetworkManager/conf.d
+          register: network_manager
+
+        - name: Keep NetworkManager away from the access point
+          ansible.builtin.copy:
+            content: |
+              [keyfile]
+              unmanaged-devices=interface-name:{{ wifi_interface }}
+            dest: /etc/NetworkManager/conf.d/liverex.conf
+            mode: "0644"
+          when: network_manager.stat.exists
+          register: unmanaged
+
+        - name: Apply the NetworkManager settings # noqa: no-handler
+          ansible.builtin.systemd_service:
+            name: NetworkManager
+            state: reloaded
+          when: unmanaged is changed
+
+        - name: Give the access point an address
+          ansible.builtin.template:
+            src: wifi.network.j2
+            dest: /etc/systemd/network/20-liverex-wifi.network
+            mode: "0644"
+          notify: Reload networkd
+
+        - name: Start systemd-networkd
+          ansible.builtin.systemd_service:
+            name: systemd-networkd
+            enabled: true
+            state: started
+
+        - name: Configure the access point
+          ansible.builtin.template:
+            src: hostapd.conf.j2
+            dest: /etc/hostapd/hostapd.conf
+            mode: "0600"
+          diff: false
+          notify: Restart hostapd
+
+        - name: Switch the radio on
+          ansible.builtin.command: rfkill unblock wlan
+          changed_when: false
+
+        - name: Start the access point
+          ansible.builtin.systemd_service:
+            name: hostapd
+            enabled: true
+            masked: false
+            state: started
+
+    - name: Apply all changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check that the page answers
+      ansible.builtin.uri:
+        url: http://127.0.0.1/
+      register: page
+      retries: 10
+      delay: 1
+      until: page is success
+
+  handlers:
+    - name: Apply the kernel settings
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/90-liverex.conf
+      changed_when: true
+    - name: Reload udev
+      ansible.builtin.shell: udevadm control --reload && udevadm trigger --action=add --subsystem-match=usb && udevadm settle
+      changed_when: true
+    - name: Restart avahi
+      ansible.builtin.systemd_service: { name: avahi-daemon, state: restarted }
+    - name: Reload networkd
+      ansible.builtin.command: networkctl reload
+      changed_when: true
+    - name: Restart hostapd
+      ansible.builtin.systemd_service: { name: hostapd, state: restarted }
+    - name: Restart Samba
+      ansible.builtin.systemd_service: { name: smbd, state: restarted }
+    - name: Restart liverex
+      ansible.builtin.systemd_service: { name: liverex, state: restarted, daemon_reload: true }
