@@ -156,23 +156,61 @@ fn gaps(dir: &Path, source: &str) -> Result<Vec<(u64, Option<u64>, String)>> {
         .collect())
 }
 
-/// Every sample of the clock source is either its own frame or part of a gap on
-/// record. Returns the frames covered.
-fn check_main(dir: &Path) -> Result<u64> {
-    let gaps = gaps(dir, "main")?;
+/// Compares the clock source with what was played, sample by sample. The holes
+/// come from the test, never from the recording under test. Returns the frames
+/// covered.
+fn compare(rows: &[Row], holes: &[(u64, u64)]) -> std::result::Result<u64, String> {
     let mut at = 0;
-    for row in media(dir)?.iter().filter(|r| r.device == "main") {
-        assert_eq!(row.start, at, "periods must join");
+    for row in rows.iter().filter(|r| r.device == "main") {
+        if row.start != at {
+            return Err(format!("a period starts at {} instead of {at}", row.start));
+        }
         for &sample in &row.audio {
-            let lost = gaps
-                .iter()
-                .any(|(start, n, _)| (*start..start + n.unwrap_or(0)).contains(&at));
+            let lost = holes.iter().any(|&(a, n)| (a..a + n).contains(&at));
             let expected = if lost { 0. } else { stamp(at) };
-            assert_eq!(sample, expected, "frame {at}, gaps {gaps:?}");
+            if sample != expected {
+                return Err(format!("frame {at} is {sample} instead of {expected}"));
+            }
             at += 1;
         }
     }
     Ok(at)
+}
+
+fn check_main(dir: &Path, holes: &[(u64, u64)]) -> Result<u64> {
+    compare(&media(dir)?, holes).map_err(anyhow::Error::msg)
+}
+
+#[test]
+fn the_comparison_notices_a_single_wrong_frame() {
+    let row = |start: u64, end: u64| Row {
+        device: "main".into(),
+        start,
+        audio: (start..end)
+            .map(|f| {
+                if (300..400).contains(&f) {
+                    0.
+                } else {
+                    stamp(f)
+                }
+            })
+            .collect(),
+    };
+    let holes = [(300, 100)];
+    let good = || vec![row(0, 1000), row(1000, 2000)];
+    assert_eq!(compare(&good(), &holes), Ok(2000));
+    // Silence where sound survived, at the edges of the hole and far from it.
+    for (period, frame) in [(0, 0), (0, 299), (0, 400), (0, 999), (1, 0), (1, 700)] {
+        let mut rows = good();
+        rows[period].audio[frame] = 0.;
+        assert!(compare(&rows, &holes).is_err(), "{period} {frame}");
+    }
+    let mut rows = good();
+    rows[0].audio[350] = 0.1;
+    assert!(compare(&rows, &holes).is_err());
+    let mut rows = good();
+    rows[1].start += 1;
+    assert!(compare(&rows, &holes).is_err());
 }
 
 /// Clicks of a secondary, on the timeline of the project.
@@ -249,6 +287,7 @@ fn ordeal(crash: bool) -> Result<()> {
     play(&mut main, &mut aux, 14);
     let played = main.played;
     let lost = 12 * 8 + 16;
+    let holes = [(lost * PERIOD, 8 * PERIOD + 1000)];
     let expected = [(
         lost * PERIOD,
         Some(8 * PERIOD + 1000),
@@ -277,21 +316,14 @@ fn ordeal(crash: bool) -> Result<()> {
     other.finish();
     session.finish(Ok(()))?;
     if crash {
-        // The gap was in the queue of the locked database. The audio is there and
-        // in place, silent where frames were lost.
-        let rows = media(&target)?;
-        let mut at = 0;
-        for row in rows.iter().filter(|r| r.device == "main") {
-            assert_eq!(row.start, at);
-            for &s in &row.audio {
-                assert!(s == stamp(at) || s == 0., "frame {at}");
-                at += 1;
-            }
-        }
-        assert!(at > (lost + 8) * PERIOD, "recovered {at} of {played}");
+        // The gap itself was in the queue of the locked database and is not on
+        // record, so nothing but the test knows where silence belongs.
+        assert!(gaps(&target, "main")?.is_empty());
+        let end = check_main(&target, &holes)?;
+        assert!(end > (lost + 8) * PERIOD, "recovered {end} of {played}");
     } else {
         assert_eq!(gaps(&target, "main")?, expected);
-        assert_eq!(check_main(&target)?, played);
+        assert_eq!(check_main(&target, &holes)?, played);
         let db = open(&target)?;
         let stored: (i64, i64) = db.query_row(
             "SELECT m.frame,s.start_frame FROM midi m JOIN segments s ON s.id=m.segment",
@@ -310,6 +342,19 @@ fn ordeal(crash: bool) -> Result<()> {
     for at in &found {
         let error = truth.iter().map(|t| t.abs_diff(*at)).min().unwrap();
         assert!(error <= 1, "a click at {at} is off by {error}");
+    }
+    // And the other way round: none of those that survived may be missing.
+    let end = media(&target)?
+        .iter()
+        .filter(|r| r.device == "aux")
+        .map(|r| r.start + r.audio.len() as u64)
+        .max()
+        .unwrap();
+    for at in truth.iter().filter(|at| **at + 2 < end) {
+        assert!(
+            found.iter().any(|f| f.abs_diff(*at) <= 1),
+            "the click at {at} is gone, {end} frames on record"
+        );
     }
     Ok(())
 }
@@ -446,7 +491,7 @@ fn an_unplugged_input_leaves_a_gap_and_comes_back_in_place() -> Result<()> {
     let (frame, length, cause) = &found[0];
     assert_eq!(cause, "disconnect");
     assert!(frame.abs_diff(lost_at) <= 1 && (frame + length.unwrap()).abs_diff(back) <= 1);
-    assert_eq!(check_main(&path)?, played);
+    assert_eq!(check_main(&path, &[])?, played);
     let rows = media(&path)?;
     assert_eq!(rows.iter().filter(|r| r.device == "aux").count(), 2);
     for at in clicks(&path, "aux")? {
@@ -486,7 +531,7 @@ fn losing_the_clock_source_closes_everything_with_its_reason() -> Result<()> {
     );
     let end: i64 = db.query_row("SELECT end_frame FROM takes", [], |r| r.get(0))?;
     assert_eq!(end as u64, played);
-    assert_eq!(check_main(&path)?, played);
+    assert_eq!(check_main(&path, &[])?, played);
     Ok(())
 }
 
@@ -525,6 +570,6 @@ fn an_input_that_cannot_create_its_file_tries_again() -> Result<()> {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].2, "error");
     assert!((found[0].0 + found[0].1.unwrap()).abs_diff(80 * PERIOD) <= 1);
-    assert_eq!(check_main(&path)?, played);
+    assert_eq!(check_main(&path, &[])?, played);
     Ok(())
 }
