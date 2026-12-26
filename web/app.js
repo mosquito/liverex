@@ -1,4 +1,4 @@
-import { usbFiles, usbError, exportPlan, gigabytesPerHour } from './projects.mjs';
+import { usbFiles, usbError, exportPlan, gigabytesPerHour, bitrates, lossy } from './projects.mjs';
 import {
   tapTempo,
   beatUnits,
@@ -1077,7 +1077,7 @@ function drawProjects() {
     $('jobTitle').textContent =
       (state.live ? '' : 'Demo · ') +
       job.format +
-      (job.codec ? ' / ' + job.codec + (job.raw ? ' RAW' : '') : '') +
+      (job.codec ? ' / ' + job.codec + (job.bitrate ? ' ' + job.bitrate : '') + (job.raw ? ' RAW' : '') : '') +
       ' · ' +
       job.status;
     $('jobInfo').textContent =
@@ -1256,7 +1256,8 @@ function exportDialog(project, toUsb) {
       <div id="formatsOut" role="group" aria-label="Export format">
         <button value="RPP">RPP</button><button value="STEMS">STEMS</button><button value="Copy" id="nativeCopy">LiveRex</button>
       </div>
-      <label id="codecRow">Audio format<select id="codec"><option>WAV</option>${project.bits === 32 ? '' : '<option>FLAC</option>'}</select></label>
+      <label id="codecRow">Audio format<select id="codec"><option>WAV</option>${project.bits === 32 ? '' : '<option>FLAC</option>'}<option>Opus</option><option>AAC</option></select></label>
+      <label id="bitrateRow">Bitrate<select id="bitrate">${bitrates.map((n) => `<option value="${n}">${n} kbit/s per channel</option>`).join('')}</select></label>
       <label id="rawRow"><input id="raw" type="checkbox" checked>RAW Export</label>
       <div id="midiStems">
         <label><input id="metroStem" type="checkbox">Metronome · metronome.mid</label>
@@ -1272,8 +1273,9 @@ function exportDialog(project, toUsb) {
   $('target').value = toUsb ? 'usb' : 'disk';
   const saved = project.exportOptions ?? {};
   let format = saved.format ?? 'RPP';
+  $('bitrate').value = saved.bitrate ?? 128;
   if (saved.codec) {
-    if (project.bits !== 32) $('codec').value = saved.codec;
+    if (saved.codec !== 'FLAC' || project.bits !== 32) $('codec').value = saved.codec;
     $('raw').checked = saved.raw;
     $('metroStem').checked = saved.metronome;
     $('markerStem').checked = saved.markers;
@@ -1294,7 +1296,9 @@ function exportDialog(project, toUsb) {
         markers: $('markerStem').checked,
         raw: $('raw').checked,
         codec: $('codec').value,
+        ...(lossy($('codec').value) ? { bitrate: +$('bitrate').value } : {}),
       });
+    $('bitrateRow').hidden = !options.bitrate;
     $('explain').textContent = copy
       ? 'Copy the full LiveRex project, including audio between takes.'
       : !stems
@@ -1302,6 +1306,8 @@ function exportDialog(project, toUsb) {
         : options.raw
           ? 'Full session, including disarmed inputs and audio between takes.'
           : 'Join takes without pauses. Use silence for disarmed inputs.';
+    if (options.bitrate)
+      $('explain').textContent += ' Small files to listen and rehearse. Use WAV or FLAC to mix.';
     const plan = exportPlan(project, options);
     $('destination').hidden = !usb;
     const drive = currentDrive() ?? { name: 'No USB drive', free: 0, status: 'Disconnected' };

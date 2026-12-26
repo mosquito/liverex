@@ -9,6 +9,15 @@ impl Drop for Pipe {
     }
 }
 fn ffmpeg() -> Command {
+    // It takes every core it can get, and would inherit the priority of the
+    // recorder. A recording that runs meanwhile goes first.
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut cmd = command("nice");
+        cmd.args(["-n", "39", "ffmpeg"]);
+        cmd
+    };
+    #[cfg(not(unix))]
     let mut cmd = command("ffmpeg");
     cmd.args(["-nostdin", "-v", "error", "-xerror", "-n"]);
     cmd
@@ -26,7 +35,13 @@ fn close(reader: &mut Option<Pipe>, w: &Work) -> Result<()> {
 pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
     let bytes = if w.project["bits"] == 32 { 4 } else { 3 };
     let format = if bytes == 4 { "f32le" } else { "s24le" };
-    let wav = w.options["codec"] == "WAV";
+    let codec = string(&w.options["codec"])?;
+    let extension = match codec {
+        "WAV" => "wav",
+        "Opus" => "opus",
+        "AAC" => "m4a",
+        _ => "flac",
+    };
     let banks = array(&w.project["banks"]);
     let length = plan.spans.iter().map(|(a, b)| b - a).sum::<i64>();
     ensure!(length > 0, "Empty selection");
@@ -52,7 +67,7 @@ pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
             let file = w.out.join(format!(
                 "{:02} {name}.{}",
                 i + 1 + num(&bank["offset"]) as usize,
-                if wav { "wav" } else { "flac" }
+                extension
             ));
             let filter = if let Some(r) = t.right {
                 format!("pan=stereo|c0=c{}|c1=c{r}", t.left)
@@ -60,11 +75,18 @@ pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
                 format!("pan=mono|c0=c{}", t.left)
             };
             cmd.args(["-map", "0:a", "-af", &filter, "-c:a"]);
-            if wav {
-                cmd.arg(format!("pcm_{format}")).args(["-rf64", "auto"]);
-            } else {
-                cmd.args(["flac", "-frame_size", "4096"]);
-            }
+            let width = if t.right.is_some() { 2 } else { 1 };
+            let bitrate = format!("{}k", num(&w.options["bitrate"]) * width);
+            match codec {
+                "WAV" => cmd.arg(format!("pcm_{format}")).args(["-rf64", "auto"]),
+                // Opus knows no other rate that keeps the whole range.
+                "Opus" => cmd.args(["libopus", "-vbr", "on", "-ar", "48000", "-b:a", &bitrate]),
+                "AAC" => {
+                    let rate = plan.rate.min(96000).to_string();
+                    cmd.args(["aac", "-ar", &rate, "-b:a", &bitrate])
+                }
+                _ => cmd.args(["flac", "-frame_size", "4096"]),
+            };
             cmd.arg(&file);
             files.push(file);
         }

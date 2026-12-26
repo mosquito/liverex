@@ -157,6 +157,9 @@ impl Work {
         self.check()
     }
 }
+/// What a lossy file may take for each of its channels, in kbit/s.
+const BITRATES: [u64; 5] = [64, 96, 128, 192, 256];
+
 pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V)> {
     let id = string(&project["id"])?;
     let format = string(&p["format"])?;
@@ -166,10 +169,19 @@ pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V
     let mut max = num(&project["maxFile"]);
     if format == "STEMS" {
         let float = project["bits"] == 32;
+        let lossy = p["codec"] == "Opus" || p["codec"] == "AAC";
         ensure!(
-            p["raw"].is_boolean() && (p["codec"] == "WAV" || !float && p["codec"] == "FLAC"),
+            p["raw"].is_boolean()
+                && (p["codec"] == "WAV" || lossy || !float && p["codec"] == "FLAC"),
             "Invalid STEMS format"
         );
+        if lossy {
+            ensure!(
+                p["bitrate"].as_u64().is_some_and(|b| BITRATES.contains(&b)),
+                "Invalid bitrate"
+            );
+            options["bitrate"] = p["bitrate"].clone();
+        }
         if p["raw"] == false {
             duration = array(&project["takes"])
                 .iter()
@@ -182,7 +194,12 @@ pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V
             options[key] = p.get(key).cloned().unwrap_or(json!(false));
             ensure!(options[key].is_boolean(), "Invalid MIDI option")
         }
-        let unit = duration * num(&project["rate"]) * (if float { 4 } else { 3 }) / 1000;
+        let unit = if lossy {
+            // The bitrate is an average, and loud music takes more.
+            duration * num(&p["bitrate"]) * 11 / 80
+        } else {
+            duration * num(&project["rate"]) * (if float { 4 } else { 3 }) / 1000
+        };
         bytes = (unit * array(&project["channels"]).len() as u64) as f64;
         max =
             unit * (if array(&project["channels"])
@@ -602,6 +619,102 @@ mod tests {
             Ok(())
         })?;
         assert_eq!(frames, 14);
+        Ok(())
+    }
+
+    #[test]
+    fn lossy_stems_keep_the_length_and_the_start() -> Result<()> {
+        use liverex::project::{Project, Settings};
+        let root = tempfile::tempdir()?;
+        let root = root.path().canonicalize()?;
+        for (rate, bits) in [(48000, 24), (44100, 32)] {
+            let format = liverex::audio::Format {
+                channels: 9,
+                rate,
+                bits,
+            };
+            let device = "main".to_owned();
+            let mut p = Project::create_named(
+                &root.join(rate.to_string()),
+                &Settings { device, format },
+                "Desk",
+            )?;
+            let layout = format!("[{}]", [include_str!("../channel.json"); 9].join(","));
+            let mut layout: V = serde_json::from_str(&layout)?;
+            layout[0]["pairLabel"] = layout[0]["label"].clone();
+            layout[0]["partner"] = 1.into();
+            layout[1]["partner"] = 0.into();
+            for i in 0..9 {
+                layout[i]["arm"] = true.into();
+                layout[i]["gate"] = (-100).into();
+            }
+            p.event("gates.set", &layout.to_string())?;
+            // A decaying hit at a known place, in a length no codec has frames for.
+            let (frames, hit) = (rate as usize * 2 + 1234, rate as usize / 2);
+            let mut audio = vec![0.; frames * 9];
+            for (i, frame) in audio
+                .as_chunks_mut::<9>()
+                .0
+                .iter_mut()
+                .enumerate()
+                .skip(hit)
+            {
+                let t = (i - hit) as f32 / rate as f32;
+                frame.fill((-t * 20.).exp() * (t * 440. * std::f32::consts::TAU).cos() * 0.5);
+            }
+            for chunk in audio.chunks(480 * 9) {
+                p.write(chunk)?;
+            }
+            let dir = p.path().to_owned();
+            p.finish(None)?;
+            let id = dir.file_name().unwrap().to_str().unwrap();
+            let devices = [json!({"id":"main","name":"Desk","rate":rate,"count":9})];
+            let project = archive::read(dir.parent().unwrap(), id, &devices)?;
+            for (codec, ext) in [("Opus", "opus"), ("AAC", "m4a")] {
+                let out = tempfile::tempdir()?;
+                Work {
+                    dir: dir.clone(),
+                    out: out.path().to_owned(),
+                    project: project.clone(),
+                    options: json!({"format":"STEMS","codec":codec,"bitrate":128,"raw":true}),
+                    cancel: Default::default(),
+                    millionths: Default::default(),
+                }
+                .run()?;
+                let files: Vec<_> = fs::read_dir(out.path())?
+                    .map(|f| Ok(f?.path()))
+                    .collect::<Result<_>>()?;
+                assert_eq!(files.len(), 8);
+                for file in files {
+                    assert_eq!(file.extension().unwrap(), ext);
+                    let sound = Command::new("ffmpeg")
+                        .args(["-v", "error", "-i"])
+                        .arg(&file)
+                        .args(["-ac", "1", "-ar", &rate.to_string(), "-f", "f32le", "-"])
+                        .output()?
+                        .stdout;
+                    let sound: Vec<_> = sound
+                        .as_chunks()
+                        .0
+                        .iter()
+                        .map(|b| f32::from_le_bytes(*b))
+                        .collect();
+                    assert!(
+                        sound.len().abs_diff(frames) <= 1,
+                        "{codec} {rate} {}",
+                        sound.len()
+                    );
+                    let match_at = |shift: usize| -> f32 {
+                        (hit..hit + 4000)
+                            .map(|i| audio[i * 9] * sound[i + shift - 50])
+                            .sum()
+                    };
+                    let best = (0..=100).max_by(|a, b| match_at(*a).total_cmp(&match_at(*b)));
+                    let shift = best.unwrap() as i64 - 50;
+                    assert!(shift.abs() <= 1, "{codec} {rate} moved by {shift}");
+                }
+            }
+        }
         Ok(())
     }
 

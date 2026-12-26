@@ -89,7 +89,7 @@ only projects that closed successfully.
 
 Get the click samples with `git lfs pull`. Then build the Rust executable and
 start the server. It contains the browser files and the clicks.
-Install FFmpeg for WAV and FLAC export.
+Install FFmpeg for WAV, FLAC, Opus and AAC export.
 
 ```sh
 cargo build --release --bin liverex

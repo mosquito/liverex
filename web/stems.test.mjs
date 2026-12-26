@@ -64,6 +64,40 @@ test('preserve PCM frames, cuts, gaps and per-channel silence', async (t) => {
   }
 });
 
+test('keep the length and the start in lossy files', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'stems-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const length = 97234;
+  const pcm = Buffer.alloc(length * 3);
+  for (let i = 24000; i < 28000; i++)
+    pcm.writeIntLE(Math.round(4e6 * Math.exp((24000 - i) / 2000) * Math.cos((i - 24000) / 17)), i * 3, 3);
+  const input = ['-f', 's24le', '-ac', '1', '-ar', '48000', '-i', 'pipe:0', '-c:a', 'wavpack'];
+  execFileSync('ffmpeg', ['-v', 'error', ...input, join(dir, 'in.wv')], { input: pcm });
+  const plan = {
+    channels: 1,
+    rate: 48000,
+    bits: 24,
+    length,
+    tracks: [{ indices: [0], name: 'Test' }],
+    blocks: [{ path: 'in.wv', skip: 0, count: length, offset: 0, armed: [] }],
+  };
+  await assert.rejects(stems(dir, dir, plan, 'Opus', undefined, undefined, 100));
+  for (const [codec, file] of [
+    ['Opus', '01 Test.opus'],
+    ['AAC', '01 Test.m4a'],
+  ]) {
+    await stems(dir, dir, plan, codec, undefined, undefined, 128);
+    const sound = execFileSync('ffmpeg', ['-v', 'error', '-i', join(dir, file), '-f', 's24le', 'pipe:1']);
+    assert.equal(sound.length, pcm.length);
+    const match = (shift) => {
+      let sum = 0;
+      for (let i = 24000; i < 28000; i++) sum += pcm.readIntLE(i * 3, 3) * sound.readIntLE((i + shift) * 3, 3);
+      return sum;
+    };
+    for (let shift = -50; shift <= 50; shift++) assert.ok(match(shift) <= match(0), `${codec} ${shift}`);
+  }
+});
+
 import { readFileSync, writeFileSync } from 'node:fs';
 import { timeline } from './timeline.mjs';
 import { writeRpp } from './rpp.mjs';

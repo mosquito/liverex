@@ -75,6 +75,14 @@ test('plan full and joined exports without changing the source', () => {
   assert.equal(exportPlan(project, { ...options, raw: true }).duration, 10000);
   assert.equal(exportPlan({ ...project, takes: [] }, options), null);
   assert.equal(exportPlan({ ...project, bits: 32 }, { ...options, codec: 'FLAC' }), null);
+  for (const codec of ['Opus', 'AAC']) {
+    const small = exportPlan({ ...project, bits: 32 }, { ...options, codec, bitrate: 96 });
+    const wav = exportPlan(project, options);
+    assert.equal(small.bitrate, 96);
+    assert.ok(Math.abs(wav.size / small.size - (48 * 8 * (project.bits === 32 ? 4 : 3)) / 96 / 1.1) < 1e-9);
+    assert.equal(exportPlan(project, { ...options, codec }), null);
+    assert.equal(exportPlan(project, { ...options, codec, bitrate: 100 }), null);
+  }
   assert.equal(exportPlan(project, { format: 'RPP', target: 'disk', raw: true }), null);
   assert.equal(exportPlan(project, { format: 'Copy', target: 'disk' }), null);
 });

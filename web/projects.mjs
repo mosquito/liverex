@@ -7,8 +7,17 @@ export const channelCount = (inputs) =>
 export const gigabytesPerHour = ({ inputs, bits }) =>
   ((channelCount(inputs) * 48000 * 3600 * bits) / 8 / 1e9) * 0.55;
 
+// What a lossy file may take for each of its channels, in kbit/s.
+export const bitrates = [64, 96, 128, 192, 256];
+export const lossy = (codec) => ['Opus', 'AAC'].includes(codec);
+// Bytes per millisecond. The bitrate is an average, and loud music takes more.
+const packedRate = (bitrate) => (bitrate * 1.1) / 8;
+export const extension = (codec) => (codec === 'AAC' ? 'm4a' : codec.toLowerCase());
+export const validCodec = (codec, bits, bitrate) =>
+  codec === 'WAV' || (codec === 'FLAC' && bits !== 32) || (lossy(codec) && bitrates.includes(bitrate));
+
 export function exportPlan(project, options) {
-  const { format, raw, codec, target, metronome = false, markers = false } = options;
+  const { format, raw, codec, bitrate, target, metronome = false, markers = false } = options;
   if (
     typeof metronome !== 'boolean' ||
     typeof markers !== 'boolean' ||
@@ -24,17 +33,15 @@ export function exportPlan(project, options) {
     const duration =
       raw || format === 'RPP' ? project.duration : project.takes.reduce((sum, t) => sum + t.end - t.start, 0);
     if (!duration || !['RPP', 'STEMS'].includes(format)) return null;
-    if (
-      format === 'STEMS' &&
-      (typeof raw !== 'boolean' || !['WAV', 'FLAC'].includes(codec) || (codec === 'FLAC' && bytes === 4))
-    )
+    if (format === 'STEMS' && (typeof raw !== 'boolean' || !validCodec(codec, project.bits, bitrate)))
       return null;
+    const packed = format === 'STEMS' && lossy(codec);
     return {
       duration,
-      size: ((duration / 1000) * project.rate * count * bytes) / 1e9,
+      size: (packed ? duration * packedRate(bitrate) * count : (duration / 1000) * project.rate * count * bytes) / 1e9,
       format,
       target,
-      ...(format === 'STEMS' ? { raw, codec, metronome, markers } : {}),
+      ...(format === 'STEMS' ? { raw, codec, ...(packed ? { bitrate } : {}), metronome, markers } : {}),
     };
   }
   if (!project || !['disk', 'usb'].includes(target)) return null;
@@ -42,11 +49,12 @@ export function exportPlan(project, options) {
     if ((format === 'Copy' && target !== 'usb') || raw !== undefined || codec !== undefined) return null;
     return { duration: project.duration, size: project.size, format, target };
   }
-  if (format !== 'STEMS' || typeof raw !== 'boolean' || !['WAV', 'FLAC'].includes(codec)) return null;
+  if (format !== 'STEMS' || typeof raw !== 'boolean' || !validCodec(codec, project.bits, bitrate)) return null;
   const duration = raw ? project.duration : project.takes.reduce((ms, t) => ms + t.end - t.start, 0);
   const bytes = project.bits === 32 ? 4 : 3;
-  if (!duration || (bytes === 4 && codec === 'FLAC')) return null;
-  const size = ((channelCount(project.inputs) * duration * 48 * bytes) / 1e9) * (codec === 'FLAC' ? 0.65 : 1);
+  if (!duration) return null;
+  const rate = lossy(codec) ? packedRate(bitrate) : 48 * bytes * (codec === 'FLAC' ? 0.65 : 1);
+  const size = (channelCount(project.inputs) * duration * rate) / 1e9;
   const midi = [];
   if (metronome || markers) {
     const changes = [],
@@ -68,7 +76,7 @@ export function exportPlan(project, options) {
     if (metronome) midi.push({ name: 'metronome.mid', changes });
     if (markers) midi.push({ name: 'markers.mid', points });
   }
-  return { format, target, raw, codec, duration, size, midi };
+  return { format, target, raw, codec, ...(lossy(codec) ? { bitrate } : {}), duration, size, midi };
 }
 
 export function deviceFolder(name, used) {
@@ -92,7 +100,7 @@ export function usbFiles(project, plan) {
   if (plan.format === 'STEMS') {
     const count = channelCount(project.inputs);
     for (let i = 1; i <= count; i++)
-      add('Input ' + String(i).padStart(2, '0') + '.' + plan.codec.toLowerCase(), plan.size / count);
+      add('Input ' + String(i).padStart(2, '0') + '.' + extension(plan.codec), plan.size / count);
     for (const item of plan.midi) add(item.name);
   } else {
     add(plan.format === 'Copy' ? 'project.sqlite3' : 'session.rpp');

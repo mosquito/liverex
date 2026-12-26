@@ -46,7 +46,13 @@ folder of the recorder.
 ![Export as separate files](images/export-stems.png)
 
 - **Audio format**: WAV works everywhere. FLAC is smaller and sounds exactly the
-  same. LiveRex needs FFmpeg for both.
+  same. **Opus** and **AAC** are much smaller, but lose a little sound. Take
+  them to listen and to rehearse, not to mix. AAC also opens on an iPhone and
+  in Logic. LiveRex needs FFmpeg for all of them.
+- **Bitrate**, only for Opus and AAC: more is better and larger. It is an
+  average, so loud places can take more than quiet ones. It counts for each
+  channel, so a stereo file gets twice as much. One hour of 18 channels takes
+  about 1 GB at 128 kbit/s, and about 9 GB as WAV. Opus files always have 48 kHz.
 - **RAW Export** on: the whole evening, from beginning to end.
 - **RAW Export** off: only the takes, one directly after the other. Channels
   that you switched off are silent.

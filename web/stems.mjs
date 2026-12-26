@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { extension, validCodec } from './projects.mjs';
 
 function run(args, signal) {
   const child = spawn('ffmpeg', ['-nostdin', '-v', 'error', '-xerror', '-n', ...args], {
@@ -15,8 +16,8 @@ function run(args, signal) {
   return { child, done };
 }
 
-export async function stems(dir, out, plan, codec, signal, progress = () => {}) {
-  if (!plan.length || !['WAV', 'FLAC'].includes(codec) || (codec === 'FLAC' && plan.bits === 32))
+export async function stems(dir, out, plan, codec, signal, progress = () => {}, bitrate = 128) {
+  if (!plan.length || !validCodec(codec, plan.bits, bitrate))
     throw new Error('Invalid STEMS format or empty selection');
   const bytes = plan.bits === 32 ? 4 : 3,
     stride = bytes * plan.channels;
@@ -27,7 +28,7 @@ export async function stems(dir, out, plan, codec, signal, progress = () => {}) 
       String(i + 1 + (plan.offset ?? 0)).padStart(2, '0') +
       ' ' +
       t.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
-    t.file = name + '.' + codec.toLowerCase();
+    t.file = name + '.' + extension(codec);
     const [a, b] = t.indices;
     args.push(
       '-map',
@@ -35,10 +36,12 @@ export async function stems(dir, out, plan, codec, signal, progress = () => {}) 
       '-af',
       b === undefined ? 'pan=mono|c0=c' + a : 'pan=stereo|c0=c' + a + '|c1=c' + b,
       '-c:a',
-      codec === 'FLAC' ? 'flac' : 'pcm_' + format,
     );
-    if (codec === 'WAV') args.push('-rf64', 'auto');
-    else args.push('-frame_size', '4096');
+    const rate = bitrate * t.indices.length + 'k';
+    if (codec === 'WAV') args.push('pcm_' + format, '-rf64', 'auto');
+    else if (codec === 'Opus') args.push('libopus', '-vbr', 'on', '-ar', '48000', '-b:a', rate);
+    else if (codec === 'AAC') args.push('aac', '-ar', String(Math.min(plan.rate, 96000)), '-b:a', rate);
+    else args.push('flac', '-frame_size', '4096');
     args.push(join(out, t.file));
   }
   const encoder = run(args, signal);
