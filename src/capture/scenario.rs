@@ -247,6 +247,15 @@ fn ordeal(crash: bool) -> Result<()> {
     let (mut aux, tap) = Device::new(session.context.epoch, 48000, 1, 10_000_000);
     other.plug(tap, aux.shared.clone());
     let mut truth = vec![];
+    let mut keys =
+        crate::midi::Port::new("keys".into(), main.shared.clone(), midi, Default::default());
+    // When each key was pressed and how much later its message arrived, in frames.
+    let mut pressed: Vec<(u64, u64)> = vec![];
+    let mut press = |frame: u64, delay: u64| {
+        let time = (i128::from(frame + delay) * 1_000_000_000 / 48000) as i64;
+        keys.receive(time, &[0x90, pressed.len() as u8, 100]);
+        pressed.push((frame, delay));
+    };
     let mut play = |main: &mut Device, aux: &mut Device, blocks: u64| {
         for _ in 0..blocks {
             main.play(PERIOD, stamp);
@@ -263,15 +272,25 @@ fn ordeal(crash: bool) -> Result<()> {
         while session.pump()? > 0 {}
         other.pump();
     }
+    press(main.played - 100, 0);
     let lock = rusqlite::Connection::open(path.join("project.sqlite3"))?;
     lock.execute_batch("BEGIN IMMEDIATE")?;
     // Sixteen periods fit, eight are lost; then an overrun in the middle of it.
-    play(&mut main, &mut aux, 20);
+    play(&mut main, &mut aux, 16);
+    // The recorder gets no further than this before the change of files below, so
+    // these two end up on either side of it.
+    let edge = main.played;
+    press(edge - 1, 0);
+    press(edge, 0);
+    play(&mut main, &mut aux, 4);
+    // In the middle of the overflow, and inside the overrun, before any block has
+    // told how long it is.
+    press(main.played - 700, 0);
     main.xrun(1000);
     aux.xrun(3000);
+    press(main.played - 500, 0);
+    press(main.played - 400, 144);
     play(&mut main, &mut aux, 4);
-    let note = main.played;
-    midi.send((note, "keys".into(), vec![0x90, 60, 100]))?;
     while session.pump()? > 0 {}
     other.pump();
     session.project.change_precision(32)?;
@@ -281,11 +300,14 @@ fn ordeal(crash: bool) -> Result<()> {
         while session.pump()? > 0 {}
         other.pump();
     }
+    press(main.played - 3000, 480);
     std::thread::sleep(Duration::from_millis(45));
     session.midi.flush(&mut session.project, false)?;
     // Finish with a full queue on both sides.
     play(&mut main, &mut aux, 14);
     let played = main.played;
+    // Pressed while the recording was being closed.
+    press(played + 900, 0);
     let lost = 12 * 8 + 16;
     let holes = [(lost * PERIOD, 8 * PERIOD + 1000)];
     let expected = [(
@@ -325,12 +347,25 @@ fn ordeal(crash: bool) -> Result<()> {
         assert_eq!(gaps(&target, "main")?, expected);
         assert_eq!(check_main(&target, &holes)?, played);
         let db = open(&target)?;
-        let stored: (i64, i64) = db.query_row(
-            "SELECT m.frame,s.start_frame FROM midi m JOIN segments s ON s.id=m.segment",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        assert_eq!(stored.0 as u64, note);
+        let stored = db
+            .prepare(
+                "SELECT m.frame,s.start_frame,s.start_frame+s.frame_count FROM midi m
+                 JOIN segments s ON s.id=m.segment ORDER BY m.id",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<(i64, i64, i64)>>>()?;
+        assert_eq!(stored.len(), pressed.len());
+        for (&(at, from, to), &(frame, delay)) in stored.iter().zip(&pressed) {
+            // Off by the delay of its delivery and nothing else.
+            let expected = (frame + delay).min(played);
+            assert!(
+                (at as u64).abs_diff(expected) <= 1,
+                "pressed at {frame}, {delay} late, stored at {at}"
+            );
+            assert!(from <= at && at <= to, "{at} is not in {from}..{to}");
+        }
+        assert_eq!(stored[1].2, edge as i64);
+        assert_eq!(stored[2].1, edge as i64);
         let end: i64 = db.query_row("SELECT end_frame FROM takes", [], |r| r.get(0))?;
         assert_eq!(end as u64, played);
         let found = gaps(&target, "aux")?;

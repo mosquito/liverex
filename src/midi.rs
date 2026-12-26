@@ -22,6 +22,43 @@ pub fn list() {
     }
 }
 
+/// One connected port, on the thread that delivers its messages.
+pub struct Port {
+    id: String,
+    clock: Arc<Shared>,
+    tx: mpsc::SyncSender<(u64, String, Vec<u8>)>,
+    lost: Arc<AtomicBool>,
+    last: u64,
+}
+
+impl Port {
+    pub fn new(
+        id: String,
+        clock: Arc<Shared>,
+        tx: mpsc::SyncSender<(u64, String, Vec<u8>)>,
+        lost: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            id,
+            clock,
+            tx,
+            lost,
+            last: 0,
+        }
+    }
+
+    /// Takes a message delivered at `time`. A late delivery is a late message:
+    /// nothing here knows when the key was pressed.
+    pub fn receive(&mut self, time: i64, data: &[u8]) {
+        // The estimate of time may step back a little, a port may not.
+        self.last = self.clock.playing_at(time).max(self.last);
+        let message = (self.last, self.id.clone(), data.to_vec());
+        if self.tx.try_send(message).is_err() {
+            self.lost.store(true, Relaxed);
+        }
+    }
+}
+
 pub struct Inputs {
     rx: mpsc::Receiver<(u64, String, Vec<u8>)>,
     selection: mpsc::Sender<Vec<String>>,
@@ -59,18 +96,14 @@ impl Inputs {
                         if active.contains_key(id) {
                             continue;
                         }
-                        let (clock, tx, key, lost) =
-                            (clock.clone(), tx.clone(), id.clone(), lost.clone());
-                        // The estimate of time may step back a little, a port may not.
-                        let mut last = 0;
+                        let mut port_in =
+                            Port::new(id.clone(), clock.clone(), tx.clone(), lost.clone());
                         if let Ok(conn) = input.connect(
                             &port,
                             "LiveRex",
                             move |_, data, _| {
-                                last = clock.now().max(last);
-                                if tx.try_send((last, key.clone(), data.to_vec())).is_err() {
-                                    lost.store(true, Relaxed);
-                                }
+                                let time = port_in.clock.since();
+                                port_in.receive(time, data);
                             },
                             (),
                         ) {

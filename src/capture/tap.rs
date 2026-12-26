@@ -107,13 +107,13 @@ impl Shared {
         })
     }
 
-    /// The frame being played at this moment. Unlike `frames` it does not move
-    /// in steps of a period, and it keeps going through a dropout.
-    pub fn now(&self) -> u64 {
+    /// The frame being played at `time`. Unlike `frames` it does not move in
+    /// steps of a period, and it keeps going through a dropout.
+    pub fn playing_at(&self, time: i64) -> u64 {
         if self.rounds.load(Relaxed) == 0 {
             return 0;
         }
-        self.frame_at(self.epoch.elapsed().as_nanos() as i64)
+        self.frame_at(time)
     }
 
     fn frame_at(&self, time: i64) -> u64 {
