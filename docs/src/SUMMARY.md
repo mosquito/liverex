@@ -33,6 +33,7 @@
 
 # For the technical person
 
+- [Build from the source code](build.md)
 - [Set up a recorder box](box.md)
 - [Settings and commands](reference.md)
 - [Files on the disk](files.md)

@@ -6,3 +6,4 @@
 !/samples/*.flac
 !/samples/*.wav
 /exports/
+/dist/

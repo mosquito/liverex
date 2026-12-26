@@ -2,8 +2,10 @@
 
 LiveRex records live sessions: all inputs of your USB audio interfaces and MIDI, on one timeline.
 
-**Read the [manual](docs/src/SUMMARY.md).** It goes step by step from installation to export, in plain words.
-To read it as a book, install [mdBook](https://rust-lang.github.io/mdBook/) and run `mdbook serve docs --open`.
+**[Download](https://github.com/mosquito/liverex/releases/latest)** for Linux, macOS and Windows.
+
+**Read the [manual](https://mosquito.github.io/liverex/).** It goes step by step from installation to export, in plain words.
+To read your local copy, install [mdBook](https://rust-lang.github.io/mdBook/) and run `mdbook serve docs --open`.
 `uv run docs/screenshots/take.py` takes its pictures again from the real program (Linux only).
 
 This file has the details for developers. The recorder uses one input as the clock for all selected devices.
@@ -57,7 +59,8 @@ cargo run --locked --release --bin liverex -- resume ./recordings/2026-12-24_18-
 
 The recorder stores settings, segment paths and take boundaries in
 `project.sqlite3`. Each start adds a file in `media/<device>/` with the name
-`multitrack-YYYY-MM-DD_HH-MM-SS.wv`. Replace spaces with underscores and\nslashes with hyphens. A numeric suffix prevents replacement.
+`multitrack-YYYY-MM-DD_HH-MM-SS.wv`. Replace spaces with underscores and
+slashes with hyphens. A numeric suffix prevents replacement.
 
 ## Limits
 
@@ -301,3 +304,13 @@ The udev rule sets a 16 MiB writeback limit for each USB disk on kernels
 that support `bdi/max_bytes` and `bdi/strict_limit`.
 File systems with Unix permissions must allow this user to write to the
 destination. Eject each volume in LiveRex before you remove the drive.
+
+## Release
+
+Publish a release on GitHub with a tag such as `v1.2.3`. The `publish` workflow takes the version from the tag,
+builds the program for every system and adds the files to the release. The version in `Cargo.toml` stays as it is.
+`.github/release.py` has the steps. The manual goes to GitHub Pages with each push to `master`.
+
+## License
+
+[Apache License 2.0](LICENSE)

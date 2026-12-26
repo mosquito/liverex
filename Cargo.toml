@@ -2,6 +2,10 @@
 name = "liverex"
 version = "0.1.0"
 edition = "2024"
+description = "Multitrack recorder for live sessions: USB audio and MIDI on one timeline"
+license = "Apache-2.0"
+repository = "https://github.com/mosquito/liverex"
+homepage = "https://mosquito.github.io/liverex/"
 publish = false
 
 [dependencies]

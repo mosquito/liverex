@@ -1,51 +1,50 @@
 # Install on Linux
 
-Open a terminal and follow the steps in order.
+You need a system from 2022 or later, for example Debian 12, Ubuntu 22.04 or
+Raspberry Pi OS of the same age. A RISC-V board needs a newer one, such as
+Debian 13. Open a terminal and follow the steps in order.
 
-## 1. Install the tools
+## 1. Install the helper programs
 
 On Debian, Ubuntu and Raspberry Pi OS:
 
 ```sh
-sudo apt install git git-lfs build-essential cmake pkg-config libclang-dev libasound2-dev ffmpeg
+sudo apt install alsa-utils ffmpeg
 ```
 
 On Arch Linux:
 
 ```sh
-sudo pacman -S git git-lfs base-devel cmake clang alsa-lib ffmpeg
+sudo pacman -S alsa-lib ffmpeg
 ```
 
-Then install Rust 1.97 or later from [rustup.rs](https://rustup.rs).
+## 2. Download and unpack
 
-## 2. Get the source code
+Set the kind of your computer first:
 
-Replace `REPOSITORY` with the address of the LiveRex repository.
+| Computer | Kind |
+| --- | --- |
+| Normal PC | `amd64` |
+| Raspberry Pi with a 64-bit system | `arm64` |
+| Raspberry Pi 2 or later with a 32-bit system | `arm` |
+| RISC-V board | `riscv64` |
+
+For a normal PC, run these commands. For another computer, change `amd64` in the
+first line.
 
 ```sh
-git lfs install
-git clone REPOSITORY liverex
-cd liverex
-git lfs pull
+KIND=amd64
+curl -LO https://github.com/mosquito/liverex/releases/latest/download/liverex-linux-$KIND.tar.gz
+tar xf liverex-linux-$KIND.tar.gz
+cd liverex-linux-$KIND
 ```
 
-The last command downloads the metronome sounds. Without them the build stops
-and tells you to run it.
-
-## 3. Build
-
-```sh
-cargo build --locked --release --bin liverex
-```
-
-This takes a few minutes. The finished program is `target/release/liverex`.
-
-## 4. Check that it sees your interface
+## 3. Check that it sees your interface
 
 Connect the interface and switch it on. Then run:
 
 ```sh
-./target/release/liverex list
+./liverex list
 ```
 
 Your interface must be in the list. If it is not, your user may not have access

@@ -1,52 +1,41 @@
 # Install on macOS
 
-Open the **Terminal** app and follow the steps in order.
+You need macOS 11 or later. Open the **Terminal** app and follow the steps in
+order.
 
-## 1. Install the tools
+## 1. Download and unpack
 
-Install Apple's command line tools. A window opens and asks you to confirm.
-
-```sh
-xcode-select --install
-```
-
-Install [Homebrew](https://brew.sh), then the other tools:
+On a Mac with an Apple chip:
 
 ```sh
-brew install git-lfs cmake ffmpeg
+curl -LO https://github.com/mosquito/liverex/releases/latest/download/liverex-macos-arm64.tar.gz
+tar xf liverex-macos-arm64.tar.gz
+cd liverex-macos-arm64
 ```
 
-Then install Rust 1.97 or later from [rustup.rs](https://rustup.rs).
-
-## 2. Get the source code
-
-Replace `REPOSITORY` with the address of the LiveRex repository.
+On a Mac with an Intel chip:
 
 ```sh
-git lfs install
-git clone REPOSITORY liverex
-cd liverex
-git lfs pull
+curl -LO https://github.com/mosquito/liverex/releases/latest/download/liverex-macos-amd64.tar.gz
+tar xf liverex-macos-amd64.tar.gz
+cd liverex-macos-amd64
 ```
 
-The last command downloads the metronome sounds. Without them the build stops
-and tells you to run it.
+> [!NOTE]
+> The program has no Apple signature. If you download the file with a browser
+> instead, macOS refuses to open it. Then run `xattr -d com.apple.quarantine
+> liverex` in the unpacked folder.
 
-## 3. Build
+If you want WAV or FLAC files later, install [Homebrew](https://brew.sh) and run
+`brew install ffmpeg`.
 
-```sh
-cargo build --locked --release --bin liverex
-```
-
-This takes a few minutes. The finished program is `target/release/liverex`.
-
-## 4. Allow the microphone
+## 2. Allow the microphone
 
 macOS treats every audio input as a microphone. Without permission, a recording
 contains only silence.
 
-1. Connect the interface and run `./target/release/liverex list`. Your interface
-   must be in the list.
+1. Connect the interface and run `./liverex list`. Your interface must be in the
+   list.
 2. When macOS asks whether Terminal may use the microphone, choose **Allow**.
 3. If it does not ask, open **System Settings → Privacy & Security →
    Microphone** and switch on **Terminal**.

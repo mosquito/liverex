@@ -1,0 +1,117 @@
+name: publish
+
+on:
+  release:
+    types: [published]
+  # Builds the same files without a release, to try the workflow.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Everything but macOS is cross-compiled. Debian 12 has an old C library, so
+  # the program also starts on Ubuntu 22.04 and on Raspberry Pi OS of the same
+  # age. Debian supports RISC-V only since version 13.
+  linux-windows:
+    strategy:
+      matrix:
+        include:
+          - { name: linux-amd64, debian: bookworm }
+          - { name: linux-arm64, debian: bookworm }
+          - { name: linux-arm, debian: bookworm }
+          - { name: linux-riscv64, debian: trixie }
+          - { name: windows-amd64, debian: bookworm }
+          - { name: windows-arm64, debian: trixie }
+    runs-on: ubuntu-latest
+    container: rust:1-slim-${{ matrix.debian }}
+    steps:
+      - run: apt-get update
+      - run: apt-get install -y --no-install-recommends git git-lfs ca-certificates python3
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - name: Set version from tag
+        if: github.event_name == 'release'
+        run: python3 .github/release.py version
+      - run: python3 .github/release.py tools ${{ matrix.name }}
+      - run: python3 .github/release.py build ${{ matrix.name }}
+      - run: python3 .github/release.py package ${{ matrix.name }}
+      - if: startsWith(matrix.name, 'linux')
+        run: python3 .github/release.py check ${{ matrix.name }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: dist/
+
+  # The Apple SDK may be used only on a Mac. One Mac builds for both processors.
+  macos:
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    strategy:
+      matrix:
+        name: [ macos-arm64, macos-amd64 ]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Set version from tag
+        if: github.event_name == 'release'
+        run: python .github/release.py version
+      - run: python .github/release.py tools ${{ matrix.name }}
+      - run: python .github/release.py build ${{ matrix.name }}
+      - run: python .github/release.py package ${{ matrix.name }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: dist/
+
+  # Start the programs on the real systems.
+  check:
+    needs: [ linux-windows, macos ]
+    strategy:
+      matrix:
+        include:
+          - { name: windows-amd64, os: windows-latest }
+          - { name: windows-arm64, os: windows-11-arm }
+          - { name: macos-arm64, os: macos-15 }
+          - { name: macos-amd64, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Set version from tag
+        if: github.event_name == 'release'
+        run: python .github/release.py version
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.name }}
+          path: dist/
+      - run: python .github/release.py check ${{ matrix.name }}
+
+  publish:
+    needs: check
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist/
+          merge-multiple: true
+      - run: python3 .github/release.py checksums
+      - name: Upload binaries to GitHub Release
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -6,12 +6,12 @@ x86 mini PC and on a Raspberry Pi 4 with 64-bit Debian.
 
 ## Install the service
 
-[Build the program](install-linux.md) first. Then run these commands as root in
-the source folder:
+[Download and unpack LiveRex](install-linux.md) first. Then run these commands as
+root in the unpacked folder:
 
 ```sh
 useradd --system --home-dir /var/lib/liverex --groups audio liverex
-install -D -m 755 target/release/liverex /opt/liverex/liverex
+install -D -m 755 liverex /opt/liverex/liverex
 install -m 644 deploy/liverex.service /etc/systemd/system/
 install -m 600 /dev/null /etc/liverex.env
 ```
@@ -40,10 +40,11 @@ on port 80, on all networks of the computer. It keeps projects in
 ## Update
 
 Never update during a recording. Open the page and check that the state is
-**Idle** and that no export is running.
+**Idle** and that no export is running. Then unpack the new version and run in its
+folder:
 
 ```sh
-install -m 755 target/release/liverex /opt/liverex/liverex.new
+install -m 755 liverex /opt/liverex/liverex.new
 cp -p /opt/liverex/liverex /opt/liverex/liverex.old
 mv /opt/liverex/liverex.new /opt/liverex/liverex
 systemctl restart liverex
@@ -54,7 +55,7 @@ To go back, copy `liverex.old` over `liverex` and restart the service.
 ## USB drives
 
 To mount USB drives automatically under `/media`, install `udisks2` and the
-rules from the source folder:
+rules from the same folder:
 
 ```sh
 install -d -m 755 /media

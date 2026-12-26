@@ -24,6 +24,10 @@ fn main() -> Result<()> {
     if args == ["serve"] {
         return daemon::run();
     }
+    if args == ["--version"] {
+        println!("liverex {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let host = cpal::default_host();
     let (path, id, bits, saved) = match args.as_slice() {
         [cmd, path] if cmd == "recover" => return liverex::recovery::recover(Path::new(path)),

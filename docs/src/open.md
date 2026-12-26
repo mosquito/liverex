@@ -5,12 +5,12 @@
 If somebody gave you a ready recorder box, it starts by itself. Ask for its
 address and go to [the first screen](#the-first-screen).
 
-On your own computer, open a terminal in the `liverex` folder and start it:
+On your own computer, open a terminal in the unpacked LiveRex folder and start it:
 
 | System | Command |
 | --- | --- |
-| Linux, macOS | `./target/release/liverex serve` |
-| Windows | `.\target\release\liverex.exe serve` |
+| Linux, macOS | `./liverex serve` |
+| Windows | `.\liverex.exe serve` |
 
 Leave this window open. **It is the recorder.** If you close it, recording stops.
 
@@ -44,7 +44,7 @@ in your network, stop LiveRex and start it with a password.
 On Linux and macOS:
 
 ```sh
-HOST=0.0.0.0 LIVEREX_PASSWORD='choose-a-password' ./target/release/liverex serve
+HOST=0.0.0.0 LIVEREX_PASSWORD='choose-a-password' ./liverex serve
 ```
 
 On Windows, in PowerShell:
@@ -52,7 +52,7 @@ On Windows, in PowerShell:
 ```powershell
 $env:HOST = "0.0.0.0"
 $env:LIVEREX_PASSWORD = "choose-a-password"
-.\target\release\liverex.exe serve
+.\liverex.exe serve
 ```
 
 If a firewall asks, allow access on private networks only. On the phone, open

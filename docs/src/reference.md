@@ -4,6 +4,7 @@
 
 | Command | What it does |
 | --- | --- |
+| `liverex --version` | Shows the version |
 | `liverex serve` | Starts the recorder with its web page |
 | `liverex list` | Lists the audio inputs with their IDs |
 | `liverex inputs`, `outputs`, `midi` | Lists devices as JSON |

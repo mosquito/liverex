@@ -1,7 +1,7 @@
 # Install
 
-This is the most technical part of the book, and you do it only once. If you
-have a friend who is good with computers, this is the chapter to share.
+You do this only once. It takes a few minutes: download one file, unpack it and
+try it.
 
 LiveRex runs on Linux, macOS and Windows. It is one program file. It contains
 the web page and the metronome sounds, so there is nothing else to copy.
@@ -24,10 +24,29 @@ the web page and the metronome sounds, so there is nothing else to copy.
 - **FFmpeg**, a free helper program, if you want WAV or FLAC files. Recording
   works without it.
 
-There is no ready-made download yet. You build the program from its source code
-with a few commands. The next chapters list them for each system.
+## Download
+
+Choose the file for your computer. Each link leads to the newest version.
+
+| Computer | File |
+| --- | --- |
+| Windows PC | [liverex-windows-amd64.zip](https://github.com/mosquito/liverex/releases/latest/download/liverex-windows-amd64.zip) |
+| Windows PC with an ARM processor (Snapdragon) | [liverex-windows-arm64.zip](https://github.com/mosquito/liverex/releases/latest/download/liverex-windows-arm64.zip) |
+| Mac with an Apple chip (M1 or later) | [liverex-macos-arm64.tar.gz](https://github.com/mosquito/liverex/releases/latest/download/liverex-macos-arm64.tar.gz) |
+| Mac with an Intel chip | [liverex-macos-amd64.tar.gz](https://github.com/mosquito/liverex/releases/latest/download/liverex-macos-amd64.tar.gz) |
+| Linux PC | [liverex-linux-amd64.tar.gz](https://github.com/mosquito/liverex/releases/latest/download/liverex-linux-amd64.tar.gz) |
+| Raspberry Pi with a 64-bit system | [liverex-linux-arm64.tar.gz](https://github.com/mosquito/liverex/releases/latest/download/liverex-linux-arm64.tar.gz) |
+| Raspberry Pi 2 or later with a 32-bit system | [liverex-linux-arm.tar.gz](https://github.com/mosquito/liverex/releases/latest/download/liverex-linux-arm.tar.gz) |
+| RISC-V board with 64-bit Linux | [liverex-linux-riscv64.tar.gz](https://github.com/mosquito/liverex/releases/latest/download/liverex-linux-riscv64.tar.gz) |
+
+Older versions are on the [releases page](https://github.com/mosquito/liverex/releases).
+
+Then follow the chapter for your system. If you want to change the program or
+your computer is not in the table, [build it from the source
+code](build.md).
 
 > [!NOTE]
 > Recording with a real interface has been tested on Linux and macOS. On Windows
-> the program builds and passes its own tests. On every system, make a test
+> the program passes its own tests, but nobody has confirmed a recording with a
+> real interface yet. On every system, make a test
 > recording with your own equipment before an important evening.

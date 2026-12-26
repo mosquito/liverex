@@ -12,3 +12,6 @@ default-theme = "light"
 preferred-dark-theme = "navy"
 additional-css = ["manual.css"]
 no-section-label = true
+site-url = "/liverex/"
+git-repository-url = "https://github.com/mosquito/liverex"
+edit-url-template = "https://github.com/mosquito/liverex/edit/master/docs/{path}"

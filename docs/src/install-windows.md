@@ -1,54 +1,31 @@
 # Install on Windows
 
-## 1. Install the tools
+You need a 64-bit Windows 10 or 11.
 
-- [Git for Windows](https://git-scm.com/download/win). It includes Git LFS.
-- [Rust](https://rustup.rs) 1.97 or later, with the **GNU** toolchain. If you
-  already have Rust, run
-  `rustup default stable-x86_64-pc-windows-gnu`.
-- [MSYS2](https://www.msys2.org). It supplies the compiler. In its **MINGW64**
-  window, run:
+## 1. Download and unpack
 
-  ```sh
-  pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-make \
-    mingw-w64-x86_64-cmake mingw-w64-x86_64-clang \
-    mingw-w64-x86_64-ffmpeg
-  ```
+1. Download
+   [liverex-windows-amd64.zip](https://github.com/mosquito/liverex/releases/latest/download/liverex-windows-amd64.zip).
+   If your PC has an ARM processor, such as Snapdragon, take
+   [liverex-windows-arm64.zip](https://github.com/mosquito/liverex/releases/latest/download/liverex-windows-arm64.zip).
+2. Right-click the file and choose **Extract All**.
+3. Open the new folder until you see `liverex.exe`.
 
-Add `C:\msys64\mingw64\bin` to the `Path` environment variable. Then open a new
-PowerShell window.
+> [!NOTE]
+> The program has no signature. If Windows shows **Windows protected your PC**,
+> choose **More info** and then **Run anyway**.
 
-## 2. Get the source code
+If you want WAV or FLAC files later, open PowerShell and run
+`winget install Gyan.FFmpeg`.
 
-Replace `REPOSITORY` with the address of the LiveRex repository.
-
-```powershell
-git lfs install
-git clone REPOSITORY liverex
-cd liverex
-git lfs pull
-```
-
-The last command downloads the metronome sounds. Without them the build stops
-and tells you to run it.
-
-## 3. Build
-
-```powershell
-$env:CMAKE_GENERATOR = "MinGW Makefiles"
-$env:LIBCLANG_PATH = "C:\msys64\mingw64\bin"
-cargo build --locked --release --bin liverex
-```
-
-This takes a few minutes. The finished program is `target\release\liverex.exe`.
-
-## 4. Allow the microphone
+## 2. Allow the microphone
 
 1. Install the driver from the maker of your interface, if there is one.
 2. Open **Settings → Privacy & security → Microphone**. Switch on **Let desktop
    apps access your microphone**.
-3. Connect the interface and run `.\target\release\liverex.exe list`. Your
-   interface must be in the list.
+3. Connect the interface. Right-click an empty place in the LiveRex folder,
+   choose **Open in Terminal** and run `.\liverex.exe list`. Your interface must
+   be in the list.
 
 > [!TIP]
 > In the power settings, stop the computer and its USB ports from sleeping. A
