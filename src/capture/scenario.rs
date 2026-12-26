@@ -321,13 +321,7 @@ fn ordeal(crash: bool) -> Result<()> {
         other.pump();
         std::thread::sleep(Duration::from_millis(1200));
         let copy = path.with_extension("crashed");
-        assert!(
-            std::process::Command::new("cp")
-                .arg("-r")
-                .args([&path, &copy])
-                .status()?
-                .success()
-        );
+        copy_project(&path, &copy)?;
         liverex::recovery::recover(&copy)?;
         copy
     } else {
@@ -404,8 +398,25 @@ fn nothing_moves_if_the_process_dies_in_the_middle_of_it() -> Result<()> {
     ordeal(true)
 }
 
+/// What another process would find now. Windows does not let it read the lock.
+fn copy_project(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_project(&entry.path(), &target)?;
+        } else if entry.file_name() != ".capture.lock" {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 /// Runs itself again under a file size limit, the closest thing to a failing
 /// disk that needs no privileges: write() returns an error, for large files only.
+/// Windows has no such limit.
+#[cfg(unix)]
 #[test]
 fn a_write_error_of_one_input_leaves_the_others_alone() -> Result<()> {
     const CHILD: &str = "LIVEREX_TEST_LIMITED";
