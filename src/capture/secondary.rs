@@ -251,6 +251,8 @@ struct Worker {
     /// Changes, and the input frame each was asked for at. The audio before it
     /// can still be waiting in the ring, for seconds while origin settles.
     changes: VecDeque<(u64, Order)>,
+    /// Why the last attempt to connect failed.
+    refusal: Option<String>,
 }
 
 impl Worker {
@@ -269,6 +271,7 @@ impl Worker {
             delay: RETRY,
             missing: None,
             changes: VecDeque::new(),
+            refusal: None,
         }
     }
 
@@ -329,9 +332,16 @@ impl Worker {
             match self.connect() {
                 Ok(link) => {
                     self.link = Some(link);
+                    self.refusal = None;
                     self.online(true);
                 }
-                Err(_) => {
+                Err(e) => {
+                    // Once per outage, not with every attempt.
+                    let reason = e.to_string();
+                    if self.refusal.as_ref() != Some(&reason) {
+                        output::note(format!("Input {}: {reason}", self.id));
+                        self.refusal = Some(reason);
+                    }
                     self.retry = Instant::now() + self.delay;
                     self.online(false);
                     if self.missing.is_none() {
@@ -411,7 +421,7 @@ impl Worker {
         let channels = config.channels() as usize;
         let rate = config.sample_rate();
         let shared = Shared::new(self.context.epoch, rate);
-        let (input, tap) = tap::fit(rate, channels, &shared);
+        let (input, tap) = tap::fit(rate, channels, &shared)?;
         let stream = input.build(&device, &config)?;
         let sync = Sync::new(self.format.rate, rate, channels)?;
         stream.play()?;

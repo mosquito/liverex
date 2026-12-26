@@ -181,9 +181,8 @@ fn inputs() -> usize {
 /// Frames one ring holds, from the wanted depth and the share of the budget.
 ///
 /// Never below a second or four periods: a smaller ring absorbs nothing, and one
-/// shorter than a period takes no block at all. That floor outranks the budget,
-/// so a budget too small for the inputs is overrun rather than obeyed into a
-/// ring that cannot work.
+/// shorter than a period takes no block at all. If the budget has no room for
+/// that, tap::fit refuses the input rather than overrun it.
 fn ring_frames(
     rate: u32,
     channels: usize,
@@ -571,7 +570,7 @@ fn record(
     let rate = config.sample_rate();
     let epoch = Instant::now();
     let shared = Shared::new(epoch, rate);
-    let (input, tap) = tap::fit(rate, channels, &shared);
+    let (input, tap) = tap::fit(rate, channels, &shared)?;
     let stream = input.build(&device, &config)?;
     let ids: Vec<String> =
         serde_json::from_str(&std::env::var("LIVEREX_MIDI").unwrap_or_else(|_| "[]".into()))?;

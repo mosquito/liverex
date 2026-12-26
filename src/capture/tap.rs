@@ -26,11 +26,53 @@ const STEP: i64 = 10_000_000;
 /// Bytes in the rings of all inputs, whenever they were added.
 static RINGS: AtomicUsize = AtomicUsize::new(0);
 
-/// A ring for one input, within what the others left of the budget.
-pub fn fit(rate: u32, channels: usize, shared: &Arc<Shared>) -> (Input, Tap) {
-    let left = budget().saturating_sub(RINGS.load(Relaxed)) / channels.max(1) / size_of::<f32>();
-    let frames = depth(rate, channels).min(left).max(least(rate, period()));
-    ring(frames, channels, shared)
+/// A share of the budget. It returns once both ends of the ring are gone.
+struct Reserved {
+    pool: &'static AtomicUsize,
+    bytes: usize,
+}
+
+impl Reserved {
+    /// Takes `want` bytes, or what is left if that is at least `least`. Inputs
+    /// connect at the same time, so looking and taking must be one step.
+    fn take(pool: &'static AtomicUsize, limit: usize, want: usize, least: usize) -> Result<Self> {
+        let mut bytes = 0;
+        pool.try_update(Relaxed, Relaxed, |used| {
+            bytes = want.max(least).min(limit.saturating_sub(used));
+            (bytes >= least).then_some(used + bytes)
+        })
+        .map_err(|used| {
+            anyhow::anyhow!(
+                "No buffer memory: {} of {} MiB in use, {} MiB needed",
+                used >> 20,
+                limit >> 20,
+                least.div_ceil(1 << 20)
+            )
+        })?;
+        Ok(Self { pool, bytes })
+    }
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        self.pool.fetch_sub(self.bytes, Relaxed);
+    }
+}
+
+/// A ring for one input, within what the others left of the budget. An input
+/// that does not even get the least useful ring is refused: those already
+/// recording keep their memory.
+pub fn fit(rate: u32, channels: usize, shared: &Arc<Shared>) -> Result<(Input, Tap)> {
+    let frame = channels * size_of::<f32>();
+    let cost = |frames: usize| (frames + HELD) * frame;
+    let want = depth(rate, channels);
+    let memory = Reserved::take(&RINGS, budget(), cost(want), cost(least(rate, period())))?;
+    let frames = memory.bytes / frame - HELD;
+    let (mut input, mut tap) = ring(frames, channels, shared);
+    let memory = Arc::new(memory);
+    input.memory = Some(memory.clone());
+    tap.memory = Some(memory);
+    Ok((input, tap))
 }
 
 /// What the threads of one input know about each other.
@@ -143,6 +185,7 @@ pub struct Input {
     /// Blocks that came late for no known reason.
     held: Vec<f32>,
     late: Vec<Late>,
+    memory: Option<Arc<Reserved>>,
 }
 
 /// A block held back: its samples, its time, and how late it was.
@@ -161,11 +204,11 @@ pub struct Tap {
     taken: u64,
     next: Option<Gap>,
     silence: u64,
+    memory: Option<Arc<Reserved>>,
 }
 
 pub fn ring(frames: usize, channels: usize, shared: &Arc<Shared>) -> (Input, Tap) {
     let (mut queue, mut reader) = RingBuffer::new(frames * channels);
-    RINGS.fetch_add(frames * channels * size_of::<f32>(), Relaxed);
     // Touch every page now: a page fault in the callback costs time, and memory
     // the host does not have should be missed before the take, not during it.
     if let Ok(chunk) = queue.write_chunk(frames * channels) {
@@ -188,6 +231,7 @@ pub fn ring(frames: usize, channels: usize, shared: &Arc<Shared>) -> (Input, Tap
             spread: 0,
             held: Vec::with_capacity(HELD * channels),
             late: Vec::with_capacity(PROOF),
+            memory: None,
         },
         Tap {
             queue: reader,
@@ -196,6 +240,7 @@ pub fn ring(frames: usize, channels: usize, shared: &Arc<Shared>) -> (Input, Tap
             taken: 0,
             next: None,
             silence: 0,
+            memory: None,
         },
     )
 }
@@ -425,13 +470,6 @@ impl Drop for Input {
             self.pending.open = true;
         }
         self.mark();
-    }
-}
-
-impl Drop for Tap {
-    fn drop(&mut self) {
-        let bytes = self.queue.buffer().capacity() * size_of::<f32>();
-        RINGS.fetch_sub(bytes, Relaxed);
     }
 }
 
@@ -905,6 +943,57 @@ pub mod tests {
             assert_eq!(out.len() / 2, 60 * 512);
             check(&out, &[]);
         }
+    }
+
+    #[test]
+    fn inputs_connecting_at_once_stay_within_the_budget() {
+        static POOL: AtomicUsize = AtomicUsize::new(0);
+        const LIMIT: usize = 1000;
+        let recording = Reserved::take(&POOL, LIMIT, 300, 100).unwrap();
+        for _ in 0..50 {
+            let start = std::sync::Barrier::new(16);
+            let taken: Vec<_> = thread::scope(|s| {
+                let threads: Vec<_> = (0..16)
+                    .map(|_| {
+                        s.spawn(|| {
+                            start.wait();
+                            let taken = Reserved::take(&POOL, LIMIT, 250, 100);
+                            assert!(POOL.load(Relaxed) <= LIMIT);
+                            taken
+                        })
+                    })
+                    .collect();
+                threads.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            // 700 are left: twice 250, then the remaining 200, and no more.
+            let mut sizes: Vec<_> = taken.iter().flatten().map(|r| r.bytes).collect();
+            sizes.sort();
+            assert_eq!(sizes, [200, 250, 250]);
+            assert_eq!(POOL.load(Relaxed), LIMIT);
+            drop(taken);
+            assert_eq!(POOL.load(Relaxed), recording.bytes);
+        }
+        let most = Reserved::take(&POOL, LIMIT, 650, 100).unwrap();
+        assert!(Reserved::take(&POOL, LIMIT, 250, 100).is_err());
+        assert_eq!(POOL.load(Relaxed), 950);
+        // Reconnecting gets the place the lost connection gave up.
+        drop(most);
+        assert_eq!(Reserved::take(&POOL, LIMIT, 650, 100).unwrap().bytes, 650);
+        assert_eq!(POOL.load(Relaxed), 300);
+    }
+
+    #[test]
+    fn memory_stays_reserved_until_both_ends_are_gone() {
+        static POOL: AtomicUsize = AtomicUsize::new(0);
+        let shared = Shared::new(Instant::now(), 48000);
+        let (mut input, mut tap) = ring(1000, 2, &shared);
+        let memory = Arc::new(Reserved::take(&POOL, 9000, 8000, 8000).unwrap());
+        input.memory = Some(memory.clone());
+        tap.memory = Some(memory);
+        drop(input);
+        assert_eq!(POOL.load(Relaxed), 8000);
+        drop(tap);
+        assert_eq!(POOL.load(Relaxed), 0);
     }
 
     #[test]
