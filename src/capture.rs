@@ -44,6 +44,11 @@ impl Meter {
     }
 
     fn update(&mut self, data: &[f32], position: u64) {
+        // Nothing new says nothing about the level. Blocks come less often than
+        // the meter reports, and a zero in between makes it flicker.
+        if data.is_empty() {
+            return;
+        }
         for frame in data.chunks_exact(self.peaks.len()) {
             for (peak, sample) in self.peaks.iter_mut().zip(frame) {
                 *peak = peak.max(sample.abs());
@@ -673,6 +678,18 @@ fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_meter_waits_for_sound_between_blocks() {
+        let mut meter = Meter::new(1);
+        meter.update(&[0.5], 1);
+        meter.last -= Duration::from_secs(1);
+        let last = meter.last;
+        meter.update(&[], 1);
+        assert_eq!((meter.peaks[0], meter.last), (0.5, last));
+        meter.update(&[0.1], 2);
+        assert!(meter.peaks[0] == 0. && meter.last > last);
+    }
 
     #[test]
     fn migrate_disabled_gates_and_preserve_thresholds() -> Result<()> {
