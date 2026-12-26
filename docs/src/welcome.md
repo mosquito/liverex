@@ -45,7 +45,8 @@ A project with one track for each channel, already named: *Kick*, *Bass*,
   other.
 - Record **MIDI** from keyboards and pads together with the sound.
 - Play a **metronome** into the headphones of the band and save **every change of
-  tempo**. In REAPER, the bars then fit the music, song by song.
+  tempo and time signature**. They go into the REAPER project, and with separate
+  files you get them as a MIDI file for any other music program.
 - Set **noise gates** by listening to the quiet room for a few seconds.
 - Remember your **channel names, icons and stereo pairs** for the next time.
 - Compress the sound **without loss** to save space.
