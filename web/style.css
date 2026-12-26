@@ -34,7 +34,9 @@ svg {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-i {
+/* :not([hidden]) is required: an author rule beats [hidden] { display: none }
+   from the UA stylesheet, and the hidden attribute on <i> stops working. */
+i:not([hidden]) {
   display: inline-flex;
 }
 header,
@@ -1769,8 +1771,13 @@ progress {
   box-shadow: 0 0 4px #000;
   pointer-events: none;
 }
-#panel:has(#metroForm) .spacer {
+/* The header must be the playhead's containing block everywhere, not only in the
+   metronome panel: elsewhere the playhead resolves against the dialog itself and
+   stretches into a stripe down its full height. */
+.spacer:has(#clickHead) {
   position: relative;
+}
+#panel:has(#metroForm) .spacer {
   min-width: 0;
   overflow-x: auto;
 }
