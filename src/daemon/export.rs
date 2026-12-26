@@ -253,6 +253,10 @@ pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V
     };
     let started = Instant::now();
     let worker = std::thread::spawn(move || {
+        // It would inherit the priority of the recorder and compete with it. On
+        // Linux this counts for one thread and the processes it starts.
+        #[cfg(target_os = "linux")]
+        rustix::process::setpriority_process(None, 19)?;
         work.run()?;
         Ok(staging.keep())
     });
@@ -619,6 +623,58 @@ mod tests {
             Ok(())
         })?;
         assert_eq!(frames, 14);
+        Ok(())
+    }
+
+    #[test]
+    fn stems_open_a_recording_with_any_number_of_channels() -> Result<()> {
+        use liverex::project::{Project, Settings};
+        let root = tempfile::tempdir()?;
+        let root = root.path().canonicalize()?;
+        for channels in 1..=9_u16 {
+            let format = liverex::audio::Format {
+                channels,
+                rate: 48000,
+                bits: 24,
+            };
+            let device = "main".to_owned();
+            let root = root.join(channels.to_string());
+            let mut p = Project::create_named(&root, &Settings { device, format }, "Desk")?;
+            let n = usize::from(channels);
+            let layout = vec![include_str!("../channel.json"); n].join(",");
+            p.event("gates.set", &format!("[{layout}]"))?;
+            let value = |i: usize| (i % 60_000) as i32 * 100 - 3_000_000;
+            let audio: Vec<_> = (0..5000 * n).map(|i| value(i) as f32 / 8388608.).collect();
+            p.write(&audio)?;
+            let dir = p.path().to_owned();
+            p.finish(None)?;
+            let id = dir.file_name().unwrap().to_str().unwrap();
+            let devices = [json!({"id":"main","name":"Desk","rate":48000,"count":channels})];
+            let out = tempfile::tempdir()?;
+            Work {
+                project: archive::read(&root, id, &devices)?,
+                dir,
+                out: out.path().to_owned(),
+                options: json!({"format":"STEMS","codec":"WAV","raw":true}),
+                cancel: Default::default(),
+                millionths: Default::default(),
+            }
+            .run()?;
+            let mut files: Vec<_> = fs::read_dir(out.path())?
+                .map(|f| Ok(f?.path()))
+                .collect::<Result<_>>()?;
+            files.sort();
+            assert_eq!(files.len(), n);
+            for (c, file) in files.iter().enumerate() {
+                let sound: Vec<i32> = hound::WavReader::open(file)?
+                    .into_samples()
+                    .collect::<hound::Result<_>>()?;
+                let expected: Vec<_> = (0..5000).map(|i| value(i * n + c)).collect();
+                assert_eq!(sound.len(), 5000);
+                // The gate opens during the first two milliseconds.
+                assert!(sound[96..] == expected[96..], "channel {c} of {channels}");
+            }
+        }
         Ok(())
     }
 

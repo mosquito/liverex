@@ -15,7 +15,7 @@ recordings/
 ```
 
 - A `.wv` file is [WavPack](https://www.wavpack.com): compressed without loss,
-  with all channels of one interface. REAPER and FFmpeg can open it.
+  with all channels of one interface. REAPER can open it.
 - An interface gets another file when it was disconnected, when you change the
   sample format, or when you resume the project. The database knows where each
   file belongs.
@@ -26,10 +26,11 @@ recordings/
 
 ## Rescue the sound by hand
 
-Even without LiveRex, FFmpeg can turn a file into a multichannel WAV:
+Even without LiveRex, the free program `wvunpack` from
+[WavPack](https://www.wavpack.com) can turn a file into a multichannel WAV:
 
 ```sh
-ffmpeg -i multitrack-2026-12-26_19-30-00.wv sound.wav
+wvunpack multitrack-2026-12-26_19-30-00.wv
 ```
 
 Work on a copy.

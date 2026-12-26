@@ -14,6 +14,9 @@
 : The unit of digital loudness. 0 is the maximum. Lower numbers are quieter:
   −20 is quieter than −10.
 
+**Bitrate**
+: How much space a second of sound may take. More is better and larger.
+
 **Dropout**
 : A place where sound was lost. LiveRex fills it with silence and reports it.
 
@@ -31,6 +34,9 @@
 
 **MIDI**
 : The notes that you play on a keyboard or a pad, not their sound.
+
+**Opus**, **AAC**
+: Formats that make sound files much smaller by leaving out what you hardly hear.
 
 **Project**
 : One recording from New project to Finish.

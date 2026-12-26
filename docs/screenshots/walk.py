@@ -212,6 +212,8 @@ def walk(url, out, only):
         page.check("#metroStem")
         page.check("#markerStem")
         shot("export-stems")
+        page.select_option("#codec", "Opus")
+        shot("export-opus")
         close()
         page.click("#exportUsb")
         page.click("#formatsOut button[value=RPP]")

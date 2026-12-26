@@ -967,6 +967,7 @@ dependencies = [
  "rtrb",
  "rubato",
  "rusqlite",
+ "rustix 1.1.7",
  "serde_json",
  "sha2",
  "tempfile",

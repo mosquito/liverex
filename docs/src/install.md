@@ -24,7 +24,8 @@ the web page and the metronome sounds, so there is nothing else to copy.
   time is left.
 - **Memory.** Plan 1 to 2 GB for LiveRex. It uses memory as a cushion for
   moments when the disk is slow.
-- **FFmpeg**, a free helper program, if you want WAV or FLAC files. Recording
+- **FFmpeg**, a free helper program, if you want WAV, FLAC, Opus
+  or AAC files. Recording
   works without it.
 
 ## Download

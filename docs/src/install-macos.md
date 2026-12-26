@@ -26,7 +26,7 @@ cd liverex-macos-amd64
 > instead, macOS refuses to open it. Then run `xattr -d com.apple.quarantine
 > liverex` in the unpacked folder.
 
-If you want WAV or FLAC files later, install [Homebrew](https://brew.sh) and run
+If you want WAV, FLAC, Opus or AAC files later, install [Homebrew](https://brew.sh) and run
 `brew install ffmpeg`.
 
 ## 2. Allow the microphone

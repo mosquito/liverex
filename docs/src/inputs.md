@@ -31,7 +31,7 @@ a good balance between quality and size.
 - **More bits** keep more of the very quiet details and make larger files. The
   orange number shows the level below which sound becomes silence.
 - **32-bit float** stores exactly what the interface delivers and needs the most
-  space. You can export it as WAV but not as FLAC.
+  space. You can export it in every format except FLAC.
 
 No format can repair sound that was already too loud at the interface. Leave
 some room when you set the gain on the mixer.

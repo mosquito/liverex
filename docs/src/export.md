@@ -8,7 +8,7 @@ can export the same project as often as you like.
 | Format | You get | Choose it when |
 | --- | --- | --- |
 | **RPP** | A project for [REAPER](https://www.reaper.fm) with named tracks, pictures, takes, markers, MIDI and a [tempo map](metronome.md#the-tempo-goes-into-the-project) | You mix in REAPER |
-| **STEMS** | One WAV or FLAC file for each channel, and the MIDI files | You use any other program, or send the tracks to somebody |
+| **STEMS** | One file for each channel as WAV, FLAC, Opus or AAC, and the MIDI files | You use any other program, or send the tracks to somebody |
 | **LiveRex** | A complete copy of the project (USB only) | You want a backup |
 
 > [!IMPORTANT]
@@ -53,6 +53,9 @@ folder of the recorder.
   average, so loud places can take more than quiet ones. It counts for each
   channel, so a stereo file gets twice as much. One hour of 18 channels takes
   about 1 GB at 128 kbit/s, and about 9 GB as WAV. Opus files always have 48 kHz.
+
+  ![Choose the bitrate](images/export-opus.png)
+
 - **RAW Export** on: the whole evening, from beginning to end.
 - **RAW Export** off: only the takes, one directly after the other. Channels
   that you switched off are silent.

@@ -148,7 +148,7 @@ the default template. Resume uses the settings from the selected project.
 In Projects, select an archive to change the stereo layout or export.
 Select **Export to USB** to select a drive and a folder. Select **RPP**
 for REAPER, **STEMS** for separate tracks, or **LiveRex** to copy the
-complete project. STEMS supports WAV and FLAC. Use WAV for 32-bit float.
+complete project. STEMS supports WAV, FLAC, Opus and AAC. FLAC cannot hold 32-bit float.
 RAW includes all stored audio. Without
 RAW, the export joins takes and inserts silence for disabled channels.
 RPP copies the original WavPack files to `media/<device>/`. Each item uses

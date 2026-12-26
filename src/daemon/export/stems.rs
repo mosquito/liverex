@@ -1,6 +1,7 @@
 use super::*;
 use std::io::{Read, Write};
 use std::process::{Child, Stdio};
+use wavpack::WavpackReader;
 struct Pipe(Child);
 impl Drop for Pipe {
     fn drop(&mut self) {
@@ -8,29 +9,81 @@ impl Drop for Pipe {
         let _ = self.0.wait();
     }
 }
+/// FFmpeg takes every core it can get, and a recording that runs meanwhile goes
+/// first. On Linux it inherits the low priority of the export thread.
 fn ffmpeg() -> Command {
-    // It takes every core it can get, and would inherit the priority of the
-    // recorder. A recording that runs meanwhile goes first.
-    #[cfg(unix)]
+    #[cfg(not(target_os = "macos"))]
+    let mut cmd = command("ffmpeg");
+    #[cfg(target_os = "macos")]
     let mut cmd = {
         let mut cmd = command("nice");
-        cmd.args(["-n", "39", "ffmpeg"]);
+        cmd.args(["-n", "19", "ffmpeg"]);
         cmd
     };
-    #[cfg(not(unix))]
-    let mut cmd = command("ffmpeg");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const IDLE_PRIORITY_CLASS: u32 = 0x40;
+        cmd.creation_flags(IDLE_PRIORITY_CLASS);
+    }
     cmd.args(["-nostdin", "-v", "error", "-xerror", "-n"]);
     cmd
 }
-fn close(reader: &mut Option<Pipe>, w: &Work) -> Result<()> {
-    if let Some(mut pipe) = reader.take() {
-        let mut buf = [0; 65536];
-        while pipe.0.stdout.as_mut().unwrap().read(&mut buf)? > 0 {
-            w.check()?
+
+/// One recorded file, read from its start.
+enum Source {
+    /// Decodes on several cores.
+    Ffmpeg(Pipe),
+    /// FFmpeg refuses three to eight channels: WavPack does not store their
+    /// count for a layout without speakers, and an interface has none.
+    Library(WavpackReader, Vec<i32>),
+}
+impl Source {
+    fn open(path: &Path, channels: usize, format: &str) -> Result<Self> {
+        if (3..=8).contains(&channels) {
+            return Ok(Self::Library(WavpackReader::open(path)?.build()?, vec![]));
         }
-        ensure!(pipe.0.wait()?.success(), "Cannot decode WavPack")
+        let mut cmd = ffmpeg();
+        cmd.arg("-i").arg(path);
+        cmd.args(["-map", "0:a", "-f", format, "pipe:1"]);
+        Ok(Self::Ffmpeg(Pipe(cmd.stdout(Stdio::piped()).spawn()?)))
     }
-    Ok(())
+
+    /// Fills `data` with whole frames, `bytes` for each sample.
+    fn read(&mut self, data: &mut [u8], bytes: usize) -> Result<()> {
+        match self {
+            Self::Ffmpeg(pipe) => pipe
+                .0
+                .stdout
+                .as_mut()
+                .unwrap()
+                .read_exact(data)
+                .context("Short WavPack segment"),
+            Self::Library(reader, samples) => {
+                samples.resize(data.len() / bytes, 0);
+                let frames = reader.unpack_samples(samples)? as usize;
+                let channels = reader.get_num_channels()? as usize;
+                ensure!(frames * channels == samples.len(), "Short WavPack segment");
+                // A damaged block comes out as silence.
+                ensure!(reader.get_num_errors()? == 0, "Cannot decode WavPack");
+                for (out, sample) in data.chunks_exact_mut(bytes).zip(samples) {
+                    out.copy_from_slice(&sample.to_le_bytes()[..bytes]);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn close(self, w: &Work) -> Result<()> {
+        if let Self::Ffmpeg(mut pipe) = self {
+            let mut buf = [0; 65536];
+            while pipe.0.stdout.as_mut().unwrap().read(&mut buf)? > 0 {
+                w.check()?
+            }
+            ensure!(pipe.0.wait()?.success(), "Cannot decode WavPack")
+        }
+        Ok(())
+    }
 }
 pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
     let bytes = if w.project["bits"] == 32 { 4 } else { 3 };
@@ -91,7 +144,7 @@ pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
             files.push(file);
         }
         let mut encoder = Pipe(cmd.stdin(Stdio::piped()).spawn()?);
-        let mut reader = None;
+        let mut reader: Option<Source> = None;
         let mut current = None;
         let mut cursor = 0;
         let mut written = 0;
@@ -103,15 +156,10 @@ pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
                 if let Some(s) = segment
                     && current != Some(s.id)
                 {
-                    close(&mut reader, w)?;
-                    reader = Some(Pipe(
-                        ffmpeg()
-                            .arg("-i")
-                            .arg(w.dir.join(&s.path))
-                            .args(["-map", "0:a", "-f", format, "pipe:1"])
-                            .stdout(Stdio::piped())
-                            .spawn()?,
-                    ));
+                    if let Some(done) = reader.take() {
+                        done.close(w)?;
+                    }
+                    reader = Some(Source::open(&w.dir.join(&s.path), channels, format)?);
                     cursor = s.start;
                     current = Some(s.id);
                 }
@@ -127,15 +175,7 @@ pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
                     .min(4096);
                     let data = &mut buf[..n as usize * stride];
                     if segment.is_some() {
-                        reader
-                            .as_mut()
-                            .unwrap()
-                            .0
-                            .stdout
-                            .as_mut()
-                            .unwrap()
-                            .read_exact(data)
-                            .context("Short WavPack segment")?;
+                        reader.as_mut().unwrap().read(data, bytes)?;
                         cursor += n;
                         if skip {
                             continue;
@@ -163,7 +203,9 @@ pub(super) fn write(w: &Work, plan: &Plan) -> Result<()> {
         )?;
         drop(encoder.0.stdin.take());
         ensure!(encoder.0.wait()?.success(), "Cannot encode STEMS");
-        close(&mut reader, w)?;
+        if let Some(done) = reader {
+            done.close(w)?;
+        }
         for file in files {
             fs::OpenOptions::new().write(true).open(file)?.sync_all()?
         }

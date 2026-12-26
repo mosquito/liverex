@@ -15,7 +15,7 @@ You need a 64-bit Windows 10 or 11.
 > The program has no signature. If Windows shows **Windows protected your PC**,
 > choose **More info** and then **Run anyway**.
 
-If you want WAV or FLAC files later, open PowerShell and run
+If you want WAV, FLAC, Opus or AAC files later, open PowerShell and run
 `winget install Gyan.FFmpeg`.
 
 ## 2. Allow the microphone

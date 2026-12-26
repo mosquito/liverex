@@ -39,7 +39,8 @@ A project with one track for each channel, already named: *Kick*, *Bass*,
 
 - as a ready project for [REAPER](https://www.reaper.fm), with your songs and
   markers in place, or
-- as separate WAV or FLAC files for any other music program.
+- as separate WAV or FLAC files for any other music program,
+- as small Opus or AAC files to listen and rehearse.
 
 ![All channels during a recording, as you see them on the screen](images/meters.png)
 
