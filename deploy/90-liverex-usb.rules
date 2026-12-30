@@ -1,2 +1,12 @@
+# Keep a USB drive from collecting hundreds of megabytes of unwritten data, so that
+# a recording never waits for one flush of it.
 ACTION=="add|change", SUBSYSTEM=="block", SUBSYSTEMS=="usb", KERNEL=="sd*", ENV{DEVTYPE}=="disk", TEST=="bdi/max_bytes", TEST=="bdi/strict_limit", ATTR{bdi/max_bytes}="16777216", ATTR{bdi/strict_limit}="1"
-ACTION=="add|change", SUBSYSTEM=="block", SUBSYSTEMS=="usb", KERNEL=="sd*", ENV{ID_FS_USAGE}=="filesystem", ENV{UDISKS_IGNORE}!="1", ENV{UDISKS_FILESYSTEM_SHARED}="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="liverex-usb@%k.service"
+
+# Let udisks mount the volume under /media, where everybody can reach it, instead of
+# under /run/media of a single user. This has to hold for every event about the volume.
+ACTION=="add|change", SUBSYSTEM=="block", SUBSYSTEMS=="usb", KERNEL=="sd*", ENV{ID_FS_USAGE}=="filesystem", ENV{UDISKS_IGNORE}!="1", ENV{UDISKS_FILESYSTEM_SHARED}="1"
+
+# Mount it when it appears, and only then. Unmounting a volume closes its device, and
+# the kernel sends a change event about that by itself; mounting again on that event
+# would undo every eject and leave the filesystem dirty when the drive is pulled.
+ACTION=="add", SUBSYSTEM=="block", SUBSYSTEMS=="usb", KERNEL=="sd*", ENV{ID_FS_USAGE}=="filesystem", ENV{UDISKS_IGNORE}!="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="liverex-usb@%k.service"
