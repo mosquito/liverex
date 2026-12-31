@@ -35,6 +35,9 @@ pub fn search() -> Result<Devices> {
 pub fn pair(_address: &str) -> Result<()> {
     devices().map(drop)
 }
+pub fn rename(_address: &str, _name: &str) -> Result<()> {
+    devices().map(drop)
+}
 pub fn forget(_address: &str) -> Result<()> {
     devices().map(drop)
 }

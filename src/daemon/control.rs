@@ -996,7 +996,8 @@ impl Recorder {
                 return self.template(method, p);
             }
             "devices.list" => return self.refresh(),
-            "bluetooth.search" | "bluetooth.connect" | "bluetooth.phone" | "bluetooth.forget" => {
+            "bluetooth.search" | "bluetooth.connect" | "bluetooth.phone" | "bluetooth.rename"
+            | "bluetooth.forget" => {
                 return self.start_bluetooth(method, p);
             }
             "route.set" | "route.delete" => return self.set_route(method, p),

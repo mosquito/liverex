@@ -1543,7 +1543,8 @@ let shownBluetooth;
 function drawBluetooth() {
   const box = $('bluetooth');
   const key = JSON.stringify(state.bluetooth ?? null);
-  if (!box || key === shownBluetooth) return;
+  // Nobody takes the field away while somebody types.
+  if (!box || key === shownBluetooth || box.querySelector('form')) return;
   shownBluetooth = key;
   box.hidden = !state.bluetooth;
   if (box.hidden) return;
@@ -1557,6 +1558,39 @@ function drawBluetooth() {
     <button id="addPhone">${busy === 'phone' ? 'Stop waiting' : 'Connect a phone'}</button><p></p>`
         : ''
     }`;
+  const renameButton = (row, id, name) => {
+    const button = document.createElement('button');
+    button.textContent = 'Rename';
+    button.setAttribute('aria-label', 'Rename ' + name);
+    button.disabled = !!busy;
+    button.onclick = () => {
+      const form = document.createElement('form');
+      form.innerHTML = `<input maxlength="40" aria-label="Name" placeholder="Its own name">
+        <button>Save</button><button type="button">Cancel</button>`;
+      const field = form.querySelector('input');
+      field.value = name;
+      const close = () => {
+        form.remove();
+        shownBluetooth = null;
+        drawBluetooth();
+      };
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        rpc('bluetooth.rename', { id, name: field.value });
+        close();
+      };
+      form.lastElementChild.onclick = close;
+      field.onkeydown = (e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      };
+      row.replaceChildren(form);
+      field.select();
+    };
+    row.querySelector('span').after(button);
+  };
   for (const { id, name, connected: here } of phones ?? []) {
     const row = document.createElement('div');
     row.innerHTML = `<span>${escapeText(name)}<small>${here ? 'Connected' : 'Not connected'}</small></span>
@@ -1569,6 +1603,7 @@ function drawBluetooth() {
       () => id,
       (id) => rpc('bluetooth.forget', { id }),
     );
+    renameButton(row, id, name);
     $('phones').append(row);
   }
   if (phones) {
@@ -1596,6 +1631,7 @@ function drawBluetooth() {
       );
     else button.onclick = () => rpc('bluetooth.connect', { id });
     row.append(button);
+    if (known) renameButton(row, id, name);
     box.querySelector('div').append(row);
   }
   $('searchBluetooth').disabled = !!busy;

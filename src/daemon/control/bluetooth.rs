@@ -62,7 +62,7 @@ impl Recorder {
         }
         let phones = array(&state["phones"])
             .iter()
-            .filter(|_| method == "bluetooth.forget");
+            .filter(|_| method != "bluetooth.connect");
         let device = array(&state["devices"])
             .iter()
             .chain(phones)
@@ -73,6 +73,20 @@ impl Recorder {
             .strip_prefix(bluetooth::PREFIX)
             .context("Unknown device")?
             .to_owned();
+        if method == "bluetooth.rename" {
+            let name = string(&p["name"])?.trim().to_owned();
+            ensure!(
+                name.chars().count() <= 40 && !name.chars().any(char::is_control),
+                "Invalid name"
+            );
+            self.s["bluetooth"]["busy"] = "rename".into();
+            self.s["bluetooth"]["error"] = "".into();
+            self.run_bluetooth(move || {
+                let done = bluetooth::rename(&address, &name);
+                report(done.and_then(|()| bluetooth::devices()), None)
+            });
+            return Ok(());
+        }
         let forget = method == "bluetooth.forget";
         if forget && self.cap.is_some() {
             ensure!(
@@ -94,6 +108,28 @@ impl Recorder {
         });
         Ok(())
     }
+    /// The routes keep the names of their devices for the time without them.
+    fn name_routes(&mut self) {
+        let bluetooth = self.s["bluetooth"].clone();
+        for (kind, devices) in [("routes", "devices"), ("audioRoutes", "phones")] {
+            let mut list = self.s[kind].clone();
+            for device in array(&bluetooth[devices]) {
+                let id = device["id"].as_str().unwrap_or_default();
+                let key = match kind {
+                    "routes" => id.to_owned(),
+                    _ => audio::phone_key(id),
+                };
+                name_ends(&mut list, &key, &device["name"]);
+            }
+            if list == self.s[kind] {
+                continue;
+            }
+            if let Err(e) = self.save_setting(kind, &list) {
+                eprintln!("{e}");
+            }
+            self.s[kind] = list;
+        }
+    }
     /// A phone comes and goes while nobody touches the page.
     pub(super) fn poll_phones(&mut self) -> bool {
         let Some(phones) = self.phones.as_ref().and_then(bluetooth::Phones::news) else {
@@ -109,6 +145,7 @@ impl Recorder {
         }
         self.s["bluetooth"]["phones"] = phones;
         self.list_audio_inputs();
+        self.name_routes();
         true
     }
     /// Returns whether the page has something new to show.
@@ -152,7 +189,18 @@ impl Recorder {
         self.s["bluetooth"] = next;
         self.refresh_midi();
         self.list_audio_inputs();
+        self.name_routes();
         true
+    }
+}
+
+fn name_ends(routes: &mut V, key: &str, name: &V) {
+    for route in routes.as_array_mut().into_iter().flatten() {
+        for (end, shown) in [("from", "fromName"), ("to", "toName")] {
+            if route[end] == key {
+                route[shown] = name.clone();
+            }
+        }
     }
 }
 
@@ -177,5 +225,23 @@ fn report(done: Result<Devices>, forgotten: Option<String>) -> Report {
                 forgotten,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_name_is_in_the_routes() {
+        let mut routes = json!([
+            {"from": "keys", "fromName": "iPhone", "to": "synth", "toName": "Synth"},
+            {"from": "other", "fromName": "iPhone", "to": "keys", "toName": "iPhone"},
+        ]);
+        name_ends(&mut routes, "keys", &json!("Anna"));
+        assert_eq!(routes[0]["fromName"], "Anna");
+        assert_eq!(routes[0]["toName"], "Synth");
+        assert_eq!(routes[1]["fromName"], "iPhone");
+        assert_eq!(routes[1]["toName"], "Anna");
     }
 }

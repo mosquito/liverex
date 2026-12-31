@@ -407,6 +407,14 @@ impl Bus {
         }
         Ok(phones)
     }
+    /// The Bluetooth service keeps the name, and everybody on this computer sees it.
+    /// Without a name the device gets its own one back.
+    async fn rename(&self, address: &str, name: &str) -> Result<()> {
+        let objects = self.objects().await?;
+        let (path, _) = objects.device(address).context("Device not found")?;
+        self.set(path.as_str(), DEVICE, "Alias", name).await?;
+        Ok(())
+    }
     async fn forget(&self, address: &str) -> Result<()> {
         let objects = self.objects().await?;
         if let Some((path, state)) = objects.device(address) {
@@ -445,6 +453,9 @@ pub fn pair(address: &str) -> Result<()> {
 }
 pub fn welcome(stop: &AtomicBool) -> Result<()> {
     run(async { Bus::open().await?.welcome(stop).await })
+}
+pub fn rename(address: &str, name: &str) -> Result<()> {
+    run(async { Bus::open().await?.rename(address, name).await })
 }
 pub fn forget(address: &str) -> Result<()> {
     run(async { Bus::open().await?.forget(address).await })
@@ -647,6 +658,7 @@ mod tests {
         time: [u32; 2],
         phone: bool,
         phone_trusted: u32,
+        phone_name: Option<String>,
         /// Whether the sound of the phone comes through, and how often it was asked for.
         sound: bool,
         asked: u32,
@@ -691,7 +703,10 @@ mod tests {
             if radio.phone {
                 let phone = HashMap::from([
                     ("Address".into(), value("AA:11:22:33:44:55")),
-                    ("Alias".into(), value("Phone")),
+                    (
+                        "Alias".into(),
+                        value(radio.phone_name.clone().unwrap_or("Phone".into())),
+                    ),
                     ("UUIDs".into(), value(vec![PLAYS.to_owned()])),
                     ("Connected".into(), value(true)),
                     ("Paired".into(), value(true)),
@@ -818,6 +833,19 @@ mod tests {
     struct Mobile(State);
     #[zbus::interface(name = "org.bluez.Device1")]
     impl Mobile {
+        #[zbus(property)]
+        fn alias(&self) -> String {
+            self.0
+                .lock()
+                .unwrap()
+                .phone_name
+                .clone()
+                .unwrap_or_default()
+        }
+        #[zbus(property)]
+        fn set_alias(&mut self, name: String) {
+            self.0.lock().unwrap().phone_name = (!name.is_empty()).then_some(name);
+        }
         fn connect_profile(&self, profile: String) {
             assert_eq!(profile, PLAYS);
             let mut radio = self.0.lock().unwrap();
@@ -989,6 +1017,11 @@ mod tests {
         let phones = devices()?.phones.unwrap();
         assert!(matches!(&phones[..], [p] if p.name == "Phone" && p.connected));
         assert_eq!(search()?.midi.iter().filter(|d| !d.known).count(), 1);
+
+        for (name, shown) in [("Anna's phone", "Anna's phone"), ("", "Phone")] {
+            rename("AA:11:22:33:44:55", name)?;
+            assert_eq!(devices()?.phones.unwrap()[0].name, shown);
+        }
 
         // The phone is connected and its sound is not.
         let mut missing = HashMap::new();

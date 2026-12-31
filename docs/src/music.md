@@ -55,6 +55,9 @@ and LiveRex lets the phone in.
 A phone stays in the list while it is away. Its route says **Waiting for music** when the
 phone is connected and does not play.
 
+Many phones have the same name. Press **Rename** and call each one after its owner. The
+new name is also in the routes. An empty name brings the old one back.
+
 A phone can be connected and still play to nobody, for example after an update of the
 recorder. LiveRex sees that and gets the sound back within half a minute.
 

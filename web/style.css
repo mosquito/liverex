@@ -1098,6 +1098,19 @@ dialog::backdrop {
 #bluetooth span {
   overflow-wrap: anywhere;
 }
+#bluetooth > div > div > span {
+  flex: 1 1 0;
+}
+#bluetooth form {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+}
+#bluetooth form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+}
 #bluetooth small {
   display: block;
 }

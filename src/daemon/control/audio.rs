@@ -24,7 +24,7 @@ fn devices(list: &[V]) -> V {
 }
 
 /// The source of a phone in PipeWire, without the number that changes.
-fn phone_key(id: &str) -> String {
+pub(super) fn phone_key(id: &str) -> String {
     let address = id.trim_start_matches(crate::bluetooth::PREFIX);
     format!("{PREFIX}bluez_input.{}", address.replace(':', "_"))
 }

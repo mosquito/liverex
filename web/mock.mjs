@@ -668,6 +668,17 @@ function command(method, p) {
       }, 1500);
       break;
     }
+    case 'bluetooth.rename': {
+      const { bluetooth } = state;
+      const device = [...bluetooth.phones, ...bluetooth.devices].find((d) => d.id === p.id);
+      if (!device || typeof p.name !== 'string' || p.name.length > 40) throw invalid;
+      device.name = p.name.trim() || (device.id === bluetooth.phones[0]?.id ? 'Phone' : 'Wireless keys');
+      const key = device.id === bluetooth.phones[0]?.id ? PHONE : device.id;
+      for (const input of state.audioInputs) if (input.key === key) input.label = device.name;
+      for (const port of midiPorts) if (port.id === key) port.name = device.name;
+      for (const r of [...state.routes, ...state.audioRoutes]) if (r.from === key) r.fromName = device.name;
+      break;
+    }
     case 'bluetooth.search':
     case 'bluetooth.connect':
     case 'bluetooth.forget': {

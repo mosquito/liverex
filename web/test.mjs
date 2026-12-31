@@ -281,6 +281,10 @@ test('the demo finds, connects and forgets a Bluetooth device', { timeout: 15000
   const music = state.audioInputs.find((d) => d.label === 'Phone').key;
   send('audio.route.set', { from: music, to: 'headphones' });
   await until((s) => s.audioRoutes.some((r) => r.from === music && r.state === 'Offline'));
+  send('bluetooth.rename', { id: state.bluetooth.phones[0].id, name: ' Anna ' });
+  await until((s) => s.bluetooth.phones[0].name === 'Anna');
+  assert.equal(state.audioInputs.find((d) => d.key === music).label, 'Anna');
+  assert.equal(state.audioRoutes.find((r) => r.from === music).fromName, 'Anna');
   send('bluetooth.forget', { id: state.bluetooth.phones[0].id });
   await until((s) => !s.bluetooth.busy && !s.bluetooth.phones.length);
   assert.ok(!state.audioInputs.some((d) => d.key === music) && !state.audioRoutes.length);
