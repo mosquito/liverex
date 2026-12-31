@@ -303,6 +303,9 @@ impl Node {
                     ("media.role", "DSP"),
                     ("node.description", "LiveRex route"),
                     ("node.latency", LATENCY),
+                    // The card never waits for a route. When its output runs dry, its input
+                    // can lose sound too. This costs one period.
+                    ("node.async", "true"),
                 ]),
             ))?;
             let port = |direction, name: String| {
