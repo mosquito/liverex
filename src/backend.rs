@@ -164,6 +164,12 @@ pub fn inputs() -> Result<Vec<Device>> {
         .collect())
 }
 
+/// The place where a program such as an AirPlay receiver plays into LiveRex. It is the
+/// other end of an input, and nothing else belongs there.
+fn private(d: &Device) -> bool {
+    d.id().is_ok_and(|id| id.id().starts_with("liverex-in."))
+}
+
 /// Programs that record look like inputs.
 #[cfg(target_os = "linux")]
 fn programs() -> HashSet<String> {
@@ -182,7 +188,7 @@ pub fn outputs() -> Result<Vec<Device>> {
     // A program that plays something looks like an output. A real one can also be
     // listened to.
     Ok(devices
-        .filter(|d| offered(d) && (!shared() || d.supports_input()))
+        .filter(|d| offered(d) && (!shared() || d.supports_input() && !private(d)))
         .collect())
 }
 
