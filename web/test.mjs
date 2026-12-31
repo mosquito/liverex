@@ -879,7 +879,8 @@ test(
       if (format === 'STEMS') {
         assert.ok(readFileSync(join(job.path, 'markers.mid')).length > 22);
         const saved = (await request(c, 'state.get')).result.archive.find((a) => a.id === project.id);
-        assert.deepEqual(saved.exportOptions, opts);
+        // The choice for REAPER stays next to it.
+        assert.deepEqual(saved.exportOptions, { media: 'WavPack', ...opts });
       }
       if (format === 'RPP') {
         const dir = join(root, project.id);
