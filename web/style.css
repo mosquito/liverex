@@ -1055,6 +1055,9 @@ dialog::backdrop {
 #bluetooth span {
   overflow-wrap: anywhere;
 }
+#bluetooth small {
+  display: block;
+}
 #bluetooth button {
   min-height: 44px;
   padding: 0 14px;

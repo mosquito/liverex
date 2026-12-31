@@ -1,8 +1,9 @@
-//! Bluetooth MIDI on Linux.
+//! Bluetooth MIDI on Linux, and the way in for phones that play music.
 //!
 //! The Bluetooth service of the system keeps the radio and the keys of paired devices.
 //! Everything else happens here: LiveRex looks for the devices, pairs them, connects
-//! them again after a break and reads their packets.
+//! them again after a break and reads their packets. The sound of a phone goes to
+//! PipeWire. Here LiveRex only lets the phone in.
 mod packet;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -27,6 +28,12 @@ const DATA: &str = "7772e5db-3868-4112-a1a9-f2669d106bf3";
 /// What the name of a port starts with. The address of the device follows.
 pub const PREFIX: &str = "bluetooth:";
 const SEARCH: Duration = Duration::from_secs(8);
+/// What a phone offers that plays music, and what the recorder offers it when PipeWire
+/// takes the sound.
+const PLAYS: &str = "0000110a-0000-1000-8000-00805f9b34fb";
+const HEARS: &str = "0000110b-0000-1000-8000-00805f9b34fb";
+/// How long a new phone can find the recorder.
+const VISIBLE: Duration = Duration::from_secs(120);
 
 type Properties = HashMap<String, OwnedVariant>;
 
@@ -43,6 +50,30 @@ impl Device {
     }
 }
 
+#[derive(Debug, PartialEq)]
+pub struct Phone {
+    pub address: String,
+    pub name: String,
+    pub connected: bool,
+}
+impl Phone {
+    pub fn id(&self) -> String {
+        format!("{PREFIX}{}", self.address)
+    }
+}
+#[derive(Debug, Default, PartialEq)]
+pub struct Devices {
+    /// MIDI devices.
+    pub midi: Vec<Device>,
+    /// Phones that were let in. `None` if nothing here takes their sound.
+    pub phones: Option<Vec<Phone>>,
+}
+
+fn offers(from: &Properties, service: &str) -> bool {
+    let ids = from.get("UUIDs").and_then(|v| v.try_clone().ok());
+    ids.and_then(|v| Vec::<String>::try_from(v).ok())
+        .is_some_and(|ids| ids.iter().any(|id| id == service))
+}
 fn text(from: &Properties, key: &str) -> String {
     let value = from.get(key).and_then(|v| <&str>::try_from(v).ok());
     value.unwrap_or_default().to_owned()
@@ -71,14 +102,30 @@ impl Objects {
         self.all(DEVICE)
             .find(|(_, d)| text(d, "Address") == address)
     }
-    fn devices(&self) -> Vec<Device> {
+    fn devices(&self) -> Devices {
+        let hears = self.adapter().is_ok_and(|(_, a)| offers(a, HEARS));
+        Devices {
+            midi: self.midi(),
+            phones: hears.then(|| self.phones()),
+        }
+    }
+    fn phones(&self) -> Vec<Phone> {
         let mut list: Vec<_> = self
             .all(DEVICE)
-            .filter(|(_, d)| {
-                let ids = d.get("UUIDs").and_then(|v| v.try_clone().ok());
-                ids.and_then(|v| Vec::<String>::try_from(v).ok())
-                    .is_some_and(|ids| ids.iter().any(|id| id == SERVICE))
+            .filter(|(_, d)| yes(d, "Paired") && offers(d, PLAYS))
+            .map(|(_, d)| Phone {
+                address: text(d, "Address"),
+                name: text(d, "Alias"),
+                connected: yes(d, "Connected"),
             })
+            .collect();
+        list.sort_by(|a, b| (&a.name, &a.address).cmp(&(&b.name, &b.address)));
+        list
+    }
+    fn midi(&self) -> Vec<Device> {
+        let mut list: Vec<_> = self
+            .all(DEVICE)
+            .filter(|(_, d)| offers(d, SERVICE))
             .map(|(_, d)| Device {
                 address: text(d, "Address"),
                 name: text(d, "Alias"),
@@ -146,8 +193,14 @@ impl Bus {
             .call_method(Some(BLUEZ), path, Some(interface), method, body)
             .await
     }
-    async fn set(&self, path: &str, interface: &str, name: &str, value: bool) -> zbus::Result<()> {
-        let body = (interface, name, Variant::from(value));
+    async fn set(
+        &self,
+        path: &str,
+        interface: &str,
+        name: &str,
+        value: impl Into<Variant<'_>>,
+    ) -> zbus::Result<()> {
+        let body = (interface, name, value.into());
         self.call(path, "org.freedesktop.DBus.Properties", "Set", &body)
             .await
             .map(drop)
@@ -223,10 +276,8 @@ impl Bus {
         let (socket, size): (OwnedFd, u16) = reply.body().deserialize()?;
         Ok((UnixDatagram::from(std::os::fd::OwnedFd::from(socket)), size))
     }
-    async fn pair(&self, address: &str) -> Result<()> {
-        if self.objects().await?.device(address).is_none() {
-            self.search(Some(address)).await?;
-        }
+    /// Lets LiveRex answer for the pairings while this connection lasts.
+    async fn answer(&self) -> Result<()> {
         self.0.object_server().at("/liverex/agent", Agent).await?;
         let agent = OwnedObjectPath::try_from("/liverex/agent")?;
         self.call(
@@ -236,6 +287,68 @@ impl Bus {
             &(agent, "NoInputNoOutput"),
         )
         .await?;
+        Ok(())
+    }
+    /// Shows the recorder to phones until one of them pairs, the time is over or
+    /// nobody waits any more.
+    async fn welcome(&self, stop: &AtomicBool) -> Result<()> {
+        let objects = self.objects().await?;
+        let (adapter, state) = objects.adapter()?;
+        let adapter = adapter.as_str();
+        if !yes(state, "Powered") {
+            self.set(adapter, ADAPTER, "Powered", true)
+                .await
+                .context("Cannot switch Bluetooth on")?;
+        }
+        self.answer().await?;
+        let agent = OwnedObjectPath::try_from("/liverex/agent")?;
+        let manager = "org.bluez.AgentManager1";
+        self.call("/org/bluez", manager, "RequestDefaultAgent", &(agent,))
+            .await?;
+        // Bluetooth closes the door by itself, also if LiveRex does not get to it.
+        let time = VISIBLE.as_secs() as u32;
+        for name in ["PairableTimeout", "DiscoverableTimeout"] {
+            self.set(adapter, ADAPTER, name, time).await?;
+        }
+        let shown = async {
+            for name in ["Pairable", "Discoverable"] {
+                self.set(adapter, ADAPTER, name, true).await?;
+            }
+            self.guest(&objects, stop).await
+        }
+        .await;
+        for name in ["Discoverable", "Pairable"] {
+            let _ = self.set(adapter, ADAPTER, name, false).await;
+        }
+        shown
+    }
+    /// Waits for a phone that was not there `before`, and trusts it. Then it can come
+    /// back without the page.
+    async fn guest(&self, before: &Objects, stop: &AtomicBool) -> Result<()> {
+        let before = before.phones();
+        let end = Instant::now() + VISIBLE;
+        while Instant::now() < end && !stop.load(Relaxed) {
+            let objects = self.objects().await?;
+            let phones = objects.phones();
+            let new = |p: &&Phone| !before.iter().any(|b| b.address == p.address);
+            if let Some((path, _)) =
+                (phones.iter().find(new)).and_then(|p| objects.device(&p.address))
+            {
+                self.set(path.as_str(), DEVICE, "Trusted", true).await?;
+                // The phone asks for its sound right after the pairing, and the answer
+                // comes from here.
+                sleep(Duration::from_secs(3)).await;
+                return Ok(());
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+        Ok(())
+    }
+    async fn pair(&self, address: &str) -> Result<()> {
+        if self.objects().await?.device(address).is_none() {
+            self.search(Some(address)).await?;
+        }
+        self.answer().await?;
         self.connect(address).await?;
         let objects = self.objects().await?;
         let (path, state) = objects.device(address).context("Device not found")?;
@@ -269,7 +382,7 @@ fn run<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
 }
 
 /// The devices known now, without a search. Fails without a Bluetooth adapter.
-pub fn devices() -> Result<Vec<Device>> {
+pub fn devices() -> Result<Devices> {
     run(async {
         timeout(Duration::from_secs(1), async {
             let objects = Bus::open().await?.objects().await?;
@@ -279,11 +392,14 @@ pub fn devices() -> Result<Vec<Device>> {
         .await?
     })
 }
-pub fn search() -> Result<Vec<Device>> {
+pub fn search() -> Result<Devices> {
     run(async { Ok(Bus::open().await?.search(None).await?.devices()) })
 }
 pub fn pair(address: &str) -> Result<()> {
     run(async { Bus::open().await?.pair(address).await })
+}
+pub fn welcome(stop: &AtomicBool) -> Result<()> {
+    run(async { Bus::open().await?.welcome(stop).await })
 }
 pub fn forget(address: &str) -> Result<()> {
     run(async { Bus::open().await?.forget(address).await })
@@ -454,6 +570,12 @@ mod tests {
         paired: bool,
         trusted: bool,
         connects: u32,
+        hears: bool,
+        /// Whether the recorder is discoverable and pairable, and for how long.
+        open: [bool; 2],
+        time: [u32; 2],
+        phone: bool,
+        phone_trusted: u32,
         peer: Option<std::os::fd::OwnedFd>,
         written: Option<std::os::fd::OwnedFd>,
     }
@@ -461,6 +583,7 @@ mod tests {
     type All = HashMap<OwnedObjectPath, HashMap<String, Properties>>;
     const HCI: &str = "/org/bluez/hci0";
     const KEYS: &str = "/org/bluez/hci0/dev_C0_11_22_33_44_55";
+    const PHONE: &str = "/org/bluez/hci0/dev_AA_11_22_33_44_55";
     const CHAR: &str = "/org/bluez/hci0/dev_C0_11_22_33_44_55/service0010/char0011";
 
     fn path(p: &str) -> OwnedObjectPath {
@@ -479,9 +602,28 @@ mod tests {
                 path(HCI),
                 one(
                     ADAPTER,
-                    HashMap::from([("Powered".into(), value(radio.powered))]),
+                    HashMap::from([
+                        ("Powered".into(), value(radio.powered)),
+                        (
+                            "UUIDs".into(),
+                            value(match radio.hears {
+                                true => vec![HEARS.to_owned()],
+                                false => vec![],
+                            }),
+                        ),
+                    ]),
                 ),
             )]);
+            if radio.phone {
+                let phone = HashMap::from([
+                    ("Address".into(), value("AA:11:22:33:44:55")),
+                    ("Alias".into(), value("Phone")),
+                    ("UUIDs".into(), value(vec![PLAYS.to_owned()])),
+                    ("Connected".into(), value(true)),
+                    ("Paired".into(), value(true)),
+                ]);
+                all.insert(path(PHONE), one(DEVICE, phone));
+            }
             if radio.found {
                 let device = HashMap::from([
                     ("Address".into(), value(ADDRESS)),
@@ -510,6 +652,7 @@ mod tests {
         fn register_agent(&self, _agent: OwnedObjectPath, capability: String) {
             assert_eq!(capability, "NoInputNoOutput");
         }
+        fn request_default_agent(&self, _agent: OwnedObjectPath) {}
     }
     struct Adapter(State);
     #[zbus::interface(name = "org.bluez.Adapter1")]
@@ -532,6 +675,38 @@ mod tests {
                 powered: true,
                 ..Radio::default()
             };
+        }
+        #[zbus(property)]
+        fn discoverable(&self) -> bool {
+            self.0.lock().unwrap().open[0]
+        }
+        #[zbus(property)]
+        fn set_discoverable(&mut self, on: bool) {
+            self.0.lock().unwrap().open[0] = on;
+        }
+        #[zbus(property)]
+        fn pairable(&self) -> bool {
+            self.0.lock().unwrap().open[1]
+        }
+        #[zbus(property)]
+        fn set_pairable(&mut self, on: bool) {
+            self.0.lock().unwrap().open[1] = on;
+        }
+        #[zbus(property)]
+        fn discoverable_timeout(&self) -> u32 {
+            self.0.lock().unwrap().time[0]
+        }
+        #[zbus(property)]
+        fn set_discoverable_timeout(&mut self, time: u32) {
+            self.0.lock().unwrap().time[0] = time;
+        }
+        #[zbus(property)]
+        fn pairable_timeout(&self) -> u32 {
+            self.0.lock().unwrap().time[1]
+        }
+        #[zbus(property)]
+        fn set_pairable_timeout(&mut self, time: u32) {
+            self.0.lock().unwrap().time[1] = time;
         }
         #[zbus(property)]
         fn powered(&self) -> bool {
@@ -560,6 +735,18 @@ mod tests {
         #[zbus(property)]
         fn set_trusted(&mut self, on: bool) {
             self.0.lock().unwrap().trusted = on;
+        }
+    }
+    struct Mobile(State);
+    #[zbus::interface(name = "org.bluez.Device1")]
+    impl Mobile {
+        #[zbus(property)]
+        fn trusted(&self) -> bool {
+            self.0.lock().unwrap().phone_trusted > 0
+        }
+        #[zbus(property)]
+        fn set_trusted(&mut self, on: bool) {
+            self.0.lock().unwrap().phone_trusted += u32::from(on);
         }
     }
     struct Notes(State);
@@ -620,12 +807,13 @@ mod tests {
                 .serve_at("/org/bluez", Manager)
                 .serve_at(HCI, Adapter(state.clone()))
                 .serve_at(KEYS, Keys(state.clone()))
+                .serve_at(PHONE, Mobile(state.clone()))
                 .serve_at(CHAR, Notes(state.clone()))
                 .name(BLUEZ)
                 .build()
                 .await
         })?;
-        assert_eq!(devices()?, []);
+        assert_eq!(devices()?, Devices::default());
 
         // Pairing searches by itself when the service has lost the device again.
         pair(ADDRESS)?;
@@ -638,7 +826,7 @@ mod tests {
             name: "Keys".into(),
             known: true,
         };
-        assert_eq!(devices()?, [keys]);
+        assert_eq!(devices()?.midi, [keys]);
 
         let (tx, rx) = mpsc::channel();
         let link = Link::start(ADDRESS.into(), move |time, data: &[u8]| {
@@ -693,8 +881,29 @@ mod tests {
         drop(link);
 
         forget(ADDRESS)?;
-        assert_eq!(devices()?, []);
-        assert_eq!(search()?.iter().filter(|d| !d.known).count(), 1);
+        assert_eq!(devices()?, Devices::default());
+
+        // Nobody waits any more: the recorder is not visible afterwards.
+        welcome(&AtomicBool::new(true))?;
+        assert_eq!(state.lock().unwrap().open, [false; 2]);
+        // A phone comes while the recorder is visible.
+        state.lock().unwrap().hears = true;
+        let radio = state.clone();
+        let phone = thread::spawn(move || {
+            while radio.lock().unwrap().open != [true; 2] {
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(radio.lock().unwrap().time, [120; 2]);
+            assert_eq!(devices().unwrap().phones, Some(vec![]));
+            radio.lock().unwrap().phone = true;
+        });
+        welcome(&AtomicBool::new(false))?;
+        phone.join().unwrap();
+        assert_eq!(state.lock().unwrap().phone_trusted, 1);
+        assert_eq!(state.lock().unwrap().open, [false; 2]);
+        let phones = devices()?.phones.unwrap();
+        assert!(matches!(&phones[..], [p] if p.name == "Phone" && p.connected));
+        assert_eq!(search()?.midi.iter().filter(|d| !d.known).count(), 1);
         Ok(())
     }
 }

@@ -1529,10 +1529,40 @@ function drawBluetooth() {
   shownBluetooth = key;
   box.hidden = !state.bluetooth;
   if (box.hidden) return;
-  const { busy, devices, error } = state.bluetooth;
+  const { busy, devices, phones, error } = state.bluetooth;
   box.innerHTML = `<strong>Bluetooth MIDI</strong><div></div>
     <button id="searchBluetooth">${busy === 'search' ? 'Searching…' : 'Search'}</button>
-    <p role="status"></p>`;
+    <p role="status"></p>
+    ${
+      phones
+        ? `<strong>Music from a phone</strong><div id="phones"></div>
+    <button id="addPhone">${busy === 'phone' ? 'Stop waiting' : 'Connect a phone'}</button><p></p>`
+        : ''
+    }`;
+  for (const { id, name, connected: here } of phones ?? []) {
+    const row = document.createElement('div');
+    row.innerHTML = `<span>${escapeText(name)}<small>${here ? 'Connected' : 'Not connected'}</small></span>
+      <button>${busy === id ? 'Forgetting…' : 'Hold to forget'}</button>`;
+    const button = row.querySelector('button');
+    button.setAttribute('aria-label', button.textContent + ' ' + name);
+    button.disabled = !!busy;
+    bindHold(
+      button,
+      () => id,
+      (id) => rpc('bluetooth.forget', { id }),
+    );
+    $('phones').append(row);
+  }
+  if (phones) {
+    $('addPhone').disabled = busy && busy !== 'phone';
+    $('addPhone').onclick = () => rpc('bluetooth.phone', { on: busy !== 'phone' });
+    box.querySelector('p:last-child').textContent =
+      busy === 'phone'
+        ? 'Choose the recorder in the Bluetooth settings of the phone. It can be seen for two minutes.'
+        : phones.length
+          ? 'A connected phone is an audio input. Make a route to hear it.'
+          : 'The phone plays to the recorder like to a Bluetooth speaker.';
+  }
   for (const { id, name, known } of devices) {
     const row = document.createElement('div');
     const button = document.createElement('button');

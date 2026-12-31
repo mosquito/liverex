@@ -134,6 +134,8 @@ pub struct Recorder {
     router: crate::routes::Router,
     patchbay: Option<audio::Patchbay>,
     bluetooth: Option<mpsc::Receiver<bluetooth::Report>>,
+    /// Set when the recorder should not be visible to phones any more.
+    visible: Arc<std::sync::atomic::AtomicBool>,
     log: events::Log,
 }
 /// How the recorder process ended.
@@ -298,6 +300,7 @@ impl Recorder {
             router: crate::routes::Router::start(),
             patchbay: audio::start(),
             bluetooth: None,
+            visible: Arc::default(),
             log: Default::default(),
         };
         r.load_events()?;
@@ -945,7 +948,7 @@ impl Recorder {
                 return self.template(method, p);
             }
             "devices.list" => return self.refresh(),
-            "bluetooth.search" | "bluetooth.connect" | "bluetooth.forget" => {
+            "bluetooth.search" | "bluetooth.connect" | "bluetooth.phone" | "bluetooth.forget" => {
                 return self.start_bluetooth(method, p);
             }
             "route.set" | "route.delete" => return self.set_route(method, p),

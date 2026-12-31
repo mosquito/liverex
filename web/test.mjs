@@ -263,6 +263,16 @@ test('the demo finds, connects and forgets a Bluetooth device', { timeout: 15000
   await until((s) => !s.routes.length);
   send('route.set', { from: id, to, channel: null });
   await until((s) => s.routes.length);
+  send('bluetooth.phone', {});
+  await until((s) => s.bluetooth.busy === 'phone');
+  send('bluetooth.phone', { on: false });
+  await until((s) => !s.bluetooth.busy);
+  assert.deepEqual(state.bluetooth.phones, []);
+  send('bluetooth.phone', {});
+  await until((s) => !s.bluetooth.busy && s.bluetooth.phones.length);
+  send('bluetooth.forget', { id: state.bluetooth.phones[0].id });
+  await until((s) => !s.bluetooth.busy && !s.bluetooth.phones.length);
+  assert.ok(port(state));
   send('bluetooth.forget', { id });
   await until((s) => !port(s) && !s.bluetooth.devices.length && !s.routes.length);
   const sound = { from: state.audioInputs[0].key, to: 'headphones' };

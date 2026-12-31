@@ -138,6 +138,20 @@ impl Recorder {
         self.update_patchbay();
         Ok(())
     }
+    /// A forgotten phone will not come back. PipeWire names it after its address.
+    pub(super) fn drop_phone_routes(&mut self, id: &str) -> Result<()> {
+        let address = id.trim_start_matches(crate::bluetooth::PREFIX);
+        let node = format!("pipewire:bluez_input.{}", address.replace(':', "_"));
+        let mut list = array(&self.s["audioRoutes"]).to_vec();
+        let count = list.len();
+        list.retain(|r| !r["from"].as_str().is_some_and(|key| key.starts_with(&node)));
+        if list.len() < count {
+            self.save_setting("audioRoutes", &json!(list))?;
+            self.s["audioRoutes"] = json!(list);
+            self.update_patchbay();
+        }
+        Ok(())
+    }
     pub(super) fn restore_audio_routes(&mut self, saved: &V) {
         let mut list = array(saved).to_vec();
         list.retain(valid);

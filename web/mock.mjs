@@ -85,7 +85,7 @@ const state = {
     { key: 'headphones', label: 'Headphones', count: 2 },
   ],
   audioRoutes: [],
-  bluetooth: { busy: null, devices: [], error: '' },
+  bluetooth: { busy: null, devices: [], phones: [], error: '' },
   sound: { system: 'pipewire', fallback: process.env.MOCK_ALSA === '1' },
 };
 const ntp = process.env.MOCK_NTP === '1';
@@ -621,11 +621,32 @@ function command(method, p) {
       state.audioRoutes.splice(index, 1);
       break;
     }
+    case 'bluetooth.phone': {
+      const { bluetooth } = state;
+      const done = () => {
+        if (bluetooth.busy !== 'phone') return;
+        bluetooth.busy = null;
+        broadcast(JSON.stringify({ jsonrpc: '2.0', method: 'state.changed', params: snapshot() }));
+      };
+      if (p.on === false) {
+        done();
+        break;
+      }
+      if (bluetooth.busy) throw invalid;
+      bluetooth.busy = 'phone';
+      setTimeout(() => {
+        if (bluetooth.busy === 'phone' && !bluetooth.phones.length)
+          bluetooth.phones = [{ id: 'bluetooth:AA:11:22:33:44:55', name: 'Phone', connected: true }];
+        done();
+      }, 1500);
+      break;
+    }
     case 'bluetooth.search':
     case 'bluetooth.connect':
     case 'bluetooth.forget': {
       const { bluetooth } = state;
-      const device = bluetooth.devices.find((d) => d.id === p.id);
+      const phone = method === 'bluetooth.forget' && bluetooth.phones.find((d) => d.id === p.id);
+      const device = phone || bluetooth.devices.find((d) => d.id === p.id);
       if (bluetooth.busy || (method !== 'bluetooth.search' && !device)) throw invalid;
       bluetooth.busy = device?.id ?? 'search';
       setTimeout(() => {
@@ -636,7 +657,8 @@ function command(method, p) {
         } else if (method === 'bluetooth.connect') {
           device.known = true;
           midiPorts.push({ id: device.id, name: device.name, type: 'Bluetooth' });
-        } else {
+        } else if (phone) bluetooth.phones = [];
+        else {
           bluetooth.devices = [];
           midiPorts.splice(
             midiPorts.findIndex((port) => port.id === device.id),

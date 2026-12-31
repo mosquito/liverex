@@ -1,11 +1,12 @@
-//! Bluetooth MIDI devices on the page. The radio takes seconds, so the work runs on a
+//! Bluetooth MIDI devices and phones on the page. The radio takes seconds, so the work runs on a
 //! thread of its own and `poll` takes the result.
 use super::*;
-use crate::bluetooth::{self, Device};
+use crate::bluetooth::{self, Devices};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub(super) struct Report {
     /// `None` without a Bluetooth adapter.
-    devices: Option<Vec<Device>>,
+    devices: Option<Devices>,
     error: String,
     forgotten: Option<String>,
 }
@@ -32,6 +33,13 @@ impl Recorder {
     pub(super) fn start_bluetooth(&mut self, method: &str, p: &V) -> Result<()> {
         let state = &self.s["bluetooth"];
         ensure!(state.is_object(), "Bluetooth is not available");
+        if method == "bluetooth.phone" {
+            ensure!(state["phones"].is_array(), "Phones need PipeWire");
+            if p["on"] == false {
+                self.visible.store(true, Relaxed);
+                return Ok(());
+            }
+        }
         ensure!(state["busy"].is_null(), "Bluetooth is busy");
         if method == "bluetooth.search" {
             self.s["bluetooth"]["busy"] = "search".into();
@@ -39,8 +47,25 @@ impl Recorder {
             self.run_bluetooth(|| report(bluetooth::search(), None));
             return Ok(());
         }
+        if method == "bluetooth.phone" {
+            self.s["bluetooth"]["busy"] = "phone".into();
+            self.s["bluetooth"]["error"] = "".into();
+            let stop = Arc::<AtomicBool>::default();
+            self.visible = stop.clone();
+            self.run_bluetooth(move || {
+                report(
+                    bluetooth::welcome(&stop).and_then(|()| bluetooth::devices()),
+                    None,
+                )
+            });
+            return Ok(());
+        }
+        let phones = array(&state["phones"])
+            .iter()
+            .filter(|_| method == "bluetooth.forget");
         let device = array(&state["devices"])
             .iter()
+            .chain(phones)
             .find(|d| d["id"] == p["id"])
             .context("Unknown device")?;
         let id = string(&device["id"])?.to_owned();
@@ -89,16 +114,22 @@ impl Recorder {
             if let Err(e) = self
                 .remember("recording.set", &V::Null)
                 .and_then(|()| self.drop_routes(&id))
+                .and_then(|()| self.drop_phone_routes(&id))
             {
                 eprintln!("{e}");
             }
         }
         let next = result.devices.map(|devices| {
+            let phones = devices.phones.map(|phones| {
+                let show = |p: &bluetooth::Phone| json!({"id":p.id(),"name":p.name,"connected":p.connected});
+                phones.iter().map(show).collect::<Vec<_>>()
+            });
             let devices: Vec<_> = devices
+                .midi
                 .iter()
                 .map(|d| json!({"id":d.id(),"name":d.name,"known":d.known}))
                 .collect();
-            json!({"busy":null,"devices":devices,"error":result.error})
+            json!({"busy":null,"devices":devices,"phones":phones,"error":result.error})
         });
         let next = json!(next);
         if next == self.s["bluetooth"] {
@@ -111,7 +142,7 @@ impl Recorder {
 }
 
 /// An error leaves the list of the devices as it is now.
-fn report(done: Result<Vec<Device>>, forgotten: Option<String>) -> Report {
+fn report(done: Result<Devices>, forgotten: Option<String>) -> Report {
     match done {
         Ok(devices) => Report {
             devices: Some(devices),

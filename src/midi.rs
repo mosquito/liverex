@@ -89,7 +89,7 @@ pub fn open_output(id: &str) -> Option<MidiOutputConnection> {
 
 /// Some systems make a port of their own for a Bluetooth device.
 fn wireless() -> (Vec<bluetooth::Device>, impl Fn(&Found) -> bool) {
-    let mut devices = bluetooth::devices().unwrap_or_default();
+    let mut devices = bluetooth::devices().map_or(vec![], |d| d.midi);
     devices.retain(|d| d.known);
     let doubles: Vec<_> = devices
         .iter()

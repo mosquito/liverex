@@ -20,6 +20,7 @@
 - [Watch levels and set gates](levels.md)
 - [Record MIDI](midi.md)
 - [Use the metronome](metronome.md)
+- [Play music through the recorder](music.md)
 
 # After the session
 

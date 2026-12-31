@@ -12,16 +12,33 @@ impl Device {
         format!("{PREFIX}{}", self.address)
     }
 }
-pub fn devices() -> Result<Vec<Device>> {
+pub struct Phone {
+    pub address: String,
+    pub name: String,
+    pub connected: bool,
+}
+impl Phone {
+    pub fn id(&self) -> String {
+        format!("{PREFIX}{}", self.address)
+    }
+}
+pub struct Devices {
+    pub midi: Vec<Device>,
+    pub phones: Option<Vec<Phone>>,
+}
+pub fn devices() -> Result<Devices> {
     bail!("Connect Bluetooth devices in the settings of the system")
 }
-pub fn search() -> Result<Vec<Device>> {
+pub fn search() -> Result<Devices> {
     devices()
 }
 pub fn pair(_address: &str) -> Result<()> {
     devices().map(drop)
 }
 pub fn forget(_address: &str) -> Result<()> {
+    devices().map(drop)
+}
+pub fn welcome(_stop: &std::sync::atomic::AtomicBool) -> Result<()> {
     devices().map(drop)
 }
 pub fn now() -> i64 {
