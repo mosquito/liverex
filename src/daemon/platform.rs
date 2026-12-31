@@ -120,19 +120,51 @@ fn mac(args: &[&str]) -> Result<V> {
     child.stdin.take().unwrap().write_all(&data.stdout)?;
     Ok(serde_json::from_slice(&child.wait_with_output()?.stdout)?)
 }
+/// Fills in the filesystem and the label if lsblk does not know them. The one of
+/// Alpine, so also of the container, is built without udev and would have to read
+/// the disk itself, which LiveRex may not.
+fn ask_udev(device: &mut V) {
+    if device["fstype"].is_null()
+        && let Some(number) = device["maj:min"].as_str()
+        && let Ok(text) = fs::read_to_string(format!("/run/udev/data/b{}", number.trim()))
+    {
+        (device["fstype"], device["label"]) = filesystem(&text);
+    }
+    let parts = device.get_mut("children").and_then(V::as_array_mut);
+    parts.into_iter().flatten().for_each(ask_udev);
+}
+/// The type and the label in an entry of the udev database.
+fn filesystem(entry: &str) -> (V, V) {
+    let value = |key| entry.lines().find_map(|line| line.strip_prefix(key));
+    let label = value("E:ID_FS_LABEL_ENC=").map(|text| {
+        // Unusual characters are written as \x20.
+        let mut parts = text.split("\\x");
+        let mut out = parts.next().unwrap_or_default().as_bytes().to_vec();
+        for part in parts {
+            let code = part.get(..2).and_then(|c| u8::from_str_radix(c, 16).ok());
+            out.extend(code);
+            out.extend(part.get(2..).unwrap_or_default().as_bytes());
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    });
+    (json!(value("E:ID_FS_TYPE=")), json!(label))
+}
 pub fn drives() -> Result<Vec<V>> {
     let mut list = vec![];
     match env::consts::OS {
         "linux" => {
-            let data: V = serde_json::from_str(&run(
+            let mut data: V = serde_json::from_str(&run(
                 "lsblk",
                 &[
                     "-J",
                     "--tree",
                     "-o",
-                    "PATH,TYPE,TRAN,FSTYPE,LABEL,MOUNTPOINT",
+                    "PATH,TYPE,TRAN,FSTYPE,LABEL,MOUNTPOINT,MAJ:MIN",
                 ],
             )?)?;
+            for disk in data["blockdevices"].as_array_mut().into_iter().flatten() {
+                ask_udev(disk);
+            }
             for disk in array(&data["blockdevices"])
                 .iter()
                 .filter(|d| d["tran"] == "usb")
@@ -410,6 +442,16 @@ mod tests {
         assert_eq!(any_active("inactive\nactivating\n"), Some(true));
         assert_eq!(any_active("inactive\nfailed\n"), Some(false));
         assert_eq!(any_active(""), None);
+    }
+
+    #[test]
+    fn udev_knows_the_filesystem_and_the_label() {
+        let entry = "S:disk/by-uuid/1\nE:ID_FS_LABEL=My_Drive\n\
+                     E:ID_FS_LABEL_ENC=My\\x20\\xc3\\x9cbung\nE:ID_FS_TYPE=exfat\n";
+        assert_eq!(filesystem(entry), (json!("exfat"), json!("My Übung")));
+        assert_eq!(filesystem("E:ID_FS_TYPE=vfat\n"), (json!("vfat"), V::Null));
+        assert_eq!(filesystem("E:ID_BUS=usb\n"), (V::Null, V::Null));
+        assert_eq!(filesystem("E:ID_FS_LABEL_ENC=a\\x\n").1, "a");
     }
 
     #[test]
