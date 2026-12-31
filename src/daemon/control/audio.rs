@@ -30,14 +30,19 @@ pub(super) fn phone_key(id: &str) -> String {
 }
 
 /// PipeWire has the source of a phone only while the phone plays. The page shows
-/// every known phone all the time, so its route can be made before.
-fn with_phones(mut inputs: Vec<V>, phones: &V) -> Vec<V> {
+/// every known phone all the time, so it can be chosen before.
+pub(super) fn with_phones(inputs: &mut Vec<V>, phones: &V) {
+    // Only an input that is really there has a rate. The others may be forgotten by now.
+    inputs.retain(|d| d["phone"] != true || d["rate"].is_u64());
     for phone in array(phones) {
         let key = phone_key(phone["id"].as_str().unwrap_or_default());
-        inputs.retain(|d| !d["id"].as_str().is_some_and(|id| id.starts_with(&key)));
-        inputs.push(json!({"id": key, "name": phone["name"], "count": 2}));
+        let same = |d: &V| d["id"].as_str().and_then(cards::phone) == Some(&key);
+        let rate = inputs.iter().find(|d| same(d)).map(|d| d["rate"].clone());
+        inputs.retain(|d| !same(d));
+        inputs.push(
+            json!({"id": key, "name": phone["name"], "count": 2, "rate": rate, "phone": true}),
+        );
     }
-    inputs
 }
 
 fn valid(r: &V) -> bool {
@@ -135,12 +140,7 @@ impl Recorder {
     /// The running project may know a device by an older name, so this has a list of
     /// its own.
     pub(super) fn list_audio_inputs(&mut self) {
-        // Without PipeWire there are no routes.
-        let phones = match self.patchbay {
-            Some(_) => &self.s["bluetooth"]["phones"],
-            None => &V::Null,
-        };
-        self.s["audioInputs"] = devices(&with_phones(self.inputs.clone(), phones));
+        self.s["audioInputs"] = devices(&self.inputs);
     }
     pub(super) fn list_audio_outputs(&mut self) {
         self.s["audioOutputs"] = devices(&self.outputs);
@@ -220,12 +220,18 @@ mod tests {
         let phone = |connected| json!([{"id": "bluetooth:AA:11:22:33:44:55", "name": "Phone", "connected": connected}]);
         // The same entry in silence and with music.
         for inputs in [vec![mixer.clone()], vec![playing, mixer.clone()]] {
-            let list = with_phones(inputs, &phone(true));
+            let mut list = inputs;
+            with_phones(&mut list, &phone(true));
             assert_eq!(list.len(), 2);
-            assert_eq!(list[1], json!({"id": key, "name": "Phone", "count": 2}));
+            assert_eq!(list[1]["id"], key);
+            assert_eq!(list[1]["name"], "Phone");
+            assert_eq!(list[1]["count"], 2);
         }
-        assert_eq!(with_phones(vec![mixer.clone()], &phone(false)).len(), 2);
-        assert_eq!(with_phones(vec![mixer], &V::Null).len(), 1);
+        let mut list = vec![mixer];
+        with_phones(&mut list, &phone(false));
+        assert_eq!(list.len(), 2);
+        with_phones(&mut list, &json!([]));
+        assert_eq!(list.len(), 1, "a forgotten phone");
     }
 
     #[test]

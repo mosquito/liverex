@@ -241,10 +241,6 @@ impl Recorder {
     }
 
     pub(super) fn restore_settings(&mut self) -> Result<()> {
-        self.templates.execute_batch(
-            "CREATE TABLE IF NOT EXISTS settings (
-            name TEXT PRIMARY KEY, data TEXT NOT NULL)",
-        )?;
         let mut saved = json!({});
         {
             let mut stmt = self.templates.prepare("SELECT name,data FROM settings")?;
@@ -273,7 +269,7 @@ impl Recorder {
                     .filter(|id| array(&self.s["midiPorts"]).iter().any(|d| d["id"] == **id))
                     .collect::<Vec<_>>()
             );
-            let banks: Vec<_> = array(&rec["inputs"])
+            let mut banks: Vec<_> = array(&rec["inputs"])
                 .iter()
                 .filter_map(|id| {
                     let devices = array(&self.s["devices"]);
@@ -284,6 +280,7 @@ impl Recorder {
                     }
                 })
                 .collect();
+            phones_last(&mut banks);
             if !banks.is_empty() {
                 self.banks(banks, &[]);
             }

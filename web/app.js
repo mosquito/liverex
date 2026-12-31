@@ -1882,7 +1882,7 @@ function recordingSettings() {
       <div class="options" id="sources">${sourcesList
         .map(
           (d) => `
-        <button aria-pressed="${inputs.includes(d.name)}">${escapeText(d.name)}<span>${d.count} input${d.count === 1 ? '' : 's'}${d.rate ? ' · ' + d.rate / 1000 + ' kHz' : ''}</span></button>`,
+        <button aria-pressed="${inputs.includes(d.name)}">${escapeText(d.name)}<span>${d.count} input${d.count === 1 ? '' : 's'}${d.phone ? ' · Phone' : d.rate ? ' · ' + d.rate / 1000 + ' kHz' : ''}</span></button>`,
         )
         .join('')}
       </div>
@@ -1957,7 +1957,8 @@ function recordingSettings() {
   const selected = (buttons = sources) =>
     buttons.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.value);
   function updateClock(preferred) {
-    const names = selected();
+    // The music of a phone ends, and the recording must not.
+    const names = selected().filter((name) => !sourcesList.find((d) => d.name === name)?.phone);
     $('clock').replaceChildren(...names.map((name) => new Option(name, name)));
     if (names.includes(preferred)) $('clock').value = preferred;
     const fixed = state.live && state.projectId;

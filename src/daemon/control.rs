@@ -137,6 +137,8 @@ pub struct Recorder {
     patchbay: Option<audio::Patchbay>,
     bluetooth: Option<mpsc::Receiver<bluetooth::Report>>,
     phones: Option<crate::bluetooth::Phones>,
+    /// Every phone that was let in, with its name.
+    known: V,
     /// Connected phones that lost their sound, as `bluetooth::Look` has them.
     lost: Vec<(String, bool)>,
     /// Phones that are recorded and do not play now.
@@ -204,6 +206,19 @@ pub(super) fn found<'a>(saved: &V, devices: &'a [V]) -> Option<&'a V> {
     match find(saved, devices) {
         Match::Found(i) => Some(&devices[i]),
         _ => None,
+    }
+}
+
+fn is_phone(device: &V) -> bool {
+    device["id"].as_str().and_then(cards::phone).is_some()
+}
+
+/// The first input gives the clock. A phone cannot: the recording would end when the
+/// music does.
+fn phones_last(banks: &mut Vec<V>) {
+    banks.sort_by_key(is_phone);
+    if banks.first().is_some_and(is_phone) {
+        banks.clear();
     }
 }
 
@@ -312,6 +327,7 @@ impl Recorder {
             patchbay: audio::start(),
             bluetooth: None,
             phones: crate::backend::shared().then(crate::bluetooth::Phones::start),
+            known: json!([]),
             lost: vec![],
             silent: vec![],
             visible: Arc::default(),
@@ -319,6 +335,11 @@ impl Recorder {
         };
         r.load_events()?;
         r.load_templates()?;
+        r.templates.execute_batch(
+            "CREATE TABLE IF NOT EXISTS settings (
+            name TEXT PRIMARY KEY, data TEXT NOT NULL)",
+        )?;
+        r.load_phones()?;
         r.parts = r.default_layout()?;
         r.refresh()?;
         let out = r
@@ -391,6 +412,14 @@ impl Recorder {
             self.refresh_outputs()?;
         }
         self.inputs = list("inputs")?;
+        self.offer_inputs()?;
+        self.refresh_midi();
+        self.look_for_bluetooth();
+        Ok(())
+    }
+    /// What there is to choose from, and what stays chosen.
+    fn offer_inputs(&mut self) -> Result<()> {
+        audio::with_phones(&mut self.inputs, &self.known);
         self.list_audio_inputs();
         let preferred = env::var("LIVEREX_INPUT").ok().map(|id| {
             let device = found(&json!(id), &self.inputs).and_then(|d| d["id"].as_str());
@@ -409,8 +438,6 @@ impl Recorder {
             array(&self.s["banks"]),
             preferred.as_deref(),
         )?;
-        self.refresh_midi();
-        self.look_for_bluetooth();
         if self.cap.is_none() {
             let previous = array(&self.s["banks"]);
             let mut banks: Vec<_> = previous
@@ -434,19 +461,44 @@ impl Recorder {
                 );
                 banks.sort_by_key(|d| d["id"].as_str() != preferred.as_deref());
             }
+            phones_last(&mut banks);
             if banks.is_empty()
                 && let Some(d) = devices
                     .iter()
                     .find(|d| d["id"].as_str() == preferred.as_deref())
-                    .or(devices.first())
+                    .or(devices.iter().find(|d| !is_phone(d)))
             {
                 banks.push(d.clone());
             }
             self.banks(banks, &[]);
             self.draft()?;
+        } else {
+            self.name_banks(&devices);
         }
         self.s["devices"] = json!(devices);
         Ok(())
+    }
+    /// A phone can get another name while it is recorded.
+    fn name_banks(&mut self, devices: &[V]) {
+        for i in 0..array(&self.s["banks"]).len() {
+            let bank = &self.s["banks"][i];
+            let Some(name) = found(&bank["id"], devices).map(|d| d["name"].clone()) else {
+                continue;
+            };
+            if !is_phone(bank) || bank["name"] == name {
+                continue;
+            }
+            let old = std::mem::replace(&mut self.s["banks"][i]["name"], name.clone());
+            for input in self.s["recording"]["inputs"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+            {
+                if *input == old {
+                    *input = name.clone();
+                }
+            }
+        }
     }
     fn banks(&mut self, mut banks: Vec<V>, inactive: &[V]) {
         let mut total = 0;
@@ -1042,6 +1094,10 @@ impl Recorder {
                     .iter()
                     .find(|d| d["id"] == p["device"])
                     .context("Invalid input")?;
+                ensure!(
+                    self.cap.is_some() || !is_phone(device),
+                    "A phone cannot be the clock source"
+                );
                 let mut banks = vec![device.clone()];
                 for (key, options) in [
                     ("secondary", devices),

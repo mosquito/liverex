@@ -71,3 +71,7 @@ The playbook sets this up too.
 
 **AirPlay** and a connected phone are inputs like all others. To record the music, add
 the input as [another input of the project](inputs.md).
+
+You can choose a phone before the project starts, also while it is away or silent. Its
+track begins when the music does. A phone cannot be the Clock Source, because it is not
+there between the songs.

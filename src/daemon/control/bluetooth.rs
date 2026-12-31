@@ -108,6 +108,37 @@ impl Recorder {
         });
         Ok(())
     }
+    /// The phones from the last time, for the moments before the Bluetooth service answers.
+    pub(super) fn load_phones(&mut self) -> Result<()> {
+        use rusqlite::OptionalExtension;
+        let saved: Option<String> = self
+            .templates
+            .query_row("SELECT data FROM settings WHERE name='phones'", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if crate::backend::shared()
+            && let Some(saved) = saved
+        {
+            self.known = serde_json::from_str(&saved)?;
+        }
+        Ok(())
+    }
+    /// They are inputs like all others, also while they are away.
+    fn know_phones(&mut self, phones: &V) {
+        let phones: V = array(phones)
+            .iter()
+            .map(|p| json!({"id": p["id"], "name": p["name"]}))
+            .collect();
+        if phones == self.known {
+            return;
+        }
+        let saved = self.save_setting("phones", &phones);
+        self.known = phones;
+        if let Err(e) = saved.and_then(|()| self.offer_inputs()) {
+            eprintln!("{e}");
+        }
+    }
     /// The routes keep the names of their devices for the time without them.
     fn name_routes(&mut self) {
         let bluetooth = self.s["bluetooth"].clone();
@@ -147,8 +178,8 @@ impl Recorder {
         {
             return false;
         }
+        self.know_phones(&phones);
         self.s["bluetooth"]["phones"] = phones;
-        self.list_audio_inputs();
         self.name_routes();
         true
     }
@@ -187,12 +218,14 @@ impl Recorder {
             json!({"busy":null,"devices":devices,"phones":phones,"error":result.error})
         });
         let next = json!(next);
+        if next["phones"].is_array() {
+            self.know_phones(&next["phones"]);
+        }
         if next == self.s["bluetooth"] {
             return false;
         }
         self.s["bluetooth"] = next;
         self.refresh_midi();
-        self.list_audio_inputs();
         self.name_routes();
         true
     }
