@@ -264,7 +264,9 @@ function openSocket(firstAttempt) {
     stage = 'Connection lost';
     document.body.classList.add('online');
     syncGate();
+    const [problem, ...others] = state.problems ?? [];
     const warning =
+      (problem && problem.message + (others.length ? ` +${others.length}` : '')) ||
       state.fault ||
       (state.offline.length
         ? 'Device offline'
@@ -277,6 +279,7 @@ function openSocket(firstAttempt) {
       warning || (state.projectId ? (state.live ? 'Capturing' : 'Demo capture') : 'Idle');
     $('status').classList.toggle('warn', !!warning);
     if ($('panel').open && $('health')) health();
+    drawEvents();
     if ($('usbPicker').open) refreshDrive();
     if ($('panel').open && $('exportForm')) $('exportForm').onchange();
     render();
@@ -2083,6 +2086,66 @@ setInterval(() => {
   if (state.metro) showBeat((state.live && state.projectId ? state.ms : state.serverTime) + performance.now() - received);
 }, 40);
 connect();
+// The date only when it is another day.
+function eventTime(at, near) {
+  const date = new Date(at);
+  return date.toDateString() === new Date(near).toDateString() ? date.toLocaleTimeString() : date.toLocaleString();
+}
+function eventRow(e) {
+  const at = eventTime(e.at, Date.now());
+  const when =
+    e.until === undefined
+      ? at
+      : e.until === null
+        ? 'since ' + at
+        : at + ' – ' + (e.until ? eventTime(e.until, e.at) : 'restart');
+  const project = e.project && !e.message.includes(e.project) ? 'Project ' + projectLabel(e.project) : '';
+  return `<div class="row${e.warn ? ' warn' : ''}"><div>${escapeText(e.message)}
+    ${[e.reason, project]
+      .filter(Boolean)
+      .map((line) => `<small>${escapeText(line)}</small>`)
+      .join('')}</div><time>${when}</time></div>`;
+}
+// The last event that was looked at. A reload does not make it new again.
+let seenEvent;
+function seeEvent(id) {
+  const key = 'liverex.event';
+  try {
+    if (id === undefined) return +localStorage.getItem(key);
+    localStorage.setItem(key, id);
+  } catch {
+    // Without storage it is remembered until the page is closed.
+  }
+  return id ?? 0;
+}
+function drawEvents() {
+  const { journal, problems } = state;
+  const button = $('events');
+  button.hidden = !problems;
+  if (!problems) return;
+  const list = $('panel').open && $('eventList');
+  const newest = journal[0]?.id ?? 0;
+  seenEvent ??= seeEvent();
+  if (list && seenEvent !== newest) seenEvent = seeEvent(newest);
+  // The recorder may have begun to count anew.
+  const fresh = journal.filter((e) => e.id > (seenEvent > newest ? 0 : seenEvent));
+  button.classList.toggle('new', fresh.length > 0);
+  button.classList.toggle('warn', problems.length > 0 || fresh.some((e) => e.warn));
+  if (!list) return;
+  const html = `<h3>Now</h3>${problems.map(eventRow).join('') || '<p>Nothing is wrong</p>'}
+    <h3>Earlier</h3>${journal
+      .filter((e) => e.until !== null)
+      .map(eventRow)
+      .join('')}`;
+  if (list.shown !== html) list.innerHTML = list.shown = html;
+}
+$('events').onclick = () => {
+  if (!connected() || !state) return;
+  show('Events', '<div id="eventList"></div>');
+  drawEvents();
+  // A MIDI device may be back under another number.
+  if (state.live && state.problems.length) rpc('devices.list');
+};
 $('status').onclick = () => {
   if (!connected() || !state) return;
   show('System status', '<div id="health" class="controls"></div>');
@@ -2116,11 +2179,6 @@ function health() {
     if (projectId && state.dropouts) {
       const row = document.createElement('div');
       row.textContent = `Dropouts · ${state.dropouts}`;
-      panel.append(row);
-    }
-    for (const item of state.journal ?? []) {
-      const row = document.createElement('small');
-      row.textContent = new Date(item.at).toLocaleTimeString() + ' · ' + item.message;
       panel.append(row);
     }
     return;
