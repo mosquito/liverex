@@ -10,7 +10,7 @@ import { instruments } from './instruments.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { on, once } from 'node:events';
 import WebSocket from 'ws';
 
 const channels = [1, 0, null].map((partner) => ({ partner, gate: -54 }));
@@ -211,13 +211,15 @@ test('the demo keeps, sends and deletes a local export', { timeout: 15000 }, asy
 
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'liverex-'));
-  let server, socket;
+  let server, socket, messages;
   async function start() {
     server = spawn(process.execPath, ['mock.mjs'], {
       env: { ...process.env, MOCK_RECORDINGS: root, MOCK_NTP: '0', HOST: '127.0.0.1', PORT: '0' },
     });
     const origin = String((await once(server.stdout, 'data'))[0]).trim();
     socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws', { origin });
+    // Two messages can arrive at once, so they wait here until somebody asks.
+    messages = on(socket, 'message');
     await once(socket, 'open');
   }
   async function stop() {
@@ -235,7 +237,7 @@ test('control and meter frames share one connection', { timeout: 5000 }, async (
 
   async function receive(binary) {
     for (;;) {
-      const [data, isBinary] = await once(socket, 'message');
+      const [data, isBinary] = (await messages.next()).value;
       if (isBinary === binary) return binary ? data : JSON.parse(data);
     }
   }
