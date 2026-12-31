@@ -5,6 +5,9 @@ on:
     branches: [ master ]
   pull_request:
     branches: [ master ]
+  # A release gets an image with its version.
+  release:
+    types: [ published ]
 
 permissions:
   contents: read
@@ -49,22 +52,106 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
 
-  web:
+  # Compiles the program of the image once for each processor. The next jobs only
+  # take the files.
+  program:
+    strategy:
+      matrix:
+        arch: [ amd64, arm64, riscv64 ]
     runs-on: ubuntu-latest
+    container: rust:1-alpine3.23
     steps:
+      - run: apk add --no-cache bash git git-lfs python3 tar zstd
       - uses: actions/checkout@v7
         with:
           lfs: true
-      - run: sudo apt-get update
-      - run: sudo apt-get install -y libasound2-dev libclang-dev ffmpeg
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --locked --bin liverex
-      - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          key: ${{ matrix.arch }}
+      - name: Set version from tag
+        if: github.event_name == 'release'
+        run: python3 .github/release.py version
+      - run: python3 .github/release.py tools alpine-${{ matrix.arch }}
+      - run: python3 .github/release.py build alpine-${{ matrix.arch }}
+      - run: python3 .github/release.py package alpine-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: alpine-${{ matrix.arch }}
+          path: dist/${{ matrix.arch }}/
+
+  # Tests the same file that goes into the image.
+  web:
+    needs: program
+    runs-on: ubuntu-latest
+    container: node:24-alpine3.23
+    steps:
+      - run: apk add --no-cache alsa-lib ffmpeg git libgcc tar unzip
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: alpine-amd64
+          path: dist/amd64/
+      # An artifact does not keep the permissions.
+      - run: chmod +x dist/amd64/liverex
       - run: npm ci
         working-directory: web
-      - run: npm test
+      - run: LIVEREX_BIN="$PWD/../dist/amd64/liverex" npm test
         working-directory: web
-        env:
-          LIVEREX_BIN: ${{ github.workspace }}/target/debug/liverex
+
+  image:
+    needs: [ lint, rust, web ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set version from tag
+        if: github.event_name == 'release'
+        run: python3 .github/release.py version
+      - uses: actions/download-artifact@v8
+        with:
+          name: alpine-amd64
+          path: dist/amd64/
+      - uses: actions/download-artifact@v8
+        with:
+          name: alpine-arm64
+          path: dist/arm64/
+      - uses: actions/download-artifact@v8
+        with:
+          name: alpine-riscv64
+          path: dist/riscv64/
+      # For the installation of the packages and the check.
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64,riscv64
+      - uses: docker/setup-buildx-action@v4
+      - name: Pack and check
+        run: |
+          for arch in amd64 arm64 riscv64; do
+            docker buildx build --platform linux/$arch --load --tag liverex:$arch .
+            python3 .github/container.py liverex:$arch linux/$arch
+          done
+      # A push to master makes "edge", a release makes its version and "latest".
+      - uses: docker/metadata-action@v6
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=edge,branch=master
+            type=semver,pattern={{version}}
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # The layers are there already, so this only uploads.
+      - uses: docker/build-push-action@v7
+        if: github.event_name != 'pull_request'
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64,linux/riscv64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
