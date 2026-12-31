@@ -95,9 +95,10 @@ impl Recorder {
             let saved = &self.parts["$tempo"];
             self.idle_output.take();
             self.s["click"] = false.into();
-            for key in ["bpm", "metro"] {
-                self.s[key] = saved[key].clone();
-            }
+            let (bpm, mut metro) = (saved["bpm"].clone(), saved["metro"].clone());
+            self.fit_output(&mut metro);
+            self.s["bpm"] = bpm;
+            self.s["metro"] = metro;
         }
     }
 
@@ -312,6 +313,7 @@ impl Recorder {
                     };
                     if layout["$tempo"].is_object() {
                         let mut metro = layout["$tempo"]["metro"].clone();
+                        self.fit_output(&mut metro);
                         metro["bpm"] = layout["$tempo"]["bpm"].clone();
                         self.set_tempo("metro.set", &metro)?;
                     }

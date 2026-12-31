@@ -31,6 +31,12 @@ If PipeWire is not running when LiveRex starts, LiveRex uses ALSA. The top of th
 screen then shows **No PipeWire**, and the settings explain what to do. LiveRex does
 not change over while it runs: start PipeWire, then restart LiveRex.
 
+The names of the interfaces change with the sound system, but LiveRex recognizes the
+interface: the selected inputs, the channel settings and the metronome output stay, and
+you can resume a project that was recorded in the other way. With two interfaces of the
+same model, LiveRex may not know which one you mean. It then shows the input as offline
+until you choose.
+
 PipeWire runs for one user. LiveRex finds it only if it runs as the same user.
 
 > [!NOTE]

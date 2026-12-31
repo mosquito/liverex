@@ -9,6 +9,7 @@ mod backend;
 #[cfg_attr(not(target_os = "linux"), path = "bluetooth/none.rs")]
 mod bluetooth;
 mod capture;
+mod cards;
 mod click;
 mod daemon;
 mod midi;
@@ -89,7 +90,7 @@ fn main() -> Result<()> {
         }
         _ => bail!("Use list, new ROOT INPUT_ID [BITS], or resume PROJECT"),
     };
-    let device = backend::device(&id)?.ok_or_else(|| anyhow::anyhow!("Input unavailable"))?;
+    let device = backend::input(&id)?.ok_or_else(|| anyhow::anyhow!("Input unavailable"))?;
     let input = device.default_input_config()?;
     let format = Format {
         channels: input.channels(),

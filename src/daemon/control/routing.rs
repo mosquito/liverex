@@ -15,7 +15,7 @@ fn route(v: &V) -> Option<Route> {
         },
     })
 }
-fn is_wireless(id: &&V) -> bool {
+pub(super) fn is_wireless(id: &&V) -> bool {
     id.as_str().is_some_and(|id| id.starts_with(PREFIX))
 }
 

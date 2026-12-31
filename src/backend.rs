@@ -3,6 +3,7 @@
 //! On Linux there are two: PipeWire, which other programs can use at the same
 //! time, and ALSA, which hands the interface to LiveRex alone.
 
+use crate::cards;
 use anyhow::{Context, Result, bail};
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, Host, HostId};
@@ -136,6 +137,23 @@ pub fn device(id: &str) -> Result<Option<Device>> {
     Ok(host()?.device_by_id(&id.parse()?))
 }
 
+/// The input with this ID. A project may have it from the other sound system.
+pub fn input(id: &str) -> Result<Option<Device>> {
+    if let Some(device) = device(id)? {
+        return Ok(Some(device));
+    }
+    let mut list = inputs()?;
+    let ids: Vec<_> = list
+        .iter()
+        .map(|d| d.id().map(|id| id.to_string()).unwrap_or_default())
+        .collect();
+    let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+    Ok(match cards::find(id, &ids, &cards::cards()) {
+        cards::Match::Found(i) => Some(list.swap_remove(i)),
+        _ => None,
+    })
+}
+
 pub fn inputs() -> Result<Vec<Device>> {
     let devices = host()?.input_devices()?;
     Ok(devices
@@ -216,14 +234,6 @@ fn real(id: &str, name: &str) -> bool {
     ) && name != "unknown"
 }
 
-/// The part of a device ID that the input and the output of one card share.
-pub fn card(id: &str) -> &str {
-    let node = ["pipewire:alsa_input.", "pipewire:alsa_output."]
-        .iter()
-        .find_map(|prefix| id.strip_prefix(prefix));
-    node.and_then(|n| n.rsplit_once('.')).map_or(id, |(c, _)| c)
-}
-
 /// PipeWire has this function since 0.3.50, and Ubuntu 22.04 has 0.3.48. Without
 /// a stand-in the program does not even start there. The older function fills the
 /// first fields of the same structure.
@@ -289,16 +299,5 @@ mod tests {
         ));
         assert!(!real("pipewire:pw-record", "unknown"));
         assert!(!real("pipewire:output_default", "default_output"));
-    }
-
-    #[test]
-    fn both_directions_of_a_card_belong_together() {
-        let input = card("pipewire:alsa_input.usb-BEHRINGER_X18-00.pro-input-0");
-        assert_eq!(input, "usb-BEHRINGER_X18-00");
-        assert_eq!(
-            input,
-            card("pipewire:alsa_output.usb-BEHRINGER_X18-00.pro-output-0")
-        );
-        assert_eq!(card("pipewire:airplay"), "pipewire:airplay");
     }
 }
