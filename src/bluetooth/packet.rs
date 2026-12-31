@@ -110,6 +110,30 @@ impl Parser {
     }
 }
 
+/// Splits a message into packets of at most `size` bytes. `time` is in milliseconds.
+pub fn write(message: &[u8], time: i64, size: usize) -> Vec<Vec<u8>> {
+    let head = 0x80 | (time >> 7 & 0x3f) as u8;
+    let stamp = 0x80 | (time & 0x7f) as u8;
+    let mut rest = vec![stamp];
+    match message {
+        // The end of a long message has a time of its own.
+        [start @ .., 0xf7] => rest.extend([start, &[stamp, 0xf7]].concat()),
+        _ => rest.extend(message),
+    }
+    let mut packets = vec![];
+    while !rest.is_empty() {
+        let mut n = rest.len().min(size - 1);
+        // That time and the end belong together.
+        if rest.len() == n + 1 {
+            n -= 1;
+        }
+        let next = rest.split_off(n);
+        packets.push([vec![head], rest].concat());
+        rest = next;
+    }
+    packets
+}
+
 /// Finds out when a message was played.
 ///
 /// The radio sends only every few milliseconds, and later if a packet was lost. The
@@ -190,6 +214,24 @@ mod tests {
             read(&mut p, &[0x80, 5, 0x83, 0xf7, 0x84, 0x90, 1, 2]),
             [(3, vec![0xf0, 1, 2, 3, 4, 5, 0xf7]), (4, vec![0x90, 1, 2])]
         );
+    }
+
+    #[test]
+    fn written_packets_read_the_same() {
+        for size in [20, 21, 64] {
+            for n in 0..100u8 {
+                let long = [vec![0xf0], (0..n).collect(), vec![0xf7]].concat();
+                for message in [&[0x93, 60, 100][..], &[0xc3, 5], &[0xf8], &long] {
+                    let mut p = Parser::default();
+                    let mut found = vec![];
+                    for packet in write(message, 8191 + 300, size) {
+                        assert!(packet.len() <= size);
+                        found.extend(read(&mut p, &packet));
+                    }
+                    assert_eq!(found, [(299, message.to_vec())]);
+                }
+            }
+        }
     }
 
     #[test]

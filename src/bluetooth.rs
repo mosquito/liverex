@@ -5,14 +5,13 @@
 //! them again after a break and reads their packets.
 mod packet;
 
-use crate::midi::Port;
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::ErrorKind;
 use std::os::unix::net::UnixDatagram;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use tokio::time::{Instant, sleep, timeout};
@@ -105,6 +104,7 @@ struct Agent;
 impl Agent {
     fn release(&self) {}
     fn cancel(&self) {}
+    fn request_confirmation(&self, _device: OwnedObjectPath, _passkey: u32) {}
     fn request_authorization(&self, _device: OwnedObjectPath) {}
     fn authorize_service(&self, _device: OwnedObjectPath, _service: String) {}
 }
@@ -215,6 +215,14 @@ impl Bus {
             sleep(Duration::from_millis(100)).await;
         }
     }
+    async fn acquire(&self, source: &OwnedObjectPath, method: &str) -> Result<(UnixDatagram, u16)> {
+        let options = HashMap::<&str, Variant>::new();
+        let reply = self
+            .call(source.as_str(), CHARACTERISTIC, method, &(options,))
+            .await?;
+        let (socket, size): (OwnedFd, u16) = reply.body().deserialize()?;
+        Ok((UnixDatagram::from(std::os::fd::OwnedFd::from(socket)), size))
+    }
     async fn pair(&self, address: &str) -> Result<()> {
         if self.objects().await?.device(address).is_none() {
             self.search(Some(address)).await?;
@@ -281,23 +289,47 @@ pub fn forget(address: &str) -> Result<()> {
     run(async { Bus::open().await?.forget(address).await })
 }
 
-/// Receives the messages of one device until it is dropped.
-pub struct Input {
+/// Nanoseconds on the clock that all processes share.
+pub fn now() -> i64 {
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    time.tv_sec * 1_000_000_000 + time.tv_nsec
+}
+
+/// Sends to a device while it is connected, and nowhere otherwise.
+#[derive(Clone, Default)]
+pub struct Writer(Arc<Mutex<Option<(UnixDatagram, usize)>>>);
+impl Writer {
+    pub fn send(&self, message: &[u8]) {
+        if let Some((socket, size)) = &*self.0.lock().unwrap() {
+            for packet in packet::write(message, now() / 1_000_000, *size) {
+                // It does not wait. A full radio loses the message, not the time.
+                if socket.send(&packet).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// The connection to one device. It comes back by itself until it is dropped.
+pub struct Link {
     ready: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
+    writer: Writer,
 }
-impl Input {
-    pub fn start(address: String, mut port: Port) -> Self {
-        let ready = Arc::new(AtomicBool::new(false));
-        let done = Arc::new(AtomicBool::new(false));
-        let input = Self {
-            ready: ready.clone(),
-            done: done.clone(),
+impl Link {
+    /// `receive` gets each message with the time at which it was played.
+    pub fn start(address: String, mut receive: impl FnMut(i64, &[u8]) + Send + 'static) -> Self {
+        let link = Self {
+            ready: Arc::default(),
+            done: Arc::default(),
+            writer: Writer::default(),
         };
+        let (ready, done, writer) = (link.ready.clone(), link.done.clone(), link.writer.clone());
         thread::spawn(move || {
             let mut reason = String::new();
             while !done.load(Relaxed) {
-                if let Err(e) = receive(&address, &mut port, &ready, &done) {
+                if let Err(e) = hold(&address, &mut receive, &writer, &ready, &done) {
                     // A device that is away fails the same way again and again.
                     let e = format!("{e:#}");
                     if e != reason {
@@ -308,6 +340,7 @@ impl Input {
                     reason.clear();
                 }
                 ready.store(false, Relaxed);
+                *writer.0.lock().unwrap() = None;
                 for _ in 0..10 {
                     if !done.load(Relaxed) {
                         thread::sleep(Duration::from_millis(100));
@@ -315,26 +348,35 @@ impl Input {
                 }
             }
         });
-        input
+        link
     }
     pub fn ready(&self) -> bool {
         self.ready.load(Relaxed)
     }
+    pub fn writer(&self) -> Writer {
+        self.writer.clone()
+    }
 }
-impl Drop for Input {
-    /// Does not wait: connecting may take long, and a recording has to end now.
+impl Drop for Link {
+    /// Does not wait, because connecting may take long.
     fn drop(&mut self) {
         self.done.store(true, Relaxed);
     }
 }
 
 /// Returns when the device disconnects.
-fn receive(address: &str, port: &mut Port, ready: &AtomicBool, done: &AtomicBool) -> Result<()> {
+fn hold(
+    address: &str,
+    receive: &mut impl FnMut(i64, &[u8]),
+    writer: &Writer,
+    ready: &AtomicBool,
+    done: &AtomicBool,
+) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    // The service stops sending when the bus closes, so it stays open.
-    let (_bus, socket) = runtime.block_on(async {
+    // The service closes both sockets with the bus, so it stays open.
+    let (_bus, socket, output) = runtime.block_on(async {
         let bus = Bus::open().await?;
         let source = bus.connect(address).await?;
         ensure!(!done.load(Relaxed), "Not needed any more");
@@ -344,18 +386,26 @@ fn receive(address: &str, port: &mut Port, ready: &AtomicBool, done: &AtomicBool
         let _ = bus
             .call(source.as_str(), CHARACTERISTIC, "ReadValue", &(&options,))
             .await;
-        let reply = bus
-            .call(
-                source.as_str(),
-                CHARACTERISTIC,
-                "AcquireNotify",
-                &(options,),
-            )
+        let input = bus
+            .acquire(&source, "AcquireNotify")
             .await
             .context("Cannot receive from the device")?;
-        let (socket, _size): (OwnedFd, u16) = reply.body().deserialize()?;
-        anyhow::Ok((bus, UnixDatagram::from(std::os::fd::OwnedFd::from(socket))))
+        // Some devices only send.
+        let output = match bus.acquire(&source, "AcquireWrite").await {
+            Ok(output) => Some(output),
+            Err(e) => {
+                eprintln!("bluetooth {address} does not receive: {e:#}");
+                None
+            }
+        };
+        anyhow::Ok((bus, input.0, output))
     })?;
+    if let Some((output, size)) = output {
+        output.set_nonblocking(true)?;
+        // The size includes three bytes that are not ours.
+        let size = usize::from(size).saturating_sub(3).max(20);
+        *writer.0.lock().unwrap() = Some((output, size));
+    }
     // One read is one packet, and nothing means that the device is gone.
     socket.set_nonblocking(false)?;
     socket.set_read_timeout(Some(Duration::from_millis(250)))?;
@@ -372,10 +422,10 @@ fn receive(address: &str, port: &mut Port, ready: &AtomicBool, done: &AtomicBool
             }
             Err(e) => return Err(e.into()),
         };
-        let arrival = port.now();
+        let arrival = now();
         parser.read(&data[..n], |stamp, message| {
             let time = stamp.map_or(arrival, |stamp| clock.played(arrival, stamp));
-            port.receive(time, message);
+            receive(time, message);
         });
     }
     Ok(())
@@ -384,11 +434,9 @@ fn receive(address: &str, port: &mut Port, ready: &AtomicBool, done: &AtomicBool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capture::Shared;
-    use crate::midi::Inputs;
     use std::io::BufRead;
     use std::process::{Child, Command, Stdio};
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{OnceLock, mpsc};
 
     const ADDRESS: &str = "C0:11:22:33:44:55";
     static BUS: OnceLock<String> = OnceLock::new();
@@ -407,6 +455,7 @@ mod tests {
         trusted: bool,
         connects: u32,
         peer: Option<std::os::fd::OwnedFd>,
+        written: Option<std::os::fd::OwnedFd>,
     }
     type State = Arc<Mutex<Radio>>;
     type All = HashMap<OwnedObjectPath, HashMap<String, Properties>>;
@@ -520,17 +569,20 @@ mod tests {
             vec![]
         }
         fn acquire_notify(&self, _options: Properties) -> (OwnedFd, u16) {
-            use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
-            let (ours, theirs) = socketpair(
-                AddressFamily::UNIX,
-                SocketType::SEQPACKET,
-                SocketFlags::NONBLOCK,
-                None,
-            )
-            .unwrap();
+            let (ours, theirs) = sockets();
             self.0.lock().unwrap().peer = Some(ours);
             (theirs.into(), 64)
         }
+        fn acquire_write(&self, _options: Properties) -> (OwnedFd, u16) {
+            let (ours, theirs) = sockets();
+            self.0.lock().unwrap().written = Some(ours);
+            (theirs.into(), 23)
+        }
+    }
+    fn sockets() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
+        use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
+        let (family, kind) = (AddressFamily::UNIX, SocketType::SEQPACKET);
+        socketpair(family, kind, SocketFlags::NONBLOCK, None).unwrap()
     }
 
     struct Daemon(Child);
@@ -588,32 +640,57 @@ mod tests {
         };
         assert_eq!(devices()?, [keys]);
 
-        let shared = Shared::new(std::time::Instant::now(), 48000);
-        shared.rounds.store(1, Relaxed);
-        let id = format!("{PREFIX}{ADDRESS}");
-        let inputs = Inputs::start(vec![id.clone()], shared);
+        let (tx, rx) = mpsc::channel();
+        let link = Link::start(ADDRESS.into(), move |time, data: &[u8]| {
+            let _ = tx.send((time, data.to_vec()));
+        });
         let wait = Duration::from_secs(8);
         for key in [60, 61] {
             // The device disconnects after the first round and comes back.
             let end = std::time::Instant::now() + wait;
-            let peer = loop {
-                if let Some(peer) = state.lock().unwrap().peer.take() {
-                    break peer;
-                }
-                assert!(std::time::Instant::now() < end, "not received");
+            while !link.ready() {
+                assert!(std::time::Instant::now() < end, "not connected");
                 thread::sleep(Duration::from_millis(10));
+            }
+            let (peer, written) = {
+                let mut radio = state.lock().unwrap();
+                (radio.peer.take().unwrap(), radio.written.take().unwrap())
             };
             let peer = UnixDatagram::from(peer);
+            let start = now();
             peer.send(&[0x80, 0x80, 0x90, key, 100, 0x8a, 0x80, key, 0])?;
-            let (on, port, data) = inputs.next(wait)?;
-            assert_eq!((port, data), (id.clone(), vec![0x90, key, 100]));
-            let (off, _, data) = inputs.next(wait)?;
+            let (on, data) = rx.recv_timeout(wait)?;
+            assert_eq!(data, [0x90, key, 100]);
+            let (off, data) = rx.recv_timeout(wait)?;
             assert_eq!(data, [0x80, key, 0]);
-            assert!(off >= on);
+            assert!(start <= on && on <= off && off <= now());
+
+            let written = UnixDatagram::from(written);
+            link.writer().send(&[0x91, key, 7]);
+            let mut packet = [0; 64];
+            assert_eq!(written.recv(&mut packet)?, 5);
+            assert_eq!(packet[2..5], [0x91, key, 7]);
+            let long = [vec![0xf0], vec![1; 50], vec![0xf7]].concat();
+            link.writer().send(&long);
+            let mut parser = packet::Parser::default();
+            let mut found = vec![];
+            while found.is_empty() {
+                let n = written.recv(&mut packet)?;
+                assert!(n <= 20);
+                parser.read(&packet[..n], |_, data| found = data.to_vec());
+            }
+            assert_eq!(found, long);
             state.lock().unwrap().connected = false;
+            drop(peer);
+            while link.ready() {
+                assert!(std::time::Instant::now() < end, "still connected");
+                thread::sleep(Duration::from_millis(5));
+            }
+            // Goes nowhere and does no harm.
+            link.writer().send(&long);
         }
         assert!(state.lock().unwrap().connects >= 2);
-        drop(inputs);
+        drop(link);
 
         forget(ADDRESS)?;
         assert_eq!(devices()?, []);

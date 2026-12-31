@@ -12,6 +12,7 @@ mod click;
 mod daemon;
 mod midi;
 mod output;
+mod routes;
 
 use anyhow::{Result, bail, ensure};
 use cpal::traits::{DeviceTrait, HostTrait};
@@ -36,6 +37,10 @@ fn main() -> Result<()> {
         [cmd] if cmd == "outputs" => return click::list(),
         [cmd] if cmd == "midi" => {
             midi::list();
+            return Ok(());
+        }
+        [cmd] if cmd == "midi-outputs" => {
+            midi::list_outputs();
             return Ok(());
         }
         [cmd] if cmd == "inputs" => {

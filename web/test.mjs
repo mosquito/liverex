@@ -239,8 +239,20 @@ test('the demo finds, connects and forgets a Bluetooth device', { timeout: 15000
   assert.ok(!port(state));
   send('bluetooth.connect', { id });
   await until((s) => port(s) && s.bluetooth.devices[0].known);
+  const to = state.midiOutputs[0].key;
+  send('route.set', { from: id, to, channel: 17 });
+  send('route.set', { from: id, to: 'nothing', channel: null });
+  send('route.set', { from: id, to, channel: null });
+  await until((s) => s.routes.length);
+  send('route.set', { from: id, to, channel: 5 });
+  await until((s) => s.routes[0].channel === 5);
+  assert.equal(state.routes.length, 1);
+  send('route.delete', { from: id, to, channel: 5 });
+  await until((s) => !s.routes.length);
+  send('route.set', { from: id, to, channel: null });
+  await until((s) => s.routes.length);
   send('bluetooth.forget', { id });
-  await until((s) => !port(s) && !s.bluetooth.devices.length);
+  await until((s) => !port(s) && !s.bluetooth.devices.length && !s.routes.length);
 });
 
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {

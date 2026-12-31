@@ -248,7 +248,10 @@ function openSocket(firstAttempt) {
       $('strips').replaceChildren();
     }
     if (settingsChanged && $('recording')) recordingSettings();
-    else drawBluetooth();
+    else {
+      drawBluetooth();
+      drawRoutes();
+    }
     if (midiChanged) drawMidi();
     if (changed) {
       const selected = $('panel').open && ($('inputMeter') || $('picker'));
@@ -1549,6 +1552,63 @@ function drawBluetooth() {
       ? 'A connected device is one of the MIDI input ports above.'
       : 'Switch the device on, hold it near the recorder and press Search.');
 }
+// Works at once and does not wait for Apply.
+let shownRoutes;
+const portKey = (port) => port.key ?? port.id;
+const portLabel = (port) => port.label ?? port.name;
+function drawRoutes() {
+  const box = $('routes');
+  const { routes = [], midiOutputs = [], midiPorts: inputs = [] } = state;
+  const key = JSON.stringify([routes, midiOutputs, inputs]);
+  if (!box || key === shownRoutes) return;
+  const chosen = ['routeFrom', 'routeTo', 'routeChannel'].map((id) => $(id)?.value);
+  shownRoutes = key;
+  box.innerHTML = `<strong>MIDI routes</strong><div></div>
+    <form><label>From <select id="routeFrom"></select></label>
+    <label>To <select id="routeTo"></select></label>
+    <label>Channel <select id="routeChannel"></select></label>
+    <button>Add route</button></form><p></p>`;
+  const channels = (select, value) => {
+    select.add(new Option('As played', ''));
+    for (let n = 1; n <= 16; n++) select.add(new Option(n, n));
+    select.value = value ?? '';
+  };
+  const number = (select) => (select.value ? +select.value : null);
+  for (const { from, to, channel, fromName, toName, state: now } of routes) {
+    const row = document.createElement('div');
+    const name = fromName + ' → ' + toName;
+    const note = { Offline: 'Not connected', Loop: 'Stopped: the notes came back in a loop' }[now] ?? '';
+    row.innerHTML = `<span>${escapeText(name)}<small>${note}</small></span>
+      <select></select><button>Hold to remove</button>`;
+    const select = row.querySelector('select');
+    channels(select, channel);
+    select.setAttribute('aria-label', 'Channel of ' + name);
+    select.onchange = () => rpc('route.set', { from, to, channel: number(select) });
+    const button = row.querySelector('button');
+    button.setAttribute('aria-label', 'Hold to remove ' + name);
+    bindHold(
+      button,
+      () => from + '\n' + to,
+      () => rpc('route.delete', { from, to, channel }),
+    );
+    box.querySelector('div').append(row);
+  }
+  for (const port of inputs) $('routeFrom').add(new Option(portLabel(port), portKey(port)));
+  for (const port of midiOutputs) $('routeTo').add(new Option(portLabel(port), portKey(port)));
+  channels($('routeChannel'));
+  ['routeFrom', 'routeTo', 'routeChannel'].forEach((id, i) => {
+    if ([...$(id).options].some((o) => o.value === chosen[i])) $(id).value = chosen[i];
+  });
+  const form = box.querySelector('form');
+  form.hidden = !inputs.length || !midiOutputs.length;
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    rpc('route.set', { from: $('routeFrom').value, to: $('routeTo').value, channel: number($('routeChannel')) });
+  };
+  box.querySelector('p').textContent = form.hidden
+    ? 'Connect a MIDI input and a MIDI output to play one from the other.'
+    : 'What you play on one device sounds on the other, also without a recording. Routes work at once.';
+}
 function recordingSettings() {
   const { inputs, clock, bits, midi } = state.recording;
   const sourcesList = state.live ? state.devices : devices;
@@ -1612,6 +1672,7 @@ function recordingSettings() {
   $('midiSettings').insertAdjacentHTML(
     'beforeend',
     `        <div id="bluetooth"></div>
+        <div id="routes"></div>
         <div id="systemClock">
           <strong>Date and time</strong>
           <div id="clockReadout"></div>
@@ -1621,8 +1682,9 @@ function recordingSettings() {
 `,
   );
   $('editClock').onclick = editClock;
-  shownBluetooth = undefined;
+  shownBluetooth = shownRoutes = undefined;
   drawBluetooth();
+  drawRoutes();
   drawClock();
   const ports = [...$('ports').children];
   for (const b of ports)

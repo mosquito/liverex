@@ -1,7 +1,7 @@
 use super::*;
 use std::{
     io::{BufRead, BufReader, Write},
-    process::{Child, Stdio},
+    process::{Child, ChildStdin, Stdio},
     sync::{
         atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
         mpsc,
@@ -10,10 +10,13 @@ use std::{
     time::Instant,
 };
 mod bluetooth;
+mod routing;
 mod settings;
 mod templates;
 struct Capture {
     child: Child,
+    /// The recording ends when this is dropped, so nobody else keeps it.
+    stdin: Option<Arc<Mutex<ChildStdin>>>,
     frames: Arc<AtomicU64>,
     count: Arc<AtomicUsize>,
     replies: mpsc::Receiver<String>,
@@ -28,6 +31,7 @@ impl Capture {
             .stdout(Stdio::piped())
             .spawn()?;
         let output = child.stdout.take().unwrap();
+        let stdin = child.stdin.take().map(|v| Arc::new(Mutex::new(v)));
         let (tx, replies) = mpsc::channel();
         let (etx, events) = mpsc::channel();
         let frames = Arc::new(AtomicU64::default());
@@ -74,6 +78,7 @@ impl Capture {
         });
         let mut cap = Self {
             child,
+            stdin,
             frames,
             count,
             replies,
@@ -94,16 +99,16 @@ impl Capture {
         Ok(value.into())
     }
     fn send(&mut self, line: &str) -> Result<u64> {
-        writeln!(
-            self.child.stdin.as_mut().context("Recorder stopped")?,
-            "{line}"
-        )?;
+        let stdin = self.stdin.as_ref().context("Recorder stopped")?;
+        // One call, because MIDI messages use the same way.
+        let data = format!("{line}\n");
+        stdin.lock().unwrap().write_all(data.as_bytes())?;
         Ok(self.ack(line.split_whitespace().next().unwrap())?.parse()?)
     }
 }
 impl Drop for Capture {
     fn drop(&mut self) {
-        drop(self.child.stdin.take());
+        drop(self.stdin.take());
         let _ = self.child.wait();
     }
 }
@@ -123,6 +128,7 @@ pub struct Recorder {
     idle_start: Instant,
     tick: Instant,
     job: Option<export::Job>,
+    router: crate::routes::Router,
     bluetooth: Option<mpsc::Receiver<bluetooth::Report>>,
 }
 /// How the recorder process ended.
@@ -228,7 +234,7 @@ impl Recorder {
         let exports = PathBuf::from(env::var("EXPORTS").unwrap_or("exports".into()));
         let s = json!({
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
-            "midiPorts": [], "bluetooth": null, "journal": [],
+            "midiPorts": [], "midiOutputs": [], "routes": [], "bluetooth": null, "journal": [],
             "stopLocked": false, "fault": "", "projectId": null, "offline": [],
             "periods": [], "takes": [], "markers": [], "resumes": [], "exports": [], "used": 0, "ms": 0, "dropouts": 0,
             "beatOrigin": 0, "bpm": 120, "click": false, "drives": [],
@@ -251,6 +257,7 @@ impl Recorder {
             idle_start: Instant::now(),
             tick: Instant::now(),
             job: None,
+            router: crate::routes::Router::start(),
             bluetooth: None,
         };
         r.load_templates()?;
@@ -325,6 +332,7 @@ impl Recorder {
             }
         }
         self.s["midiPorts"] = json!(midi);
+        self.s["midiOutputs"] = json!(list("midi-outputs").unwrap_or_default());
     }
     fn refresh(&mut self) -> Result<()> {
         if self.s["click"] != true {
@@ -543,6 +551,7 @@ impl Recorder {
             changed = true;
         }
         changed |= self.poll_bluetooth();
+        changed |= self.poll_router();
         if let Some(job) = &mut self.job {
             if let Some(progress) = job.progress(&mut self.s["job"]) {
                 notify(&self.bus, "export.progress", &progress)
@@ -565,15 +574,22 @@ impl Recorder {
                         changed |= self.log_gap(gap).is_some();
                     } else if let Some(data) = line.strip_prefix("PORTS ") {
                         if let Ok(ports) = serde_json::from_str::<Vec<V>>(data) {
+                            // The router knows about these.
+                            let wireless = |v: &V| {
+                                v.as_str()
+                                    .is_some_and(|id| id.starts_with(crate::bluetooth::PREFIX))
+                            };
                             let mut offline: Vec<_> = array(&self.s["offline"])
                                 .iter()
-                                .filter(|v| !array(&self.s["recording"]["midi"]).contains(v))
+                                .filter(|v| {
+                                    wireless(v) || !array(&self.s["recording"]["midi"]).contains(v)
+                                })
                                 .cloned()
                                 .collect();
                             offline.extend(
                                 array(&self.s["recording"]["midi"])
                                     .iter()
-                                    .filter(|v| !ports.contains(v))
+                                    .filter(|v| !ports.contains(v) && !wireless(v))
                                     .cloned(),
                             );
                             self.s["offline"] = json!(offline)
@@ -628,7 +644,8 @@ impl Recorder {
     }
     fn finish(&mut self, requested: bool) -> Result<()> {
         let mut cap = self.cap.take().context("No active project")?;
-        drop(cap.child.stdin.take());
+        drop(cap.stdin.take());
+        self.update_router();
         let status = cap.child.wait()?;
         let ok = status.success() && requested;
         let id = string(&self.s["projectId"])?.to_owned();
@@ -757,6 +774,7 @@ impl Recorder {
             .retain(|v| v["id"] != id);
         self.s["projectId"] = id.clone().into();
         self.s["recording"]["midi"] = midi;
+        self.update_router();
         self.s["recording"]["bits"] = p["currentBits"].clone();
         self.s["fault"] = "".into();
         self.s["used"] = p["size"].clone();
@@ -901,6 +919,7 @@ impl Recorder {
             "bluetooth.search" | "bluetooth.connect" | "bluetooth.forget" => {
                 return self.start_bluetooth(method, p);
             }
+            "route.set" | "route.delete" => return self.set_route(method, p),
             "clock.set" => return platform::set_time(string(&p["local"])?),
             "usb.list" | "usb.mkdir" | "usb.mount" | "usb.eject" => {
                 return platform::usb(&mut self.s, method, p, &self.root, &self.exports);
@@ -991,6 +1010,7 @@ impl Recorder {
                 }
                 self.s["recording"]["bits"] = bits.into();
                 self.s["recording"]["midi"] = json!(ports);
+                self.update_router();
                 return Ok(());
             }
             "project.start" => return self.start(None),

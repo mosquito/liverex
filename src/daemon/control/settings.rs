@@ -178,7 +178,7 @@ pub fn tempo(s: &V, outputs: &[V], method: &str, p: &V) -> Result<V> {
 }
 
 impl Recorder {
-    fn save_setting(&self, key: &str, data: &V) -> Result<()> {
+    pub(super) fn save_setting(&self, key: &str, data: &V) -> Result<()> {
         self.templates.execute(
             "INSERT OR REPLACE INTO settings(name,data) VALUES (?1,?2)",
             [key, &data.to_string()],
@@ -230,6 +230,7 @@ impl Recorder {
                 saved[row.get::<_, String>(0)?] = serde_json::from_str(&row.get::<_, String>(1)?)?;
             }
         }
+        self.restore_routes(&saved["routes"]);
         let rec = &saved["recording"];
         if let Some(bits @ (16..=24 | 32)) = rec["bits"].as_u64() {
             self.s["recording"]["bits"] = bits.into();
@@ -241,7 +242,9 @@ impl Recorder {
                     .and_then(|id| id.strip_prefix(crate::bluetooth::PREFIX))
                     && !ports.iter().any(|d| d["id"] == *id)
                 {
-                    ports.push(json!({"id": id, "name": address, "type": "Bluetooth"}));
+                    ports.push(json!({
+                        "id": id, "name": address, "type": "Bluetooth", "key": id, "label": address
+                    }));
                 }
             }
             self.s["recording"]["midi"] = json!(

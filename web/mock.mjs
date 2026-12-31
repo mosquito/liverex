@@ -72,6 +72,11 @@ const state = {
   markers: [],
   takes: [],
   midiPorts,
+  midiOutputs: [
+    { key: 'synth', label: 'Synthesizer' },
+    { key: 'usb-keys', label: 'Keyboard' },
+  ],
+  routes: [],
   bluetooth: { busy: null, devices: [], error: '' },
 };
 const ntp = process.env.MOCK_NTP === '1';
@@ -559,6 +564,23 @@ function command(method, p) {
       state.recording = { inputs, clock, bits, midi };
       break;
     }
+    case 'route.set':
+    case 'route.delete': {
+      const { from, to, channel } = p;
+      const index = state.routes.findIndex((r) => r.from === from && r.to === to);
+      const input = midiPorts.find((port) => port.id === from);
+      const output = state.midiOutputs.find((port) => port.key === to);
+      if (channel !== null && !(Number.isInteger(channel) && channel >= 1 && channel <= 16)) throw invalid;
+      if (method === 'route.delete') {
+        if (index < 0) throw invalid;
+        state.routes.splice(index, 1);
+      } else if (index >= 0) state.routes[index].channel = channel;
+      else {
+        if (!input || !output) throw invalid;
+        state.routes.push({ from, to, channel, fromName: input.name, toName: output.label, state: 'Active' });
+      }
+      break;
+    }
     case 'bluetooth.search':
     case 'bluetooth.connect':
     case 'bluetooth.forget': {
@@ -581,6 +603,7 @@ function command(method, p) {
             1,
           );
           state.recording.midi = state.recording.midi.filter((id) => id !== device.id);
+          state.routes = state.routes.filter((r) => r.from !== device.id);
         }
         broadcast(JSON.stringify({ jsonrpc: '2.0', method: 'state.changed', params: snapshot() }));
       }, 700);

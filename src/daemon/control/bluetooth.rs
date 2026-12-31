@@ -86,7 +86,10 @@ impl Recorder {
             if let Some(midi) = self.s["recording"]["midi"].as_array_mut() {
                 midi.retain(kept);
             }
-            if let Err(e) = self.remember("recording.set", &V::Null) {
+            if let Err(e) = self
+                .remember("recording.set", &V::Null)
+                .and_then(|()| self.drop_routes(&id))
+            {
                 eprintln!("{e}");
             }
         }

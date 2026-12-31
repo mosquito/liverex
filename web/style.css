@@ -1001,19 +1001,56 @@ dialog::backdrop {
   content: '✓';
 }
 #bluetooth,
-#bluetooth > div {
+#bluetooth > div,
+#routes,
+#routes > div,
+#routes form {
   display: grid;
   gap: 8px;
 }
-#bluetooth[hidden] {
+#bluetooth[hidden],
+#routes form[hidden] {
   display: none;
 }
-#bluetooth > div > div {
+#bluetooth > div > div,
+#routes > div > div {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
+#routes > div > div {
+  flex-wrap: wrap;
+}
+#routes > div > div > span {
+  flex: 1 1 160px;
+}
+#routes small {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  color: #ffb454;
+}
+#routes label {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+#routes select {
+  min-width: 0;
+  min-height: 44px;
+}
+#routes button {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+#routes p {
+  margin: 0;
+  font-size: 13px;
+}
+#routes span,
 #bluetooth span {
   overflow-wrap: anywhere;
 }

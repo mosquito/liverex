@@ -662,8 +662,17 @@ fn record(
         ));
     }
     let (tx, rx) = mpsc::sync_channel(16);
+    let mut remote = session.midi.remote();
     thread::spawn(move || {
         for line in io::stdin().lines() {
+            if let Ok(line) = &line
+                && let Some(message) = line.strip_prefix("MIDI ")
+            {
+                if let Some(remote) = &mut remote {
+                    remote.receive(message);
+                }
+                continue;
+            }
             if tx.send(line).is_err() {
                 break;
             }

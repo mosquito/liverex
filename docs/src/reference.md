@@ -7,7 +7,7 @@
 | `liverex --version` | Shows the version |
 | `liverex serve` | Starts the recorder with its web page |
 | `liverex list` | Lists the audio inputs with their IDs |
-| `liverex inputs`, `outputs`, `midi` | Lists devices as JSON |
+| `liverex inputs`, `outputs`, `midi`, `midi-outputs` | Lists devices as JSON |
 | `liverex recover PROJECT` | Recovers a project folder, like the button on the page |
 | `liverex new FOLDER INPUT_ID [BITS]` | Records one interface without a web page |
 | `liverex resume PROJECT` | Continues such a recording |
