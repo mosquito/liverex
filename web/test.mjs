@@ -250,6 +250,8 @@ test('the demo finds, connects and forgets a Bluetooth device', { timeout: 15000
   send('route.set', { from: id, to: 'nothing', channel: null });
   send('route.set', { from: id, to, channel: null });
   await until((s) => s.routes.length);
+  send('route.set', { from: id, to, channel: null, velocity: 80 });
+  await until((s) => s.routes[0].velocity === 80);
   send('route.set', { from: id, to, channel: 5 });
   await until((s) => s.routes[0].channel === 5);
   assert.equal(state.routes.length, 1);

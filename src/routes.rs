@@ -23,6 +23,23 @@ pub struct Route {
     pub from_channel: Option<u8>,
     /// The channel for all notes and controllers, from 0, or as they are played.
     pub channel: Option<u8>,
+    /// How hard the notes are played, in percent of the original.
+    pub velocity: u8,
+}
+impl Route {
+    /// Whether the wire of the other route can go on for this one.
+    fn fits(&self, other: &Self) -> bool {
+        let velocity = self.velocity;
+        *self
+            == Self {
+                velocity,
+                ..other.clone()
+            }
+    }
+}
+/// A note never becomes silent, because that would end it.
+fn scale(value: u8, percent: u8) -> u8 {
+    ((u32::from(value) * u32::from(percent) + 50) / 100).clamp(1, 127) as u8
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
@@ -174,7 +191,10 @@ impl Wire {
             let held = &mut self.held[usize::from(channel)];
             let note = 1u128 << (key & 0x7f);
             match status & 0xf0 {
-                0x90 if value > 0 => *held |= note,
+                0x90 if value > 0 => {
+                    *held |= note;
+                    changed[2] = scale(value, self.route.velocity);
+                }
                 0x80 | 0x90 => *held &= !note,
                 0xb0 if key == 64 && value >= 64 => self.pedal |= 1 << channel,
                 0xb0 if key == 64 => self.pedal &= !(1 << channel),
@@ -302,10 +322,12 @@ impl Table {
                 .filter_map(|r| Some((r, self.sink(&r.to)?)))
                 .collect();
             let mut wires = wires.lock().unwrap();
-            wires.retain(|w| next.iter().any(|(r, s)| **r == w.route && s.same(&w.sink)));
+            wires.retain(|w| (next.iter()).any(|(r, s)| r.fits(&w.route) && s.same(&w.sink)));
             for (route, sink) in next {
-                if !wires.iter().any(|w| w.route == *route) {
-                    wires.push(Wire::new(route.clone(), sink));
+                // A new velocity must not cut the notes that sound.
+                match wires.iter_mut().find(|w| route.fits(&w.route)) {
+                    Some(wire) => wire.route = route.clone(),
+                    None => wires.push(Wire::new(route.clone(), sink)),
                 }
             }
             for wire in wires.iter_mut() {
@@ -409,7 +431,16 @@ mod tests {
             to: format!("{to}:Synth"),
             from_channel: None,
             channel,
+            velocity: 100,
         }
+    }
+
+    #[test]
+    fn a_softer_note_still_sounds() {
+        assert_eq!(scale(100, 100), 100);
+        assert_eq!(scale(100, 50), 50);
+        assert_eq!(scale(1, 10), 1);
+        assert_eq!(scale(100, 200), 127);
     }
 
     #[test]
@@ -497,6 +528,25 @@ mod tests {
         ] {
             assert_eq!(next(&second), expected);
         }
+
+        // Another velocity is for the next notes. Those that sound go on.
+        let softer = Route {
+            velocity: 50,
+            ..both[0].clone()
+        };
+        set(&[softer, both[1].clone()]);
+        let end = Instant::now() + WAIT;
+        while router.status().routes[0].0.velocity != 50 {
+            assert!(Instant::now() < end);
+            thread::sleep(Duration::from_millis(5));
+        }
+        a.send(&[0x92, 70, 100]).unwrap();
+        a.send(&[0x82, 70, 100]).unwrap();
+        assert_eq!(next(&first), [0x94, 70, 50]);
+        assert_eq!(next(&first), [0x84, 70, 100]);
+        assert_eq!(next(&second), [0x92, 70, 100]);
+        assert_eq!(next(&second), [0x82, 70, 100]);
+        set(&both);
 
         // Without the route the note ends, and only there.
         set(&both[1..]);

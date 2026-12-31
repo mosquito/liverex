@@ -242,12 +242,11 @@ pub fn urgent() {
     if DONE.replace(true) || !shared() {
         return;
     }
-    let param = libc::sched_param {
-        sched_priority: PRIORITY,
-    };
     let policy = libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK;
-    // SAFETY: it reads `param` and changes only the calling thread.
-    if unsafe { libc::sched_setscheduler(0, policy, &param) } != 0 {
+    // The function of the same name does nothing in musl. The kernel reads one number.
+    // SAFETY: it reads `PRIORITY` and changes only the calling thread.
+    let done = unsafe { libc::syscall(libc::SYS_sched_setscheduler, 0, policy, &PRIORITY) };
+    if done != 0 {
         let e = std::io::Error::last_os_error();
         WARNED.call_once(|| {
             eprintln!("No realtime priority for the sound, a busy computer can interrupt it: {e}")

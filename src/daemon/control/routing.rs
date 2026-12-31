@@ -15,6 +15,10 @@ fn route(v: &V) -> Option<Route> {
         to: v["to"].as_str()?.into(),
         from_channel: channel(&v["fromChannel"])?,
         channel: channel(&v["channel"])?,
+        velocity: match &v["velocity"] {
+            V::Null => 100,
+            v => v.as_u64().filter(|n| (10..=200).contains(n))? as u8,
+        },
     })
 }
 pub(super) fn is_wireless(id: &&V) -> bool {
@@ -47,6 +51,9 @@ impl Recorder {
             list.remove(place.context("Unknown route")?);
         } else if let Some(i) = place {
             list[i]["channel"] = p["channel"].clone();
+            if !p["velocity"].is_null() {
+                list[i]["velocity"] = p["velocity"].clone();
+            }
         } else {
             ensure!(list.len() < 64, "Too many routes");
             let name = |ports: &str, key: &str| {
@@ -59,6 +66,7 @@ impl Recorder {
             list.push(json!({
                 "from": wanted.from, "to": wanted.to,
                 "fromChannel": p["fromChannel"], "channel": p["channel"],
+                "velocity": wanted.velocity,
                 "fromName": name("midiPorts", &wanted.from)?,
                 "toName": name("midiOutputs", &wanted.to)?,
                 "state": "Offline",
@@ -74,6 +82,9 @@ impl Recorder {
         list.retain(|r| route(r).is_some());
         for r in &mut list {
             r["state"] = "Offline".into();
+            if r["velocity"].is_null() {
+                r["velocity"] = 100.into();
+            }
         }
         self.s["routes"] = json!(list);
         self.update_router();

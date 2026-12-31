@@ -593,7 +593,7 @@ function command(method, p) {
     }
     case 'route.set':
     case 'route.delete': {
-      const { from, to, fromChannel = null, channel } = p;
+      const { from, to, fromChannel = null, channel, velocity = 100 } = p;
       const index = state.routes.findIndex(
         (r) => r.from === from && r.to === to && (r.fromChannel ?? null) === fromChannel,
       );
@@ -604,10 +604,11 @@ function command(method, p) {
       if (method === 'route.delete') {
         if (index < 0) throw invalid;
         state.routes.splice(index, 1);
-      } else if (index >= 0) state.routes[index].channel = channel;
+      } else if (!(velocity >= 10 && velocity <= 200)) throw invalid;
+      else if (index >= 0) Object.assign(state.routes[index], { channel, velocity: p.velocity ?? state.routes[index].velocity });
       else {
         if (!input || !output) throw invalid;
-        state.routes.push({ from, to, fromChannel, channel, fromName: input.name, toName: output.label, state: 'Active' });
+        state.routes.push({ from, to, fromChannel, channel, velocity, fromName: input.name, toName: output.label, state: 'Active' });
       }
       break;
     }
