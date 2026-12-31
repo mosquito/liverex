@@ -93,7 +93,7 @@ pub(super) fn entries(w: &Work, plan: &Plan) -> Result<Vec<Entry>> {
     }
     for e in array(&w.project["journal"]) {
         let message = e["message"].as_str().unwrap_or_default();
-        if e["project"] != id
+        if e["project"] != id && !message.ends_with(id)
             || !e["gap"].is_null()
             || message == format!("Started {id}")
             || resumed && message == format!("Resumed {id}")
