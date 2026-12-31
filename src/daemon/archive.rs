@@ -252,6 +252,20 @@ pub fn revoke(root: &Path, id: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Takes projects from the share that somebody has deleted by hand. Their files
+/// would keep the space.
+pub fn tidy(root: &Path) {
+    let shared = fs::read_dir(root.join(".smb/recordings"));
+    for entry in shared.into_iter().flatten().flatten() {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if valid(&id)
+            && matches!(root.join(&id).try_exists(), Ok(false))
+            && let Err(e) = revoke(root, &id)
+        {
+            eprintln!("Cannot take {id} from the share: {e}")
+        }
+    }
+}
 pub fn publish(root: &Path, p: &mut V) -> Result<()> {
     let id = string(&p["id"])?;
     revoke(root, id)?;
@@ -295,4 +309,28 @@ pub fn publish(root: &Path, p: &mut V) -> Result<()> {
     fs::rename(staging.path(), base.join("recordings").join(id))?;
     p["share"] = format!("{url}/{id}/").into();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_share_forgets_what_was_deleted_by_hand() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let shared = root.join(".smb/recordings");
+        let (kept, gone) = ("2026-12-26_19-30-00", "2026-12-27_19-30-00");
+        for name in [kept, gone, "notes"] {
+            fs::create_dir_all(shared.join(name))?;
+        }
+        fs::create_dir(root.join(kept))?;
+        tidy(&root);
+        assert!(shared.join(gone).exists(), "Not a share of LiveRex");
+        fs::write(root.join(".smb/owner"), "LiveRex")?;
+        tidy(&root);
+        assert!(shared.join(kept).exists() && shared.join("notes").exists());
+        assert!(!shared.join(gone).exists());
+        Ok(())
+    }
 }

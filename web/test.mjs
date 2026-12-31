@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { deviceFolder, exportPlan, usbFiles } from './projects.mjs';
@@ -207,6 +207,12 @@ test('the demo keeps, sends and deletes a local export', { timeout: 15000 }, asy
   assert.equal((await fetch(`${origin}/exports/${item.name}.zip`)).status, 404);
   send(4, 'export.delete', { name: item.name });
   assert.equal((await until((s) => s.code)).code, -32602);
+  states.length = 0;
+  send(5, 'project.delete', { id });
+  assert.ok(!(await until((s) => s.archive)).archive.some((p) => p.id === id));
+  assert.ok(!existsSync(join(root, id)));
+  const [deleted] = readdirSync(join(root, '.trash'));
+  assert.ok(existsSync(join(root, '.trash', deleted, 'recordings', id, 'project.sqlite3')));
 });
 
 test('the demo finds, connects and forgets a Bluetooth device', { timeout: 15000 }, async (t) => {
@@ -640,6 +646,12 @@ test(
       rmSync(root, { recursive: true, force: true });
     });
     let origin = String((await once(server.stdout, 'data'))[0]).trim();
+    // The folders of deleted projects or exports.
+    const trashed = (kind) =>
+      readdirSync(join(root, '.trash'))
+        .map((name) => join(root, '.trash', name, kind))
+        .filter(existsSync)
+        .flatMap((folder) => readdirSync(folder).map((name) => join(folder, name)));
     async function connect() {
       const socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws', { origin });
       clients.push(socket);
@@ -998,6 +1010,9 @@ test(
       }
       rmSync(out, { recursive: true });
     }
+    // Deleted exports are complete in the trash.
+    assert.equal(trashed('exports').length, 2);
+    for (const path of trashed('exports')) assert.ok(readdirSync(path).length);
     assert.ok((await request(c, 'export.delete', { name: '../' + project.id })).error);
     assert.ok(readdirSync(join(root, project.id)).includes('project.sqlite3'));
     // Project names have one-second resolution.
@@ -1138,9 +1153,13 @@ test(
     if (process.platform !== 'win32') {
       assert.ok((await request(c, 'project.resume', project)).result.projectId);
       assert.ok((await request(c, 'take.start')).result);
-      const closed = once(server, 'exit');
-      server.kill('SIGTERM');
-      assert.equal((await closed)[0], 0);
+      assert.ok((await request(c, 'project.delete', { id: project.id })).error);
+      const stop = async () => {
+        const closed = once(server, 'exit');
+        server.kill('SIGTERM');
+        assert.equal((await closed)[0], 0);
+      };
+      await stop();
       const db = new DatabaseSync(join(root, project.id, 'project.sqlite3'), { readOnly: true });
       try {
         assert.equal(db.prepare('SELECT status FROM project').get().status, 'finished');
@@ -1148,6 +1167,39 @@ test(
       } finally {
         db.close();
       }
+      // A deleted project comes back when somebody moves its folder back.
+      const start = async () => {
+        server = launch();
+        origin = String((await once(server.stdout, 'data'))[0]).trim();
+        return connect();
+      };
+      const files = () => readdirSync(join(root, project.id), { recursive: true }).sort();
+      const before = files();
+      const d = await start();
+      assert.ok(existsSync(shared));
+      const known = (s) => s.archive.some((p) => p.id === project.id);
+      assert.ok(known((await request(d, 'state.get')).result));
+      const gone = await request(d, 'project.delete', { id: project.id });
+      assert.ok(gone.result, JSON.stringify(gone.error));
+      assert.ok(!known(gone.result));
+      assert.ok(!existsSync(shared) && !existsSync(join(root, project.id)));
+      assert.equal((await fetch(`${origin}/projects/${project.id}.zip`)).status, 404);
+      assert.ok((await request(d, 'project.delete', { id: project.id })).error);
+      const [folder] = trashed('recordings');
+      await stop();
+      renameSync(folder, join(root, project.id));
+      assert.deepEqual(files(), before);
+      const e = await start();
+      assert.ok(known((await request(e, 'state.get')).result));
+      assert.ok(existsSync(shared));
+      const options = { id: project.id, format: 'RPP', target: 'disk', codec: 'FLAC', raw: false };
+      assert.ok((await request(e, 'export.start', options)).result);
+      let job;
+      do {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        job = (await request(e, 'state.get')).result.job;
+      } while (job.status === 'Running');
+      assert.equal(job.status, 'Completed', job.error);
     }
   },
 );

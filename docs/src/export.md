@@ -48,8 +48,8 @@ Finished exports stand under the list of projects, the newest first.
 - **Download** saves an **RPP** or **STEMS** export on the device where the page
   is open, as one `.zip` file. The recorder packs the file while it sends it, so
   it needs no extra space.
-- **Hold to delete** removes the export and frees its space. The recording stays,
-  so you can export it again.
+- **Hold to delete** moves the export to [the trash](files.md#the-trash). The
+  recording stays, so you can export it again.
 
 You can download while a recording runs. Over Wi-Fi a long evening takes a while,
 so a small format such as Opus helps.

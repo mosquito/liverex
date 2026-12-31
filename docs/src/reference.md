@@ -60,6 +60,9 @@ Set these before you start `liverex serve`.
 | `LIVEREX_ORIGIN` | none | The exact HTTPS address, if a proxy adds encryption |
 | `RECORDINGS` | `recordings` | Folder for projects |
 | `EXPORTS` | `exports` | Folder for local exports |
+| `LIVEREX_TRASH` | `.trash` in the recordings folder | Folder for [deleted projects and exports](files.md#the-trash) |
+| `LIVEREX_TRASH_DAYS` | `30` | Days until something in the trash is erased |
+| `LIVEREX_TRASH_FREE` | a tenth of the disk, at least 20 | GB that must stay free. With less, the oldest things in the trash are erased earlier |
 | `LIVEREX_INPUT` | none | ID of the interface to select at the first start |
 | `LIVEREX_SMB` | none | Address of the [network share](box.md#share-finished-projects-on-the-network) |
 | `LIVEREX_TRACE_TCP` | none | Set to `1` to log each connection |

@@ -74,17 +74,39 @@ pub fn list(exports: &Path) -> Vec<V> {
     found
 }
 
-/// Takes an export off the list at once and frees its space in the background.
-pub fn delete(exports: &Path, name: &str) -> Result<()> {
+pub fn delete(trash: &trash::Trash, exports: &Path, name: &str) -> Result<()> {
     ensure!(parse(name).is_some(), "Unknown export");
-    let hidden = exports.join(format!(".{name}"));
-    fs::rename(exports.join(name), &hidden).context("Unknown export")?;
-    erase(vec![hidden]);
-    Ok(())
+    trash.take("exports", exports, name)
 }
 
-/// Removes what a power cut left behind: exports that were being written or
-/// deleted. Both have a dot before their name.
+/// What is being downloaded now. A project must not move away from under it.
+#[derive(Clone, Default)]
+pub struct Sending(Arc<std::sync::Mutex<Vec<String>>>);
+/// Ends with the download.
+struct Ticket(Sending, String);
+impl Sending {
+    fn names(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn has(&self, name: &str) -> bool {
+        self.names().iter().any(|n| n == name)
+    }
+    fn begin(&self, name: &str) -> Ticket {
+        self.names().push(name.into());
+        Ticket(self.clone(), name.into())
+    }
+}
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        let mut names = self.0.names();
+        if let Some(i) = names.iter().position(|n| *n == self.1) {
+            names.swap_remove(i);
+        }
+    }
+}
+
+/// Removes the exports that a power cut left half written. They have a dot
+/// before their name.
 pub fn sweep(exports: &Path) {
     let old = fs::read_dir(exports).into_iter().flatten().flatten();
     let old = old.filter(|e| {
@@ -179,13 +201,14 @@ async fn send(
         return Code::NOT_FOUND.into_response();
     };
     let opened = tokio::task::spawn_blocking(move || {
+        let ticket = s.sending.begin(&name);
         let parts = find(&s, &name)?.map(zip::pack).transpose()?;
-        anyhow::Ok((name, parts))
+        anyhow::Ok((name, ticket, parts))
     })
     .await;
     match opened {
-        Ok(Ok((name, Some(parts)))) => zip::response(&name, parts),
-        Ok(Ok((_, None))) => (Code::CONFLICT, "Finish the project first").into_response(),
+        Ok(Ok((name, ticket, Some(parts)))) => zip::response(&name, parts, ticket),
+        Ok(Ok((.., None))) => (Code::CONFLICT, "Finish the project first").into_response(),
         _ => Code::NOT_FOUND.into_response(),
     }
 }
@@ -216,6 +239,7 @@ mod tests {
         ] {
             fs::create_dir(root.path().join(other))?;
         }
+        let trash = trash::Trash::new(root.path());
         let found = list(root.path());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0]["name"], NAME);
@@ -230,21 +254,31 @@ mod tests {
             "2026-12-26_19-30-00-STEMS-none",
         ] {
             assert!(export(root.path(), bad).is_err(), "{bad}");
-            assert!(delete(root.path(), bad).is_err(), "{bad}");
+            assert!(delete(&trash, root.path(), bad).is_err(), "{bad}");
         }
-        delete(root.path(), NAME)?;
+        delete(&trash, root.path(), NAME)?;
         assert!(list(root.path()).is_empty());
         sweep(root.path());
         let gone = |name: &str| !root.path().join(name).exists();
         for _ in 0..200 {
-            if gone(&format!(".{NAME}")) && gone(".2026-12-26_19-30-00-STEMS-half") {
+            if gone(".2026-12-26_19-30-00-STEMS-half") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(gone(&format!(".{NAME}")) && gone(".2026-12-26_19-30-00-STEMS-half"));
-        assert!(!gone("notes"));
+        assert!(gone(".2026-12-26_19-30-00-STEMS-half") && gone(NAME));
+        assert!(!gone("notes") && !gone(".trash"));
         Ok(())
+    }
+
+    #[test]
+    fn a_download_holds_its_project() {
+        let sending = Sending::default();
+        let (first, second) = (sending.begin("a"), sending.begin("a"));
+        drop(first);
+        assert!(sending.has("a") && !sending.has("b"));
+        drop(second);
+        assert!(!sending.has("a"));
     }
 
     #[cfg(unix)]
