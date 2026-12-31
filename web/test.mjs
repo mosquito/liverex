@@ -265,6 +265,13 @@ test('the demo finds, connects and forgets a Bluetooth device', { timeout: 15000
   await until((s) => s.routes.length);
   send('bluetooth.forget', { id });
   await until((s) => !port(s) && !s.bluetooth.devices.length && !s.routes.length);
+  const sound = { from: state.audioInputs[0].key, to: 'headphones' };
+  send('audio.route.set', { ...sound, fromChannel: 1, toChannel: 2, pair: true });
+  send('audio.route.set', { ...sound, fromChannel: 17, toChannel: 1, pair: true });
+  await until((s) => s.audioRoutes.length);
+  assert.equal(state.audioRoutes[0].fromChannel, 17);
+  send('audio.route.delete', { id: state.audioRoutes[0].id });
+  await until((s) => !s.audioRoutes.length);
 });
 
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {

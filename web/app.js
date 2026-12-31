@@ -1562,58 +1562,132 @@ function drawBluetooth() {
 let shownRoutes;
 const portKey = (port) => port.key ?? port.id;
 const portLabel = (port) => port.label ?? port.name;
+// The stereo pairs of a device, and the channel that is left over.
+const audioEnds = (devices) =>
+  devices.flatMap(({ key, label, count }) =>
+    Array.from({ length: Math.ceil(count / 2) }, (_, i) => {
+      const channel = i * 2 + 1;
+      const pair = channel < count;
+      return { name: channelsLabel(label, channel, pair), value: JSON.stringify([key, channel, pair]) };
+    }),
+  );
+const channelsLabel = (name, channel, pair) => `${name} · ${channel}${pair ? '–' + (channel + 1) : ''}`;
 function drawRoutes() {
   const box = $('routes');
-  const { routes = [], midiOutputs = [], midiPorts: inputs = [] } = state;
-  const key = JSON.stringify([routes, midiOutputs, inputs]);
+  const { routes = [], midiOutputs = [], midiPorts: inputs = [], audioInputs, audioOutputs = [] } = state;
+  const { audioRoutes = [], sound } = state;
+  const key = JSON.stringify([routes, midiOutputs, inputs, audioRoutes, audioInputs, audioOutputs, sound]);
   if (!box || key === shownRoutes) return;
-  const chosen = ['routeFrom', 'routeTo', 'routeChannel'].map((id) => $(id)?.value);
+  const fields = ['routeType', 'routeFrom', 'routeFromChannel', 'routeTo', 'routeChannel'];
+  const chosen = fields.map((id) => $(id)?.value);
   shownRoutes = key;
-  box.innerHTML = `<strong>MIDI routes</strong><div></div>
-    <form><label>From <select id="routeFrom"></select></label>
+  box.innerHTML = `<strong>Routes</strong><div></div>
+    <form><label ${audioInputs ? '' : 'hidden'}>Type <select id="routeType">
+      <option value="midi">MIDI</option><option value="audio">Audio</option></select></label>
+    <label>From <select id="routeFrom"></select></label>
+    <label>Channel <select id="routeFromChannel" aria-label="From channel"></select></label>
     <label>To <select id="routeTo"></select></label>
-    <label>Channel <select id="routeChannel"></select></label>
+    <label>Channel <select id="routeChannel" aria-label="To channel"></select></label>
     <button>Add route</button></form><p></p>`;
-  const channels = (select, value) => {
-    select.add(new Option('As played', ''));
+  const channels = (select, value, any = 'As played') => {
+    select.add(new Option(any, ''));
     for (let n = 1; n <= 16; n++) select.add(new Option(n, n));
     select.value = value ?? '';
   };
   const number = (select) => (select.value ? +select.value : null);
-  for (const { from, to, channel, fromName, toName, state: now } of routes) {
+  const addRow = (name, now, id, remove) => {
     const row = document.createElement('div');
-    const name = fromName + ' → ' + toName;
     const note = { Offline: 'Not connected', Loop: 'Stopped: the notes came back in a loop' }[now] ?? '';
-    row.innerHTML = `<span>${escapeText(name)}<small>${note}</small></span>
-      <select></select><button>Hold to remove</button>`;
-    const select = row.querySelector('select');
-    channels(select, channel);
-    select.setAttribute('aria-label', 'Channel of ' + name);
-    select.onchange = () => rpc('route.set', { from, to, channel: number(select) });
+    row.innerHTML = `<span>${escapeText(name)}<small>${note}</small></span><button>Hold to remove</button>`;
     const button = row.querySelector('button');
     button.setAttribute('aria-label', 'Hold to remove ' + name);
-    bindHold(
-      button,
-      () => from + '\n' + to,
-      () => rpc('route.delete', { from, to, channel }),
-    );
+    bindHold(button, () => id, remove);
     box.querySelector('div').append(row);
+    return button;
+  };
+  for (const { from, to, fromChannel = null, channel, fromName, toName, state: now } of routes) {
+    const name = fromName + (fromChannel ? ' · channel ' + fromChannel : '') + ' → ' + toName;
+    const route = { from, to, fromChannel };
+    const button = addRow(name, now, JSON.stringify(route), () => rpc('route.delete', { ...route, channel }));
+    const select = document.createElement('select');
+    button.before(select);
+    channels(select, channel);
+    select.setAttribute('aria-label', 'Channel of ' + name);
+    select.onchange = () => rpc('route.set', { ...route, channel: number(select) });
   }
-  for (const port of inputs) $('routeFrom').add(new Option(portLabel(port), portKey(port)));
-  for (const port of midiOutputs) $('routeTo').add(new Option(portLabel(port), portKey(port)));
+  for (const { id, from, to, fromChannel, toChannel, pair, fromName, toName, state: now } of audioRoutes) {
+    const name = channelsLabel(fromName, fromChannel, pair) + ' → ' + channelsLabel(toName, toChannel, pair);
+    addRow(name, now, id, () => rpc('audio.route.delete', { id }));
+  }
+  channels($('routeFromChannel'), null, 'All');
   channels($('routeChannel'));
-  ['routeFrom', 'routeTo', 'routeChannel'].forEach((id, i) => {
-    if ([...$(id).options].some((o) => o.value === chosen[i])) $(id).value = chosen[i];
-  });
+  const choose = (i) => {
+    const select = $(fields[i]);
+    if ([...select.options].some((o) => o.value === chosen[i])) select.value = chosen[i];
+  };
   const form = box.querySelector('form');
-  form.hidden = !inputs.length || !midiOutputs.length;
+  const ends = () => ['routeFrom', 'routeTo'].map((id) => JSON.parse($(id).value));
+  function check() {
+    // The same route twice would only be louder.
+    const known =
+      $('routeType').value === 'audio' &&
+      $('routeTo').value &&
+      $('routeFrom').value &&
+      audioRoutes.some((r) => {
+        const [[from, fromChannel], [to, toChannel]] = ends();
+        return r.from === from && r.fromChannel === fromChannel && r.to === to && r.toChannel === toChannel;
+      });
+    const button = form.querySelector('button');
+    button.disabled = !$('routeFrom').value || !$('routeTo').value || known;
+    button.textContent = known ? 'This route exists' : 'Add route';
+  }
+  function fill() {
+    const audio = $('routeType').value === 'audio';
+    const midi = (port) => ({ name: portLabel(port), value: portKey(port) });
+    const lists = audio
+      ? [audioEnds(audioInputs), audioEnds(audioOutputs)]
+      : [inputs.map(midi), midiOutputs.map(midi)];
+    ['routeFrom', 'routeTo'].forEach((id, i) =>
+      $(id).replaceChildren(...lists[i].map(({ name, value }) => new Option(name, value))),
+    );
+    // Sound that goes back where it came from is rarely wanted.
+    if (audio && lists.every((list) => list.length)) {
+      const other = lists[1].find(({ value }) => JSON.parse(value)[0] !== ends()[0][0]);
+      if (other) $('routeTo').value = other.value;
+    }
+    for (const id of ['routeFromChannel', 'routeChannel']) $(id).parentElement.hidden = audio;
+    const ready = lists.every((list) => list.length);
+    form.hidden = !ready && !audioInputs;
+    box.querySelector('p').textContent = ready
+      ? audio
+        ? 'You hear the inputs on the outputs, also without a recording. Routes work at once.'
+        : 'What you play on one device sounds on the other, also without a recording. Routes work at once.'
+      : audio
+        ? sound && sound.system !== 'pipewire'
+          ? 'Audio routes need PipeWire.'
+          : 'Connect an audio input and an audio output to hear one on the other.'
+        : 'Connect a MIDI input and a MIDI output to play one from the other.';
+    check();
+  }
+  choose(0);
+  fill();
+  for (const i of [1, 2, 3, 4]) choose(i);
+  check();
+  $('routeType').onchange = fill;
+  $('routeFrom').onchange = $('routeTo').onchange = check;
   form.onsubmit = (e) => {
     e.preventDefault();
-    rpc('route.set', { from: $('routeFrom').value, to: $('routeTo').value, channel: number($('routeChannel')) });
+    if ($('routeType').value === 'audio') {
+      const [[from, fromChannel, wide], [to, toChannel, both]] = ends();
+      rpc('audio.route.set', { from, to, fromChannel, toChannel, pair: wide && both });
+    } else
+      rpc('route.set', {
+        from: $('routeFrom').value,
+        to: $('routeTo').value,
+        fromChannel: number($('routeFromChannel')),
+        channel: number($('routeChannel')),
+      });
   };
-  box.querySelector('p').textContent = form.hidden
-    ? 'Connect a MIDI input and a MIDI output to play one from the other.'
-    : 'What you play on one device sounds on the other, also without a recording. Routes work at once.';
 }
 function recordingSettings() {
   const { inputs, clock, bits, midi } = state.recording;

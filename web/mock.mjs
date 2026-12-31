@@ -78,6 +78,13 @@ const state = {
     { key: 'usb-keys', label: 'Keyboard' },
   ],
   routes: [],
+  sound: { system: 'pipewire' },
+  audioInputs: devices.map((d) => ({ key: d.name, label: d.name, count: d.count })),
+  audioOutputs: [
+    ...devices.map((d) => ({ key: d.name, label: d.name, count: d.count })),
+    { key: 'headphones', label: 'Headphones', count: 2 },
+  ],
+  audioRoutes: [],
   bluetooth: { busy: null, devices: [], error: '' },
   sound: { system: 'pipewire', fallback: process.env.MOCK_ALSA === '1' },
 };
@@ -594,6 +601,24 @@ function command(method, p) {
         if (!input || !output) throw invalid;
         state.routes.push({ from, to, fromChannel, channel, fromName: input.name, toName: output.label, state: 'Active' });
       }
+      break;
+    }
+    case 'audio.route.set': {
+      const { from, to, fromChannel = 1, toChannel = 1, pair = true, level = 0 } = p;
+      const input = state.audioInputs.find((d) => d.key === from);
+      const output = state.audioOutputs.find((d) => d.key === to);
+      const fits = (d, first) => Number.isInteger(first) && first >= 1 && first + (pair ? 1 : 0) <= d.count;
+      if (p.id !== undefined || !input || !output || !fits(input, fromChannel) || !fits(output, toChannel))
+        throw invalid;
+      const id = Math.max(0, ...state.audioRoutes.map((r) => r.id)) + 1;
+      const names = { fromName: input.label, toName: output.label };
+      state.audioRoutes.push({ id, from, to, fromChannel, toChannel, pair, level, ...names, state: 'Active' });
+      break;
+    }
+    case 'audio.route.delete': {
+      const index = state.audioRoutes.findIndex((r) => r.id === p.id);
+      if (index < 0) throw invalid;
+      state.audioRoutes.splice(index, 1);
       break;
     }
     case 'bluetooth.search':
