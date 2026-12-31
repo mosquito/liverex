@@ -47,7 +47,8 @@ a Bluetooth keyboard to a synthesizer on USB.
 4. Press **Add route**.
 
 Routes work at once and all the time, with or without a recording. An input can
-go to several outputs, and several inputs to one. LiveRex remembers the routes
+go to several outputs, and several inputs to one. A route can also take
+only one channel of the input, and each input channel can have its own route. LiveRex remembers the routes
 and continues them when a device comes back. The recording stays as you played
 it, whatever channel you choose.
 

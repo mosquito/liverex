@@ -19,6 +19,8 @@ pub struct Route {
     /// Keys of the ports.
     pub from: String,
     pub to: String,
+    /// Only this channel, from 0, or all of them.
+    pub from_channel: Option<u8>,
     /// The channel for all notes and controllers, from 0, or as they are played.
     pub channel: Option<u8>,
 }
@@ -115,6 +117,9 @@ impl Sink {
 struct Wire {
     route: Route,
     sink: Sink,
+    /// Several routes can join the same two ports. The clock and other messages without
+    /// a channel take the first one only.
+    first: bool,
     held: [u128; 16],
     pedal: u16,
     second: Instant,
@@ -126,6 +131,7 @@ impl Wire {
         Self {
             route,
             sink,
+            first: false,
             held: [0; 16],
             pedal: 0,
             second: Instant::now(),
@@ -134,7 +140,14 @@ impl Wire {
         }
     }
     fn pass(&mut self, message: &[u8]) {
-        if self.looped {
+        let passes = match message.first() {
+            Some(status @ 0x80..=0xef) => self
+                .route
+                .from_channel
+                .is_none_or(|only| only == status & 15),
+            _ => self.first,
+        };
+        if self.looped || !passes {
             return;
         }
         if self.second.elapsed() >= Duration::from_secs(1) {
@@ -295,6 +308,10 @@ impl Table {
                     wires.push(Wire::new(route.clone(), sink));
                 }
             }
+            for wire in wires.iter_mut() {
+                let same = |r: &&Route| r.from == wire.route.from && r.to == wire.route.to;
+                wire.first = wanted.routes.iter().find(same) == Some(&wire.route);
+            }
         }
         self.wires.retain(|key, _| needed(key));
         self.links.retain(|id, _| needed(id));
@@ -390,8 +407,51 @@ mod tests {
         Route {
             from: format!("{from}:Keys"),
             to: format!("{to}:Synth"),
+            from_channel: None,
             channel,
         }
+    }
+
+    #[test]
+    fn channels_take_their_own_ways() {
+        if MidiInput::new("LiveRex").is_err() {
+            eprintln!("no ALSA sequencer");
+            return;
+        }
+        let (mut keys, (_synth, heard)) = (keys("RtSplit"), synth("RtBoth"));
+        let router = Router::start();
+        let only = |from_channel, channel| Route {
+            from_channel: Some(from_channel),
+            ..route("RtSplit", "RtBoth", Some(channel))
+        };
+        let both = [only(0, 4), only(1, 5)];
+        let set = |routes: &[Route]| {
+            router.set(Wanted {
+                routes: routes.to_vec(),
+                ..Wanted::default()
+            })
+        };
+        let expect = |messages: &[&[u8]]| {
+            for message in messages {
+                assert_eq!(heard.recv_timeout(WAIT).unwrap(), *message);
+            }
+            assert!(heard.recv_timeout(Duration::from_millis(100)).is_err());
+        };
+        set(&both);
+        until(&router, &[State::Active; 2]);
+        for message in [&[0x90, 60, 9][..], &[0x91, 61, 9], &[0x92, 62, 9], &[0xf8]] {
+            keys.send(message).unwrap();
+        }
+        // The third channel has no route, and the clock comes once.
+        expect(&[&[0x94, 60, 9], &[0x95, 61, 9], &[0xf8]]);
+        // The other route goes on, now also with the clock.
+        set(&both[1..]);
+        expect(&[&[0x84, 60, 0]]);
+        until(&router, &[State::Active]);
+        for message in [&[0x90, 60, 9][..], &[0x81, 61, 0], &[0xf8]] {
+            keys.send(message).unwrap();
+        }
+        expect(&[&[0x85, 61, 0], &[0xf8]]);
     }
 
     #[test]
