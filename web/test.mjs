@@ -247,6 +247,18 @@ test('the demo finds, connects and forgets a Bluetooth device', { timeout: 15000
   send('route.set', { from: id, to, channel: 5 });
   await until((s) => s.routes[0].channel === 5);
   assert.equal(state.routes.length, 1);
+  send('route.set', { from: id, to, fromChannel: 0, channel: 6 });
+  send('route.set', { from: id, to, fromChannel: 2, channel: 6 });
+  await until((s) => s.routes.length === 2);
+  assert.deepEqual(
+    state.routes.map((r) => [r.fromChannel, r.channel]),
+    [
+      [null, 5],
+      [2, 6],
+    ],
+  );
+  send('route.delete', { from: id, to, fromChannel: 2, channel: 6 });
+  await until((s) => s.routes.length === 1);
   send('route.delete', { from: id, to, channel: 5 });
   await until((s) => !s.routes.length);
   send('route.set', { from: id, to, channel: null });
@@ -886,7 +898,8 @@ test(
       if (format === 'STEMS') {
         assert.ok(readFileSync(join(job.path, 'markers.mid')).length > 22);
         const saved = (await request(c, 'state.get')).result.archive.find((a) => a.id === project.id);
-        assert.deepEqual(saved.exportOptions, opts);
+        // The choice for REAPER stays next to it.
+        assert.deepEqual(saved.exportOptions, { media: 'WavPack', ...opts });
       }
       if (format === 'RPP') {
         const dir = join(root, project.id);

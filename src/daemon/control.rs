@@ -1,4 +1,5 @@
 use super::*;
+use crate::cards::{self, Match};
 use std::{
     io::{BufRead, BufReader, Write},
     process::{Child, ChildStdin, Stdio},
@@ -9,6 +10,7 @@ use std::{
     thread,
     time::Instant,
 };
+mod audio;
 mod bluetooth;
 mod events;
 mod routing;
@@ -123,13 +125,14 @@ pub struct Recorder {
     outputs: Vec<V>,
     bus: Events,
     cap: Option<Capture>,
-    idle_output: Option<cpal::Stream>,
+    idle_output: Option<crate::backend::Stream>,
     clicks: crate::click::Samples,
     preview_owner: Option<SocketAddr>,
     idle_start: Instant,
     tick: Instant,
     job: Option<export::Job>,
     router: crate::routes::Router,
+    patchbay: Option<audio::Patchbay>,
     bluetooth: Option<mpsc::Receiver<bluetooth::Report>>,
     log: events::Log,
 }
@@ -169,29 +172,55 @@ fn list(kind: &str) -> Result<Vec<V>> {
     Ok(list)
 }
 
-// ALSA reports the same PCM with both a card index and a card ID.
+/// The name under which the settings of a device are kept.
 fn endpoint(id: &str) -> String {
-    let Some((driver, address)) = id.split_once(":CARD=") else {
-        return id.into();
-    };
-    if !matches!(
-        driver,
-        "alsa:front" | "alsa:hw" | "alsa:plughw" | "alsa:default" | "alsa:sysdefault"
-    ) {
-        return id.into();
+    cards::key(id, &cards::cards())
+}
+
+/// Finds a saved device, which may have its name from the other sound system.
+fn find(saved: &V, devices: &[V]) -> cards::Match {
+    let ids: Vec<_> = devices
+        .iter()
+        .map(|d| d["id"].as_str().unwrap_or_default())
+        .collect();
+    let saved = saved.as_str().unwrap_or_default();
+    // Reading the cards again and again is of no use for the usual case.
+    match ids.iter().position(|id| *id == saved) {
+        Some(i) => Match::Found(i),
+        None => cards::find(saved, &ids, &cards::cards()),
     }
-    let (card, dev) = address.split_once(",DEV=").unwrap_or((address, "0"));
-    let name = card
-        .parse::<u32>()
-        .ok()
-        .and_then(|n| fs::read_to_string(format!("/proc/asound/card{n}/id")).ok());
-    format!("{}:{dev}", name.as_deref().unwrap_or(card).trim())
+}
+
+pub(super) fn found<'a>(saved: &V, devices: &'a [V]) -> Option<&'a V> {
+    match find(saved, devices) {
+        Match::Found(i) => Some(&devices[i]),
+        _ => None,
+    }
+}
+
+/// Gives the inputs the names that the running project knows them by.
+fn adopt(inputs: &mut [V], banks: &[V]) {
+    for bank in banks {
+        if let Match::Found(i) = find(&bank["id"], inputs) {
+            inputs[i]["id"] = bank["id"].clone();
+        }
+    }
+}
+
+/// Stands for a saved input that could be one of several cards. The user has to
+/// choose: LiveRex must not record another one in its place.
+fn unclear(id: &V, layout: &V) -> V {
+    let key = endpoint(id.as_str().unwrap_or_default());
+    let count = array(&layout[&key]).len().max(1);
+    let name = key.split(':').next().unwrap_or_default();
+    json!({"id": id, "name": name, "count": count, "rate": null, "unclear": true})
 }
 
 fn device_choices(inputs: &mut [V], banks: &[V], preferred: Option<&str>) -> Result<Vec<V>> {
     let mut choices: Vec<V> = vec![];
     let mut keys = std::collections::HashMap::new();
     let mut indices = vec![];
+    let cards = cards::cards();
     let rank = |d: &V| {
         let id = d["id"].as_str().unwrap_or_default();
         (
@@ -203,7 +232,13 @@ fn device_choices(inputs: &mut [V], banks: &[V], preferred: Option<&str>) -> Res
         )
     };
     for d in inputs.iter() {
-        let key = endpoint(string(&d["id"])?);
+        // PipeWire lists every device once.
+        let id = string(&d["id"])?;
+        let key = if id.starts_with("pipewire:") {
+            id.into()
+        } else {
+            cards::key(id, &cards)
+        };
         let i = *keys.entry(key).or_insert(choices.len());
         indices.push(i);
         if i == choices.len() {
@@ -236,7 +271,8 @@ impl Recorder {
         let exports = PathBuf::from(env::var("EXPORTS").unwrap_or("exports".into()));
         let s = json!({
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
-            "midiPorts": [], "midiOutputs": [], "routes": [], "bluetooth": null, "journal": [], "problems": [],
+            "midiPorts": [], "midiOutputs": [], "routes": [], "audioInputs": [], "audioOutputs": [], "audioRoutes": [], "bluetooth": null, "journal": [], "problems": [],
+            "sound": {"system": crate::backend::name(), "fallback": crate::backend::fallback()},
             "stopLocked": false, "fault": "", "projectId": null, "offline": [],
             "periods": [], "takes": [], "markers": [], "resumes": [], "exports": [], "used": 0, "ms": 0, "dropouts": 0,
             "beatOrigin": 0, "bpm": 120, "click": false, "drives": [],
@@ -260,6 +296,7 @@ impl Recorder {
             tick: Instant::now(),
             job: None,
             router: crate::routes::Router::start(),
+            patchbay: audio::start(),
             bluetooth: None,
             log: Default::default(),
         };
@@ -271,12 +308,12 @@ impl Recorder {
             .outputs
             .iter()
             .find(|d| {
-                endpoint(d["id"].as_str().unwrap_or_default())
-                    == endpoint(r.s["banks"][0]["id"].as_str().unwrap_or_default())
+                let card = |id: &V| endpoint(id.as_str().unwrap_or_default());
+                card(&d["id"]) == card(&r.s["banks"][0]["id"])
             })
             .or(r.outputs.first());
         let n = out.map(|d| num(&d["count"])).unwrap_or(2);
-        r.s["metro"] = json!({"signature":"4/4","division":1,"accents":[0],"level":-18,"accentLevel":0,"beatLevel":-6,"subLevel":-12,"output":out.map(|d|&d["name"]).cloned().unwrap_or(json!("Visual")),"first":if n==18{17}else{1},"pair":n!=1});
+        r.s["metro"] = json!({"signature":"4/4","division":1,"accents":[0],"level":-18,"accentLevel":0,"beatLevel":-6,"subLevel":-12,"output":out.map(|d|&d["name"]).cloned().unwrap_or(json!("Visual")),"outputId":out.map(|d|&d["id"]),"first":if n==18{17}else{1},"pair":n!=1});
         r.restore_tempo();
         r.restore_settings()?;
         for entry in fs::read_dir(&r.root)? {
@@ -322,6 +359,7 @@ impl Recorder {
         }
         let play = !outputs.is_empty();
         self.outputs = outputs;
+        self.list_audio_outputs();
         self.s["outputs"] = destinations;
         self.s["canPlay"] = play.into();
         Ok(())
@@ -335,9 +373,14 @@ impl Recorder {
         if self.s["click"] != true {
             self.refresh_outputs()?;
         }
-        let preferred = env::var("LIVEREX_INPUT").ok();
         self.inputs = list("inputs")?;
+        self.list_audio_inputs();
+        let preferred = env::var("LIVEREX_INPUT").ok().map(|id| {
+            let device = found(&json!(id), &self.inputs).and_then(|d| d["id"].as_str());
+            device.map(String::from).unwrap_or(id)
+        });
         if self.cap.is_some() {
+            adopt(&mut self.inputs, array(&self.s["banks"]));
             for bank in array(&self.s["banks"]) {
                 if !self.inputs.iter().any(|d| d["id"] == bank["id"]) {
                     self.inputs.push(bank.clone())
@@ -355,7 +398,11 @@ impl Recorder {
             let previous = array(&self.s["banks"]);
             let mut banks: Vec<_> = previous
                 .iter()
-                .filter_map(|b| devices.iter().find(|d| d["id"] == b["id"]).cloned())
+                .filter_map(|b| match find(&b["id"], &devices) {
+                    Match::Found(i) => Some(devices[i].clone()),
+                    Match::Ambiguous => Some(unclear(&b["id"], &self.parts)),
+                    Match::Missing => None,
+                })
                 .collect();
             if previous.is_empty() {
                 banks.extend(
@@ -399,10 +446,16 @@ impl Recorder {
         rec["count"] = total.into();
         rec["clock"] = banks.first().map(|b| b["name"].clone()).unwrap_or_default();
         rec["rate"] = banks.first().map(|b| b["rate"].clone()).unwrap_or_default();
-        self.s["banks"] = json!(banks);
         if let Some(cap) = &self.cap {
             cap.count.store(total as usize, Relaxed)
+        } else {
+            let mut offline = array(&self.s["offline"]).to_vec();
+            offline.retain(|id| routing::is_wireless(&id));
+            let unclear = banks.iter().filter(|b| b["unclear"] == true);
+            offline.extend(unclear.map(|b| b["name"].clone()));
+            self.s["offline"] = json!(offline);
         }
+        self.s["banks"] = json!(banks);
     }
     fn reload(&mut self, id: &str) -> Result<()> {
         let mut p = archive::read(&self.root, id, &self.inputs)?;
@@ -502,6 +555,7 @@ impl Recorder {
         }
         changed |= self.poll_bluetooth();
         changed |= self.poll_router();
+        changed |= self.poll_patchbay();
         if let Some(job) = &mut self.job {
             if let Some(progress) = job.progress(&mut self.s["job"]) {
                 notify(&self.bus, "export.progress", &progress)
@@ -727,6 +781,7 @@ impl Recorder {
         cap.base = (p["size"].as_f64().unwrap_or_default(), num(&p["duration"]));
         cap.frames
             .store(cap.base.1 * num(&p["rate"]) / 1000, Relaxed);
+        self.fit_output(&mut tempo["metro"]);
         let continue_click =
             self.s["click"] == true && tempo["metro"] == self.s["metro"] && project.is_none();
         self.clear_preview();
@@ -737,6 +792,7 @@ impl Recorder {
         let mut banks = array(&p["banks"]).to_vec();
         banks[0]["rate"] = p["rate"].clone();
         if project.is_some() {
+            adopt(&mut self.inputs, &banks);
             self.s["devices"] = json!(device_choices(&mut self.inputs, &banks, None)?);
         }
         self.banks(banks, array(&inactive));
@@ -893,6 +949,7 @@ impl Recorder {
                 return self.start_bluetooth(method, p);
             }
             "route.set" | "route.delete" => return self.set_route(method, p),
+            "audio.route.set" | "audio.route.delete" => return self.set_audio_route(method, p),
             "clock.set" => return platform::set_time(string(&p["local"])?),
             "usb.list" | "usb.mkdir" | "usb.mount" | "usb.eject" => {
                 return platform::usb(&mut self.s, method, p, &self.root, &self.exports);

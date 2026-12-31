@@ -170,6 +170,8 @@ pub fn tempo(s: &V, outputs: &[V], method: &str, p: &V) -> Result<V> {
         .iter()
         .find(|d| s["canPlay"] == true && d["name"] == m["output"])
         .map(|d| &d["id"]);
+    // The name changes with the sound system. The ID leads to the card.
+    m["outputId"] = json!(device);
     ensure!(
         click != true || s["canPlay"] != true || device.is_some(),
         "Select a click output"
@@ -178,6 +180,27 @@ pub fn tempo(s: &V, outputs: &[V], method: &str, p: &V) -> Result<V> {
 }
 
 impl Recorder {
+    /// Finds the output again that the metronome had with the other sound system.
+    pub(super) fn fit_output(&self, metro: &mut V) {
+        if !metro.is_object() || self.outputs.iter().any(|d| d["name"] == metro["output"]) {
+            return;
+        }
+        let ids: Vec<_> = self
+            .outputs
+            .iter()
+            .map(|d| d["id"].as_str().unwrap_or_default())
+            .collect();
+        let output = found(&metro["outputId"], &self.outputs).or_else(|| {
+            let name = metro["output"].as_str().unwrap_or_default();
+            crate::cards::find_named(name, &ids, &crate::cards::cards()).map(|i| &self.outputs[i])
+        });
+        let last = num(&metro["first"]) + u64::from(metro["pair"] == true);
+        if let Some(d) = output.filter(|d| last <= num(&d["count"])) {
+            metro["output"] = d["name"].clone();
+            metro["outputId"] = d["id"].clone();
+        }
+    }
+
     pub(super) fn save_setting(&self, key: &str, data: &V) -> Result<()> {
         self.templates.execute(
             "INSERT OR REPLACE INTO settings(name,data) VALUES (?1,?2)",
@@ -231,6 +254,7 @@ impl Recorder {
             }
         }
         self.restore_routes(&saved["routes"]);
+        self.restore_audio_routes(&saved["audioRoutes"]);
         let rec = &saved["recording"];
         if let Some(bits @ (16..=24 | 32)) = rec["bits"].as_u64() {
             self.s["recording"]["bits"] = bits.into();
@@ -252,10 +276,12 @@ impl Recorder {
             let banks: Vec<_> = array(&rec["inputs"])
                 .iter()
                 .filter_map(|id| {
-                    array(&self.s["devices"])
-                        .iter()
-                        .find(|d| d["id"] == *id)
-                        .cloned()
+                    let devices = array(&self.s["devices"]);
+                    match find(id, devices) {
+                        Match::Found(i) => Some(devices[i].clone()),
+                        Match::Ambiguous => Some(unclear(id, &saved["draft"])),
+                        Match::Missing => None,
+                    }
                 })
                 .collect();
             if !banks.is_empty() {
@@ -268,7 +294,9 @@ impl Recorder {
         self.draft()?;
         let tempo = &saved["metronome"];
         if tempo["metro"].is_object() {
-            self.s["metro"] = tempo["metro"].clone();
+            let mut metro = tempo["metro"].clone();
+            self.fit_output(&mut metro);
+            self.s["metro"] = metro;
             self.s["bpm"] = tempo["bpm"].clone();
         }
         Ok(())

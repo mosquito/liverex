@@ -1,4 +1,5 @@
 use super::*;
+use control::found;
 use rusqlite::{Connection, OpenFlags, params};
 
 pub fn valid(id: &str) -> bool {
@@ -186,9 +187,8 @@ pub fn read(root: &Path, id: &str, devices: &[V]) -> Result<V> {
     }
     p["resumed"] =
         (periods.iter().filter(|s| s["device"] == device).count() > rotations + 1).into();
-    p["available"] = devices
-        .iter()
-        .any(|d| d["id"] == device && d["rate"] == rate && d["count"] == count)
+    p["available"] = found(&json!(device), devices)
+        .is_some_and(|d| d["rate"] == rate && d["count"] == count)
         .into();
     let mut offset = 0;
     let mut banks = vec![];
@@ -198,9 +198,7 @@ pub fn read(root: &Path, id: &str, devices: &[V]) -> Result<V> {
             n > 0 && n <= u16::MAX as usize && offset + n <= 65535,
             "Invalid channel count"
         );
-        let name = devices
-            .iter()
-            .find(|d| d["id"] == pair[0])
+        let name = found(&pair[0], devices)
             .map(|d| &d["name"])
             .unwrap_or(&pair[0]);
         banks.push(json!({"id":pair[0],"name":name,"count":n,"offset":offset}));

@@ -2,11 +2,10 @@
 mod scenario;
 mod secondary;
 mod tap;
-use crate::output;
+use crate::{backend::Stream, output};
 use anyhow::{Result, bail, ensure};
 use cpal::{
-    Device, FromSample, SampleFormat, SizedSample, Stream, SupportedStreamConfig,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
+    Device, FromSample, SampleFormat, SizedSample, SupportedStreamConfig, traits::DeviceTrait,
 };
 use liverex::{audio::Format, project::Project, store::Store};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -224,14 +223,23 @@ fn depth(rate: u32, channels: usize) -> usize {
 }
 
 /// Stream configuration with an explicit period size.
-fn buffered(config: &SupportedStreamConfig) -> cpal::StreamConfig {
+pub fn buffered(config: &SupportedStreamConfig) -> cpal::StreamConfig {
     let mut cfg = config.config();
-    match period() {
-        0 => cfg,
-        n => {
-            cfg.buffer_size = cpal::BufferSize::Fixed(n);
-            cfg
+    if let n @ 1.. = period() {
+        let limits = crate::backend::shared().then_some(config.buffer_size());
+        cfg.buffer_size = cpal::BufferSize::Fixed(within(n, limits));
+    }
+    cfg
+}
+
+/// PipeWire refuses a period longer than its own limit instead of taking the
+/// limit. It reports zeros while it does not know them.
+fn within(period: u32, limits: Option<&cpal::SupportedBufferSize>) -> u32 {
+    match limits {
+        Some(&cpal::SupportedBufferSize::Range { min, max }) if (1..=max).contains(&min) => {
+            period.clamp(min, max)
         }
+        _ => period,
     }
 }
 
@@ -687,6 +695,15 @@ fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_period_stays_within_the_limits_of_pipewire() {
+        let range = |min, max| cpal::SupportedBufferSize::Range { min, max };
+        assert_eq!(within(4096, Some(&range(32, 2048))), 2048);
+        assert_eq!(within(1024, Some(&range(32, 2048))), 1024);
+        assert_eq!(within(4096, Some(&range(0, 0))), 4096);
+        assert_eq!(within(4096, None), 4096);
+    }
 
     #[test]
     fn the_meter_waits_for_sound_between_blocks() {

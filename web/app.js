@@ -238,6 +238,7 @@ function openSocket(firstAttempt) {
     const settingsChanged =
       !state ||
       state.projectId !== next.projectId ||
+      state.sound?.fallback !== next.sound?.fallback ||
       JSON.stringify(state.devices) !== JSON.stringify(next.devices) ||
       JSON.stringify(state.midiPorts) !== JSON.stringify(next.midiPorts) ||
       JSON.stringify(state.recording) !== JSON.stringify(next.recording);
@@ -274,7 +275,9 @@ function openSocket(firstAttempt) {
           ? 'Low disk space'
           : state.overruns
             ? 'Frames lost'
-            : '');
+            : state.sound?.fallback
+              ? 'No PipeWire'
+              : '');
     $('status').textContent =
       warning || (state.projectId ? (state.live ? 'Capturing' : 'Demo capture') : 'Idle');
     $('status').classList.toggle('warn', !!warning);
@@ -1685,6 +1688,11 @@ function recordingSettings() {
     <div id="recording">
       <div id="audioSettings">
       <strong>Audio interfaces</strong>
+      ${
+        state.sound?.fallback
+          ? '<p id="soundHint" role="status">PipeWire is not running. LiveRex uses ALSA and has the interfaces for itself. Start PipeWire, then restart LiveRex. To stay with ALSA, start LiveRex with <code>--backend=alsa</code>.</p>'
+          : ''
+      }
       <div class="options" id="sources">${sourcesList
         .map(
           (d) => `

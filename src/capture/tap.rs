@@ -428,27 +428,29 @@ impl Input {
         f32: FromSample<T>,
     {
         let shared = self.shared.clone();
-        Ok(device.build_input_stream(
-            buffered(config),
-            move |data: &[T], info| {
-                let ts = info.timestamp();
-                let age = ts.callback.duration_since(ts.capture).as_nanos() as i64;
-                self.accept(data, self.shared.since() - age);
-            },
-            // This runs before cpal restarts the stream, so every microsecond
-            // here is lost audio: count, and leave the reporting to the reader.
-            move |e: cpal::Error| match e.kind() {
-                // cpal calls prepare() itself after an overrun and carries on
-                // (host/alsa/mod.rs, the ErrorKind::Xrun branch), so the stream
-                // stays alive.
-                cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged => {
-                    shared.breaks.fetch_add(1, Relaxed);
-                }
-                // the device is gone, there is nothing to continue with
-                _ => shared.fault.store(LOST, Relaxed),
-            },
-            None,
-        )?)
+        Ok(Stream::new(|filter| {
+            device.build_input_stream(
+                buffered(config),
+                move |data: &[T], info| {
+                    let ts = info.timestamp();
+                    let age = ts.callback.duration_since(ts.capture).as_nanos() as i64;
+                    self.accept(data, self.shared.since() - age);
+                },
+                // This runs before cpal restarts the stream, so every microsecond
+                // here is lost audio: count, and leave the reporting to the reader.
+                filter.errors(move |e| match e.kind() {
+                    // cpal calls prepare() itself after an overrun and carries on
+                    // (host/alsa/mod.rs, the ErrorKind::Xrun branch), so the stream
+                    // stays alive.
+                    cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged => {
+                        shared.breaks.fetch_add(1, Relaxed);
+                    }
+                    // the device is gone, there is nothing to continue with
+                    _ => shared.fault.store(LOST, Relaxed),
+                }),
+                None,
+            )
+        })?)
     }
 }
 

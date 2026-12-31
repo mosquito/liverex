@@ -4,7 +4,7 @@
 # Nothing is compiled here. The program comes from dist/<processor>/liverex, where
 # "release.py package alpine-<processor>" puts it.
 FROM alpine:3.23
-RUN apk add --no-cache alsa-lib ffmpeg libgcc lsblk tzdata udisks2
+RUN apk add --no-cache alsa-lib ffmpeg libgcc lsblk pipewire-libs tzdata udisks2
 COPY LICENSE /usr/share/licenses/liverex/LICENSE
 ENV HOST=:: PORT=80 RECORDINGS=/var/lib/liverex/recordings EXPORTS=/var/lib/liverex/exports
 WORKDIR /var/lib/liverex

@@ -29,7 +29,7 @@ Use Rust 1.97 or later, a C compiler, CMake and libclang. Set LIBCLANG_PATH
 to the directory that contains the libclang library if necessary.
 Cargo builds SQLite and WavPack from source.
 
-- Linux requires pkg-config and the ALSA development files.
+- Linux requires pkg-config and the development files of ALSA and PipeWire.
 - On macOS, install the Xcode command line tools. Give the terminal access to the microphone.
 - On Windows, use the GNU Rust toolchain with MinGW and the MinGW Makefiles generator.
 

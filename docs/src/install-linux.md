@@ -9,14 +9,17 @@ Debian 13. Open a terminal and follow the steps in order.
 On Debian, Ubuntu and Raspberry Pi OS:
 
 ```sh
-sudo apt install alsa-utils ffmpeg
+sudo apt install alsa-utils ffmpeg libpipewire-0.3-0
 ```
 
 On Arch Linux:
 
 ```sh
-sudo pacman -S alsa-lib ffmpeg
+sudo pacman -S alsa-lib ffmpeg libpipewire
 ```
+
+LiveRex needs the PipeWire library even if you do not use PipeWire. See
+[PipeWire or ALSA](reference.md#pipewire-or-alsa).
 
 For [Bluetooth MIDI](midi.md#bluetooth-midi), install `bluez` in the same way and
 start its service:

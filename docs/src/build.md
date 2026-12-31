@@ -10,13 +10,13 @@ You need Rust 1.97 or later from [rustup.rs](https://rustup.rs), and these:
 **Debian, Ubuntu, Raspberry Pi OS**
 
 ```sh
-sudo apt install git git-lfs build-essential cmake pkg-config libclang-dev libasound2-dev
+sudo apt install git git-lfs build-essential cmake pkg-config libclang-dev libasound2-dev libpipewire-0.3-dev
 ```
 
 **Arch Linux**
 
 ```sh
-sudo pacman -S git git-lfs base-devel cmake clang alsa-lib
+sudo pacman -S git git-lfs base-devel cmake clang alsa-lib libpipewire
 ```
 
 **macOS**, with [Homebrew](https://brew.sh)

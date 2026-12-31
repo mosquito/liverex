@@ -5,17 +5,19 @@ use crate::routes::{Route, State, Wanted};
 
 /// On the page the channels count from 1.
 fn route(v: &V) -> Option<Route> {
+    let channel = |v: &V| match v.as_u64() {
+        Some(n @ 1..=16) => Some(Some(n as u8 - 1)),
+        None if v.is_null() => Some(None),
+        _ => None,
+    };
     Some(Route {
         from: v["from"].as_str()?.into(),
         to: v["to"].as_str()?.into(),
-        channel: match v["channel"].as_u64() {
-            Some(n @ 1..=16) => Some(n as u8 - 1),
-            None if v["channel"].is_null() => None,
-            _ => return None,
-        },
+        from_channel: channel(&v["fromChannel"])?,
+        channel: channel(&v["channel"])?,
     })
 }
-fn is_wireless(id: &&V) -> bool {
+pub(super) fn is_wireless(id: &&V) -> bool {
     id.as_str().is_some_and(|id| id.starts_with(PREFIX))
 }
 
@@ -37,9 +39,10 @@ impl Recorder {
     pub(super) fn set_route(&mut self, method: &str, p: &V) -> Result<()> {
         let wanted = route(p).context("Invalid route")?;
         let mut list = array(&self.s["routes"]).to_vec();
+        // One output channel for each input channel. No input channel means all of them.
         let place = list
             .iter()
-            .position(|r| r["from"] == p["from"] && r["to"] == p["to"]);
+            .position(|r| ["from", "to", "fromChannel"].iter().all(|k| r[k] == p[k]));
         if method == "route.delete" {
             list.remove(place.context("Unknown route")?);
         } else if let Some(i) = place {
@@ -54,7 +57,8 @@ impl Recorder {
                     .context("Unknown MIDI port")
             };
             list.push(json!({
-                "from": wanted.from, "to": wanted.to, "channel": p["channel"],
+                "from": wanted.from, "to": wanted.to,
+                "fromChannel": p["fromChannel"], "channel": p["channel"],
                 "fromName": name("midiPorts", &wanted.from)?,
                 "toName": name("midiOutputs", &wanted.to)?,
                 "state": "Offline",

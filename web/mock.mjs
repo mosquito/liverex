@@ -86,6 +86,7 @@ const state = {
   ],
   audioRoutes: [],
   bluetooth: { busy: null, devices: [], error: '' },
+  sound: { system: 'pipewire', fallback: process.env.MOCK_ALSA === '1' },
 };
 const ntp = process.env.MOCK_NTP === '1';
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -584,18 +585,21 @@ function command(method, p) {
     }
     case 'route.set':
     case 'route.delete': {
-      const { from, to, channel } = p;
-      const index = state.routes.findIndex((r) => r.from === from && r.to === to);
+      const { from, to, fromChannel = null, channel } = p;
+      const index = state.routes.findIndex(
+        (r) => r.from === from && r.to === to && (r.fromChannel ?? null) === fromChannel,
+      );
       const input = midiPorts.find((port) => port.id === from);
       const output = state.midiOutputs.find((port) => port.key === to);
-      if (channel !== null && !(Number.isInteger(channel) && channel >= 1 && channel <= 16)) throw invalid;
+      for (const n of [fromChannel, channel])
+        if (n !== null && !(Number.isInteger(n) && n >= 1 && n <= 16)) throw invalid;
       if (method === 'route.delete') {
         if (index < 0) throw invalid;
         state.routes.splice(index, 1);
       } else if (index >= 0) state.routes[index].channel = channel;
       else {
         if (!input || !output) throw invalid;
-        state.routes.push({ from, to, channel, fromName: input.name, toName: output.label, state: 'Active' });
+        state.routes.push({ from, to, fromChannel, channel, fromName: input.name, toName: output.label, state: 'Active' });
       }
       break;
     }
