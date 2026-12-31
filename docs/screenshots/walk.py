@@ -187,7 +187,7 @@ def walk(url, out, only):
         time.sleep(3.2)
         os.kill(pid, signal.SIGCONT)
         page.wait_for_timeout(3000)
-        page.click("#status")
+        page.click("#events")
         shot("status-dropout")
         close()
         record(1)

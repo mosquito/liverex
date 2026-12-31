@@ -320,7 +320,7 @@ impl Worker {
         self.link = None;
         let end = self.context.now();
         self.close_gap(end);
-        self.online(false);
+        self.online(Some("The recording ended"));
     }
 
     /// Does one portion of work. False means there is nothing to do yet.
@@ -333,17 +333,17 @@ impl Worker {
                 Ok(link) => {
                     self.link = Some(link);
                     self.refusal = None;
-                    self.online(true);
+                    self.online(None);
                 }
                 Err(e) => {
-                    // Once per outage, not with every attempt.
                     let reason = e.to_string();
+                    self.online(Some(&reason));
+                    // Once per outage, not with every attempt.
                     if self.refusal.as_ref() != Some(&reason) {
                         output::note(format!("Input {}: {reason}", self.id));
                         self.refusal = Some(reason);
                     }
                     self.retry = Instant::now() + self.delay;
-                    self.online(false);
                     if self.missing.is_none() {
                         let frame = self.context.now();
                         self.open_gap(frame, "offline");
@@ -361,8 +361,13 @@ impl Worker {
         }
     }
 
-    fn online(&self, state: bool) {
-        output::state(format!("SOURCE {}", self.base), state.to_string());
+    fn online(&self, problem: Option<&str>) {
+        let state = match problem {
+            None => "true".into(),
+            // One line, whatever a driver says.
+            Some(e) => format!("false {}", e.replace(['\r', '\n'], " ")),
+        };
+        output::state(format!("SOURCE {}", self.base), state);
     }
 
     /// Keeps a failure inside this input, unless the disk itself is the reason.
@@ -385,7 +390,7 @@ impl Worker {
         // Without a file these cannot fail on one.
         let _ = self.apply(u64::MAX);
         self.open_gap(frame, "error");
-        self.online(false);
+        self.online(Some(&e.to_string()));
         self.retry = Instant::now() + self.delay;
         self.delay = (self.delay * 2).min(Duration::from_secs(60));
     }
@@ -412,7 +417,7 @@ impl Worker {
     fn connect(&self) -> Result<Link> {
         let device = cpal::default_host()
             .device_by_id(&self.id.parse()?)
-            .ok_or_else(|| anyhow::anyhow!("Input offline"))?;
+            .ok_or_else(|| anyhow::anyhow!("The system does not see this device"))?;
         let config = device.default_input_config()?;
         ensure!(
             config.channels() == self.format.channels,
@@ -569,7 +574,7 @@ impl Worker {
             if lost && !stop {
                 let frame = if recorded { end } else { self.context.now() };
                 self.open_gap(frame, "disconnect");
-                self.online(false);
+                self.online(Some("The device disconnected"));
                 self.retry = Instant::now() + self.delay;
             }
         }

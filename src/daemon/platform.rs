@@ -243,6 +243,39 @@ pub fn drives() -> Result<Vec<V>> {
     }
     Ok(list)
 }
+/// All folders, then the first files, and how many files there are besides. Every
+/// client gets the list with every change, so it must not grow with the drive.
+fn entries(dir: &Path, root: &Path) -> Result<(Vec<V>, usize)> {
+    let (mut folders, mut files) = (vec![], vec![]);
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        let name = item.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || component(&name).is_err() {
+            continue;
+        }
+        let path = item.path();
+        let path = path
+            .strip_prefix(root)?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let kind = item.file_type()?;
+        if kind.is_dir() {
+            folders.push((name.to_lowercase(), json!({"path":path})));
+        } else if kind.is_file() {
+            files.push((name.to_lowercase(), path, item));
+        }
+    }
+    folders.sort_by(|a, b| a.0.cmp(&b.0));
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let more = files.len().saturating_sub(LISTED_FILES);
+    files.truncate(LISTED_FILES);
+    let mut list: Vec<V> = folders.into_iter().map(|(_, folder)| folder).collect();
+    for (_, path, item) in files {
+        list.push(json!({"path":path,"size":item.metadata()?.len() as f64 / 1e9}));
+    }
+    Ok((list, more))
+}
+const LISTED_FILES: usize = 200;
 fn component(name: &str) -> Result<&str> {
     ensure!(
         !name.trim().is_empty()
@@ -390,15 +423,10 @@ pub fn usb(s: &mut V, method: &str, p: &V, root: &Path, exports: &Path) -> Resul
         if method == "usb.mkdir" {
             fs::create_dir(path.join(component(string(&p["name"])?)?))?
         }
-        let mut entries = vec![];
-        for item in fs::read_dir(path)? {
-            let item = item?;
-            let name = item.file_name().to_string_lossy().to_string();
-            if item.file_type()?.is_dir() && !name.starts_with('.') && component(&name).is_ok() {
-                entries.push(json!({"path":item.path().strip_prefix(string(&d["path"])?)?.to_string_lossy().replace('\\',"/")}))
-            }
-        }
-        list[i]["entries"] = json!(entries);
+        let (entries, more) = entries(&path, Path::new(string(&d["path"])?))?;
+        list[i]["entries"] = entries.into();
+        list[i]["more"] = more.into();
+        list[i]["folder"] = p["folder"].as_str().unwrap_or_default().into();
     }
     s["drives"] = json!(list);
     Ok(())
@@ -424,6 +452,24 @@ mod tests {
         assert_eq!(filesystem("E:ID_FS_TYPE=vfat\n"), (json!("vfat"), V::Null));
         assert_eq!(filesystem("E:ID_BUS=usb\n"), (V::Null, V::Null));
         assert_eq!(filesystem("E:ID_FS_LABEL_ENC=a\\x\n").1, "a");
+    }
+
+    #[test]
+    fn folders_come_first_and_files_are_not_all_listed() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("Концерты");
+        for name in ["b", "A", ".hidden"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        for i in 0..LISTED_FILES + 3 {
+            fs::write(dir.join(format!("{i:04}.wav")), [0; 1000]).unwrap();
+        }
+        let (list, more) = entries(&dir, root.path()).unwrap();
+        assert_eq!(more, 3);
+        assert_eq!(list.len(), LISTED_FILES + 2);
+        assert_eq!(list[0], json!({"path":"Концерты/A"}));
+        assert_eq!(list[1], json!({"path":"Концерты/b"}));
+        assert_eq!(list[2], json!({"path":"Концерты/0000.wav","size":1e-6}));
     }
 
     #[test]

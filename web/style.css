@@ -1616,6 +1616,39 @@ progress {
 #status {
   padding: 0 10px;
 }
+#events.warn {
+  color: #ffbd75;
+}
+#events.new {
+  animation: event 1s step-end infinite;
+}
+@keyframes event {
+  50% {
+    background: currentColor;
+    box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--bg) 65%, transparent);
+  }
+}
+#eventList .row {
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+#eventList time {
+  flex: none;
+  max-width: 45%;
+  text-align: right;
+  overflow-wrap: normal;
+}
+#eventList .warn > div {
+  color: #ffbd75;
+}
+#eventList small {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: #aab1be;
+}
 #status.warn {
   color: #ffbd75;
 }

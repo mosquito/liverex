@@ -199,6 +199,11 @@ named parameters. Use `state.get` after each connection. A command returns
 a state snapshot or an error. Other clients receive `state.changed`.
 The server sends disk and time updates as `storage.changed`.
 
+`problems` in the state holds what is wrong now, and `journal` the last 100 events,
+newest first, also from before a restart. An event has `at` and `message`, and
+sometimes `reason`, `project` and `warn`. A problem also has `until`: `null` while it
+lasts, 0 when LiveRex was restarted before the end.
+
 | Method | Parameters |
 | --- | --- |
 | `state.get`, `project.start`, `take.start`, `take.stop` | None |
