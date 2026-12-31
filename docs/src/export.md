@@ -108,10 +108,22 @@ the end. So you can still pull an item longer in REAPER.
   that you switched off are silent.
 - **Metronome** adds `metronome.mid` with every change of the tempo and the time
   signature. See [The tempo goes into the project](metronome.md#the-tempo-goes-into-the-project).
-- **Markers** adds `markers.mid` with your markers.
 
 All files have the same length and start together. In your music program, put
 them all at the beginning of the timeline, and they fit.
 
-If sound was lost during the recording, the RPP and STEMS exports also contain a
-file `dropouts.csv` with every place.
+## Markers and events
+
+RPP and STEMS exports have two more choices. Both are on at first, and a project
+remembers what you chose.
+
+| | RPP | STEMS |
+|---|---|---|
+| **Markers** | Markers on the timeline | `markers.mid` |
+| **Events** | Text on the track **Events**, and the full list in the project notes: **File → Project settings → Notes** | `events.txt` |
+
+The events are a list in the order of time: when the recording started and went
+on, where sound was lost, and which problems there were. An event that happened when
+nothing was recorded is only in the list. If sound was lost, you
+also get a marker at each place and a file `dropouts.csv`. Switch **Events** off,
+and the export has none of this. The takes always stay in the RPP project.

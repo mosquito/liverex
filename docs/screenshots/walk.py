@@ -211,7 +211,6 @@ def walk(url, out, only):
         page.click("#formatsOut button[value=STEMS]")
         page.uncheck("#raw")
         page.check("#metroStem")
-        page.check("#markerStem")
         shot("export-stems")
         page.select_option("#codec", "Opus")
         shot("export-opus")

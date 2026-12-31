@@ -1304,8 +1304,9 @@ function exportDialog(project, toUsb) {
       <label id="bitrateRow">Bitrate<select id="bitrate">${bitrates.map((n) => `<option value="${n}">${n} kbit/s per channel</option>`).join('')}</select></label>
       <label id="rawRow"><input id="raw" type="checkbox" checked>RAW Export</label>
       <div id="midiStems">
-        <label><input id="metroStem" type="checkbox">Metronome · metronome.mid</label>
-        <label><input id="markerStem" type="checkbox">Markers · markers.mid</label>
+        <label id="metroRow"><input id="metroStem" type="checkbox">Metronome · metronome.mid</label>
+        <label><input id="withMarkers" type="checkbox" checked><span id="markersTo"></span></label>
+        <label><input id="withEvents" type="checkbox" checked><span id="eventsTo"></span></label>
       </div>
       <div id="explain"></div>
       <div id="capacity"></div>
@@ -1335,7 +1336,11 @@ function exportDialog(project, toUsb) {
   if (saved.codec) {
     $('raw').checked = saved.raw;
     $('metroStem').checked = saved.metronome;
-    $('markerStem').checked = saved.markers;
+  }
+  // Before there was a choice of events, markers were off unless asked for.
+  if (saved.events !== undefined) {
+    $('withEvents').checked = saved.events;
+    $('withMarkers').checked = saved.markers;
   }
   function preview() {
     const usb = $('target').value === 'usb';
@@ -1345,18 +1350,21 @@ function exportDialog(project, toUsb) {
     const options = { id: project.id, target: $('target').value, format };
     $('nativeCopy').hidden = !usb;
     $('sendJob').textContent = (copy ? 'Copy project' : 'Export') + (state.live ? '' : ' · Demo');
-    $('midiStems').hidden = $('rawRow').hidden = !stems;
+    $('metroRow').hidden = $('rawRow').hidden = !stems;
+    $('midiStems').hidden = copy;
+    $('markersTo').textContent = 'Markers' + (stems ? ' · markers.mid' : '');
+    $('eventsTo').textContent = 'Events · ' + (stems ? 'events.txt' : 'track and project notes');
     $('codecRow').hidden = copy;
     if (!copy) chooseCodec();
     for (const b of $('formatsOut').children) b.setAttribute('aria-pressed', b.value === format);
     if (stems)
       Object.assign(options, {
         metronome: $('metroStem').checked,
-        markers: $('markerStem').checked,
         raw: $('raw').checked,
         codec: $('codec').value,
       });
     else if (!copy) options.media = $('codec').value;
+    if (!copy) Object.assign(options, { events: $('withEvents').checked, markers: $('withMarkers').checked });
     if (!copy && lossy($('codec').value)) options.bitrate = +$('bitrate').value;
     $('bitrateRow').hidden = !options.bitrate;
     $('explain').textContent = copy

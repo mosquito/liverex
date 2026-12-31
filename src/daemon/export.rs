@@ -78,6 +78,7 @@ impl Job {
         }
     }
 }
+mod log;
 mod midi;
 mod rpp;
 mod stems;
@@ -161,7 +162,13 @@ impl Work {
                 return Ok(());
             }
         }
-        plan.dropouts(self)?;
+        if self.options["events"] != false {
+            plan.dropouts(self)?;
+            if self.options["format"] == "STEMS" {
+                let text = log::lines(self, &log::entries(self, &plan)?)?.join("\n") + "\n";
+                self.write("events.txt", text.as_bytes())?
+            }
+        }
         let midi = midi::write(self, &plan, &db)?;
         if self.options["format"] == "RPP" {
             rpp::write(self, &plan, midi, media)?
@@ -220,10 +227,8 @@ pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V
             ensure!(p["raw"].is_boolean(), "Invalid STEMS format");
             options["raw"] = p["raw"].clone();
             options["codec"] = codec.clone();
-            for key in ["markers", "metronome"] {
-                options[key] = p.get(key).cloned().unwrap_or(json!(false));
-                ensure!(options[key].is_boolean(), "Invalid MIDI option")
-            }
+            options["metronome"] = p.get("metronome").cloned().unwrap_or(json!(false));
+            ensure!(options["metronome"].is_boolean(), "Invalid MIDI option")
         }
         if options["raw"] == false {
             duration = array(&project["takes"])
@@ -250,11 +255,15 @@ pub fn start(root: &Path, dest: &Path, project: &mut V, p: &V) -> Result<(Job, V
     }
     if format != "STEMS" {
         ensure!(
-            (format == "RPP" || format == "Copy" && p["target"] == "usb")
-                && p["markers"] != true
-                && p["metronome"] != true,
+            (format == "RPP" || format == "Copy" && p["target"] == "usb") && p["metronome"] != true,
             "Invalid export format"
         )
+    }
+    if format != "Copy" {
+        for key in ["events", "markers"] {
+            options[key] = p.get(key).cloned().unwrap_or(json!(true));
+            ensure!(options[key].is_boolean(), "Invalid export option")
+        }
     }
     ensure!(
         duration > 0 && fs2::available_space(dest)? > bytes as u64 + 1048576,
@@ -317,6 +326,7 @@ struct Segment {
     device: String,
     path: String,
     target: String,
+    started: String,
     start: i64,
     end: i64,
 }
@@ -347,7 +357,9 @@ impl Plan {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         let mut segments = db
-            .prepare("SELECT id,device,path,start_frame,frame_count FROM segments ORDER BY id")?
+            .prepare(
+                "SELECT id,device,path,start_frame,frame_count,started FROM segments ORDER BY id",
+            )?
             .query_map([], |r| {
                 let start: i64 = r.get(3)?;
                 let count: i64 = r.get(4)?;
@@ -356,6 +368,7 @@ impl Plan {
                     device: r.get(1)?,
                     path: r.get(2)?,
                     target: r.get(2)?,
+                    started: r.get(5)?,
                     start,
                     end: start.saturating_add(count),
                 })
@@ -480,6 +493,25 @@ impl Plan {
             })
     }
 
+    /// The notes that this export shows as markers.
+    fn marked(&self, w: &Work) -> impl Iterator<Item = (&Event, String)> {
+        let events = w.options["events"] != false;
+        self.notes().filter(move |_| events)
+    }
+
+    /// Where a place of the project is in the exported files, in seconds. One that
+    /// began before a take still sounds in it.
+    fn position(&self, frame: i64, length: i64) -> Option<f64> {
+        let mut offset = 0;
+        for &(a, b) in &self.spans {
+            if frame < b && frame + length.max(1) > a {
+                return Some((offset + (frame - a).max(0)) as f64 / self.rate as f64);
+            }
+            offset += b - a;
+        }
+        None
+    }
+
     /// Name of a gap for a marker, so that it cannot pass for one of the user's.
     fn gap_label(&self, e: &Event) -> String {
         let source = e.data["source"].as_str().unwrap_or("input");
@@ -504,17 +536,10 @@ impl Plan {
         );
         for e in self.gaps() {
             let length = e.data["frames"].as_i64();
-            let mut offset = 0;
-            let mut position = String::new();
-            for &(a, b) in &self.spans {
-                // One that began before the span still sounds in it.
-                if e.frame < b && e.frame + length.unwrap_or(0).max(1) > a {
-                    let at = offset + (e.frame - a).max(0);
-                    position = format!("{:.6}", at as f64 / self.rate as f64);
-                    break;
-                }
-                offset += b - a;
-            }
+            let position = self
+                .position(e.frame, length.unwrap_or(0))
+                .map(|s| format!("{s:.6}"))
+                .unwrap_or_default();
             let source = e.data["source"].as_str().unwrap_or("").replace('"', "\"\"");
             out.push_str(&format!(
                 "{position},{},{},{},{},\"{source}\",{},{}\n",
@@ -626,6 +651,7 @@ mod tests {
             frames: 14,
             rate: 48000,
             segments: vec![Segment {
+                started: String::new(),
                 id: 1,
                 device: "aux".into(),
                 path: "a".into(),
@@ -696,7 +722,7 @@ mod tests {
                 project: archive::read(&root, id, &devices)?,
                 dir,
                 out: out.path().to_owned(),
-                options: json!({"format":"STEMS","codec":"WAV","raw":true}),
+                options: json!({"format":"STEMS","codec":"WAV","raw":true,"events":false}),
                 cancel: Default::default(),
                 millionths: Default::default(),
             }
@@ -776,7 +802,7 @@ mod tests {
                     dir: dir.clone(),
                     out: out.path().to_owned(),
                     project: project.clone(),
-                    options: json!({"format":"STEMS","codec":codec,"bitrate":128,"raw":true}),
+                    options: json!({"format":"STEMS","codec":codec,"bitrate":128,"raw":true,"events":false}),
                     cancel: Default::default(),
                     millionths: Default::default(),
                 }
@@ -969,17 +995,67 @@ mod tests {
             project["gaps"][0],
             json!({"source":"Desk","cause":"xrun","start":21,"length":85,"estimated":true,"count":2})
         );
-        for format in ["RPP", "STEMS"] {
+        let mut project = project;
+        let at = now();
+        project["journal"] = json!([
+            {"message":format!("Finished {id}"),"project":id,"at":at + 2000},
+            {"message":"Dropout Desk","gap":["x"],"project":id,"at":at},
+            {"message":"No sound","reason":"Кабель \"A\"\n>\r\n|<TRACK","project":id,"at":at + 1000,"until":at + 1500},
+            {"message":"Elsewhere","project":"2020-01-01_00-00-00","at":at},
+            {"message":format!("Started {id}"),"project":id,"at":at},
+        ]);
+        let export = |format: &str, events: bool, markers: bool| -> Result<_> {
             let out = tempfile::tempdir()?;
             Work {
                 dir: dir.clone(),
                 out: out.path().to_owned(),
                 project: project.clone(),
-                options: json!({"format":format,"codec":"WAV","raw":false,"markers":true,"metronome":format == "STEMS"}),
+                options: json!({"format":format,"codec":"WAV","raw":false,"events":events,"markers":markers,"metronome":format == "STEMS"}),
                 cancel: Default::default(),
                 millionths: Default::default(),
             }
             .run()?;
+            Ok(out)
+        };
+        for (events, markers) in [(false, false), (false, true), (true, false), (true, true)] {
+            let out = export("RPP", events, markers)?;
+            let file = |name: &str| out.path().join(name);
+            let rpp = fs::read_to_string(file("session.rpp"))?;
+            assert_eq!(rpp.contains("<NOTES"), events);
+            assert_eq!(rpp.contains("\"Marker 1\""), markers);
+            assert_eq!(rpp.contains("\"Dropout Desk xrun"), events && markers);
+            assert_eq!(file("dropouts.csv").exists(), events);
+            assert_eq!(rpp.contains("NAME \"Events\""), events);
+            assert_eq!(
+                rpp.matches("Dropout Desk xrun 85.3 ms\n").count(),
+                2 * usize::from(events)
+            );
+            assert!(rpp.contains("Take 1") && rpp.contains("<TEMPOENVEX"));
+            assert!(!file("events.txt").exists());
+            let out = export("STEMS", events, markers)?;
+            let file = |name: &str| out.path().join(name);
+            assert_eq!(file("events.txt").exists(), events);
+            assert_eq!(file("dropouts.csv").exists(), events);
+            assert_eq!(file("markers.mid").exists(), markers);
+            assert!(file("metronome.mid").exists());
+            if markers {
+                let midi = fs::read(file("markers.mid"))?;
+                let has = |s: &str| midi.windows(s.len()).any(|w| w == s.as_bytes());
+                assert!(has("Marker 1") && has("Dropout") == events);
+            }
+            if events {
+                let text = fs::read_to_string(file("events.txt"))?;
+                let rows: Vec<_> = text.lines().skip(3).collect();
+                assert_eq!(rows.len(), 8, "{text}");
+                assert_eq!(rows.iter().filter(|r| r.contains("Dropout")).count(), 4);
+                assert!(rows[7].ends_with("  Finished"));
+                assert!(text.contains("  No sound. Кабель \"A\" > |<TRACK (until "));
+                assert!(text.contains("0:00:00.458  Dropout Desk xrun\n"));
+                assert!(!text.contains("Elsewhere"));
+            }
+        }
+        for format in ["RPP", "STEMS"] {
+            let out = export(format, true, true)?;
             let csv = fs::read_to_string(out.path().join("dropouts.csv"))?;
             let rows: Vec<_> = csv.lines().skip(1).collect();
             assert_eq!(rows.len(), 4);

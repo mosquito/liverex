@@ -27,17 +27,19 @@ function mediaSize(project, codec, bitrate, duration) {
 }
 
 export function exportPlan(project, options) {
-  const { format, raw, codec, media = 'WavPack', bitrate, target, metronome = false, markers = false } = options;
+  const { format, raw, codec, media = 'WavPack', bitrate, target } = options;
+  const { metronome = false, markers = true, events = true } = options;
   if (
     typeof metronome !== 'boolean' ||
     typeof markers !== 'boolean' ||
-    (format !== 'STEMS' && (markers || metronome))
+    typeof events !== 'boolean' ||
+    (format !== 'STEMS' && metronome)
   )
     return null;
   const encoded = format === 'STEMS' ? codec : format === 'RPP' && media !== 'WavPack' ? media : null;
   if (format === 'RPP' && !medias.includes(media)) return null;
   if (encoded !== null && !validCodec(encoded, project?.bits, bitrate)) return null;
-  const extra = lossy(encoded) ? { bitrate } : {};
+  const extra = { events, markers, ...(lossy(encoded) ? { bitrate } : {}) };
   if (project?.channels && project.rate) {
     if (!['disk', 'usb'].includes(target)) return null;
     const count = project.channels.length;
@@ -54,7 +56,7 @@ export function exportPlan(project, options) {
       size: (packed ? duration * packedRate(bitrate) * count : (duration / 1000) * project.rate * count * bytes) / 1e9,
       format,
       target,
-      ...(format === 'STEMS' ? { raw, codec, metronome, markers } : { media }),
+      ...(format === 'STEMS' ? { raw, codec, metronome } : { media }),
       ...extra,
     };
   }

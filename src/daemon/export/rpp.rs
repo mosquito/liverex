@@ -38,6 +38,37 @@ fn item(
     )?;
     Ok(())
 }
+/// A track with an empty item for each event. REAPER shows its notes as text.
+fn comments(out: &mut String, events: &[log::Entry], end: f64) -> Result<()> {
+    let mut placed: Vec<_> = events
+        .iter()
+        .filter_map(|e| Some((e.position?, e.short())))
+        .collect();
+    placed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut items: Vec<(f64, Vec<String>)> = vec![];
+    for (at, text) in placed {
+        // Close ones share an item, or nobody could read them.
+        match items.last_mut().filter(|(start, _)| at < start + 1.) {
+            Some((_, lines)) => lines.push(text),
+            None => items.push((at, vec![text])),
+        }
+    }
+    out.push_str("  <TRACK\n    NAME \"Events\"\n");
+    for (i, (at, lines)) in items.iter().enumerate() {
+        let next = items.get(i + 1).map_or(end, |(next, _)| *next);
+        let length = (next - at).clamp(1., 10.);
+        writeln!(
+            out,
+            "    <ITEM\n      POSITION {at:.10}\n      LENGTH {length:.10}\n      <NOTES"
+        )?;
+        for line in lines {
+            writeln!(out, "        |{line}")?
+        }
+        out.push_str("      >\n    >\n")
+    }
+    out.push_str("  >\n");
+    Ok(())
+}
 /// `media` has the file of each track by its first channel, if the project does
 /// not use the recorded files themselves.
 pub(super) fn write(
@@ -59,6 +90,19 @@ pub(super) fn write(
         "<REAPER_PROJECT 0.1 \"7.0\" 0\n  TIMELOCKMODE 0\n  TEMPO 120 4 4\n  SAMPLERATE {} 1 0\n",
         plan.rate
     );
+    let events = if w.options["events"] != false {
+        log::entries(w, plan)?
+    } else {
+        vec![]
+    };
+    if !events.is_empty() {
+        // The bar keeps REAPER from reading a line as a part of the project.
+        out.push_str("  <NOTES 0 2\n");
+        for line in log::lines(w, &events)? {
+            writeln!(out, "    |{line}")?
+        }
+        out.push_str("  >\n")
+    }
     for (i, &(a, b)) in plan.takes.iter().enumerate() {
         let id = i + 1;
         writeln!(
@@ -68,34 +112,20 @@ pub(super) fn write(
             b as f64 / rate
         )?
     }
-    for (i, e) in plan
-        .events
-        .iter()
-        .filter(|e| e.kind == "marker.add")
-        .enumerate()
-    {
-        writeln!(
-            out,
-            "  MARKER {} {:.10} \"Marker {}\" 0 0 1",
-            plan.takes.len() + i + 1,
-            e.frame as f64 / rate,
-            i + 1
-        )?
-    }
-    let marks = plan.takes.len()
-        + plan
-            .events
-            .iter()
-            .filter(|e| e.kind == "marker.add")
-            .count();
-    for (i, (e, label)) in plan.notes().enumerate() {
-        writeln!(
-            out,
-            "  MARKER {} {:.10} {} 0 0 1",
-            marks + i + 1,
-            e.frame as f64 / rate,
-            quote(&label)
-        )?
+    if w.options["markers"] != false {
+        let own = plan.events.iter().filter(|e| e.kind == "marker.add");
+        let own = own
+            .enumerate()
+            .map(|(i, e)| (e, format!("Marker {}", i + 1)));
+        for (i, (e, label)) in own.chain(plan.marked(w)).enumerate() {
+            writeln!(
+                out,
+                "  MARKER {} {:.10} {} 0 0 1",
+                plan.takes.len() + i + 1,
+                e.frame as f64 / rate,
+                quote(&label)
+            )?
+        }
     }
     let mut tempo = plan.events.iter().filter(|e| e.kind == "metro").peekable();
     if let Some(first) = tempo.peek() {
@@ -202,6 +232,9 @@ pub(super) fn write(
         writeln!(out, "  <TRACK\n    NAME {}", quote(&format!("MIDI {port}")))?;
         item(&mut out, rate, 0, plan.frames, 0, ("MIDI", &file), (0, 0))?;
         out.push_str("  >\n")
+    }
+    if !events.is_empty() {
+        comments(&mut out, &events, plan.frames as f64 / rate)?
     }
     out.push_str(">\n");
     w.write("session.rpp", out.as_bytes())

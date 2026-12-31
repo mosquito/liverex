@@ -533,8 +533,8 @@ function command(method, p) {
             codec: plan.codec,
             raw: plan.raw,
             metronome: !!p.metronome,
-            markers: !!p.markers,
           });
+        Object.assign(exportOptions, { events: plan.events, markers: plan.markers });
         if (plan.media) exportOptions.media = plan.media;
         if (plan.bitrate) exportOptions.bitrate = plan.bitrate;
         const settings = { ...source.settings, exportOptions };

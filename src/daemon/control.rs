@@ -1093,6 +1093,7 @@ impl Recorder {
                     fs::create_dir_all(&self.exports)?;
                     self.exports.clone()
                 };
+                project["journal"] = self.s["journal"].clone();
                 let (job, info) = export::start(&self.root, &dest, &mut project, p)?;
                 self.job = Some(job);
                 self.s["job"] = info;

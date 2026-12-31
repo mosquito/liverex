@@ -102,7 +102,7 @@ pub(super) fn write(
             .filter(|e| e.kind == "marker.add")
             .enumerate()
             .map(|(i, e)| marker(e.frame, format!("Marker {}", i + 1)))
-            .chain(plan.notes().map(|(e, label)| marker(e.frame, label)))
+            .chain(plan.marked(w).map(|(e, label)| marker(e.frame, label)))
             .collect();
         save(w, plan, "markers.mid", events)?
     }
