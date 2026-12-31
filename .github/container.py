@@ -50,8 +50,11 @@ def check(name, address):
     for encoder, kind in FORMATS.items():
         sound = ["-f", "lavfi", "-i", "sine=duration=1:sample_rate=48000"]
         docker("exec", name, "ffmpeg", "-v", "error", *sound, "-c:a", encoder, f"/tmp/{encoder}.{kind}")
-    docker("exec", name, "lsblk", "-J", "--tree", "-o", "PATH,TYPE,TRAN,FSTYPE,LABEL,MOUNTPOINT")
+    docker("exec", name, "lsblk", "-J", "--tree", "-o", "PATH,TYPE,TRAN,FSTYPE,LABEL,MOUNTPOINT,MAJ:MIN")
     docker("exec", name, "which", "udisksctl")
+    # These two fail with the ones of BusyBox.
+    docker("exec", name, "date", "--version")
+    docker("exec", name, "hwclock", "--systohc", "--noadjfile", "--utc", "--test", "--version")
     print(docker("exec", name, "uname", "-m"), version)
 
 
