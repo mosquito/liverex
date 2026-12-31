@@ -1,0 +1,11 @@
+# Only what the build reads.
+*
+!.cargo
+!Cargo.lock
+!Cargo.toml
+!LICENSE
+!samples
+!src
+!web
+web/node_modules
+web/recordings
