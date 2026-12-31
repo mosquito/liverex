@@ -1,7 +1,7 @@
 //! The routes on the page, and what the router has to know about the recording.
 use super::*;
 use crate::bluetooth::PREFIX;
-use crate::routes::{Route, State, Wanted};
+use crate::routes::{AS_PLAYED, Route, State, Wanted};
 
 /// On the page the channels count from 1.
 fn route(v: &V) -> Option<Route> {
@@ -16,8 +16,8 @@ fn route(v: &V) -> Option<Route> {
         from_channel: channel(&v["fromChannel"])?,
         channel: channel(&v["channel"])?,
         velocity: match &v["velocity"] {
-            V::Null => 100,
-            v => v.as_u64().filter(|n| (10..=200).contains(n))? as u8,
+            V::Null => AS_PLAYED,
+            v => v.as_u64().filter(|n| (1..=255).contains(n))? as u16,
         },
     })
 }
@@ -83,7 +83,7 @@ impl Recorder {
         for r in &mut list {
             r["state"] = "Offline".into();
             if r["velocity"].is_null() {
-                r["velocity"] = 100.into();
+                r["velocity"] = AS_PLAYED.into();
             }
         }
         self.s["routes"] = json!(list);

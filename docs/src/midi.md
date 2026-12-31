@@ -54,8 +54,9 @@ its own route. To choose another input channel, remove the route and add a new o
 LiveRex remembers the routes and continues them when a device comes back. The
 recording stays as you played it, whatever channel or volume you choose.
 
-**Volume** makes the notes of one route softer or louder. It changes how hard the
-instrument thinks you play, so the sound can change a little too.
+**Volume** makes the notes of one route softer or louder. At the mark, 127, they stay as
+you play them, and 255 makes them twice as hard. The instrument thinks that you play
+harder, so its sound can change a little too. No note gets harder than 127.
 
 > [!NOTE]
 > On Windows, some drivers let only one program use a MIDI device. Such an input

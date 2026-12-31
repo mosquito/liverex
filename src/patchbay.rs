@@ -217,7 +217,8 @@ struct Channels {
 fn amplify(from: &[f32], to: &mut [f32], mut current: f32, gain: f32) -> f32 {
     for (from, to) in from.iter().zip(to) {
         current += (gain - current) * FOLLOW;
-        if (gain - current).abs() < 1e-5 {
+        // The steps of a loud sample are larger, and the last ones would be lost.
+        if (gain - current).abs() < 2e-5 * gain.max(1.) {
             current = gain;
         }
         *to = from * current;
@@ -562,6 +563,10 @@ mod tests {
         let last = amplify(&from, &mut to, last, 1.);
         amplify(&[0.123], &mut to, last, 1.);
         assert_eq!(to[0], 0.123);
+        // 20 dB more.
+        let mut to = [0.; 9600];
+        assert_eq!(amplify(&[0.01; 9600], &mut to, 1., 10.), 10.);
+        assert_eq!(to[9599], 0.01 * 10.);
     }
 
     #[test]

@@ -1620,36 +1620,77 @@ const audioEnds = (devices) =>
     }),
   );
 const channelsLabel = (name, channel, pair) => `${name} · ${channel}${pair ? '–' + (channel + 1) : ''}`;
-function showLevel(slider, level) {
-  slider.value = level;
-  const text = level + ' ' + slider.dataset.unit;
-  slider.setAttribute('aria-valuetext', text);
-  slider.nextElementSibling.value = text;
-}
-/** The volume follows the slider while it moves, but not with every pixel. */
-function routeLevel(id, name, level, [min, max, step, unit], change) {
+/** The place of the mark on the sliders. The panel of the recorder has the same curves. */
+const MARK = 0.75;
+const volumes = {
+  level: {
+    limits: [-60, 0, 20],
+    text: (v) => (v > 0 ? '+' : '') + v + ' dB',
+    value: (p) => (p < MARK ? -60 * ((MARK - p) / MARK) ** 1.5 : (20 * (p - MARK)) / (1 - MARK)),
+    place: (v) => (v < 0 ? MARK * (1 - (v / -60) ** (1 / 1.5)) : MARK + ((1 - MARK) * v) / 20),
+  },
+  velocity: {
+    limits: [1, 127, 255],
+    text: String,
+    value: (p) => (p < MARK ? 127 * (p / MARK) ** 1.5 : 127 + (128 * (p - MARK)) / (1 - MARK)),
+    place: (v) => (v < 127 ? MARK * (v / 127) ** (1 / 1.5) : MARK + ((1 - MARK) * (v - 127)) / 128),
+  },
+};
+/** The volume of a route. It follows the slider while it moves, but not with every pixel.
+ * At the mark the sound stays as it is, and after it the sound gets louder. */
+function volumeSlider(id, name, kind, level, change) {
+  const { limits, text, value, place } = volumes[kind];
+  const [min, zero, max] = limits;
   const label = document.createElement('label');
-  label.innerHTML = `Volume <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" data-unit="${unit}"><output></output>`;
+  label.innerHTML = `Volume <span class="volume"><input type="range" id="${id}" min="0" max="1"
+    step="any"></span><output></output>`;
+  label.querySelector('span').style.setProperty('--mark', MARK);
   const slider = label.querySelector('input');
   slider.setAttribute('aria-label', 'Volume of ' + name);
-  showLevel(slider, level);
-  let pending, settled;
+  const write = (next) => {
+    level = next;
+    slider.setAttribute('aria-valuetext', text(level));
+    label.querySelector('output').value = text(level);
+    label.classList.toggle('boost', level > zero);
+  };
+  let pending, settled, moving = false;
   const send = () => {
     clearTimeout(pending);
     pending = null;
-    change(+slider.value);
+    change(level);
   };
-  slider.oninput = () => {
+  const move = (next) => {
     clearTimeout(settled);
-    slider.dataset.moving = true;
-    showLevel(slider, +slider.value);
+    moving = true;
+    write(Math.min(max, Math.max(min, Math.round(next))));
     pending ??= setTimeout(send, 100);
   };
-  slider.onchange = () => {
+  const stop = () => {
     send();
     // The answers to the last steps are still on their way.
-    settled = setTimeout(() => delete slider.dataset.moving, 500);
+    settled = setTimeout(() => (moving = false), 500);
   };
+  slider.oninput = () => {
+    // The finger finds the mark.
+    if (Math.abs(slider.value - MARK) < 0.02) slider.value = MARK;
+    move(value(+slider.value));
+  };
+  slider.onchange = stop;
+  slider.onkeydown = (e) => {
+    const steps = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 };
+    if (!steps[e.key]) return;
+    e.preventDefault();
+    move(level + steps[e.key]);
+    slider.value = place(level);
+    stop();
+  };
+  // Somebody else can move a volume too. The one under the finger stays.
+  slider.show = (next) => {
+    if (moving) return;
+    write(next);
+    slider.value = place(next);
+  };
+  slider.show(level);
   return label;
 }
 function drawRoutes() {
@@ -1660,11 +1701,9 @@ function drawRoutes() {
   const fixed = [...routes, ...audioRoutes].map((r) => ({ ...r, level: 0, velocity: 0 }));
   const key = JSON.stringify([midiOutputs, inputs, fixed, audioInputs, audioOutputs, sound, phones]);
   if (!box) return;
-  // Somebody else can move a volume too. The one under the finger stays.
   if (key === shownRoutes) {
-    const show = (slider, level) => slider.dataset.moving || showLevel(slider, level);
-    for (const { id, level } of audioRoutes) show($('routeLevel-' + id), level);
-    for (const [i, { velocity = 100 }] of routes.entries()) show($('routeVelocity-' + i), velocity);
+    for (const { id, level } of audioRoutes) $('routeLevel-' + id).show(level);
+    for (const [i, { velocity = 127 }] of routes.entries()) $('routeVelocity-' + i).show(velocity);
     return;
   }
   const fields = ['routeType', 'routeFrom', 'routeFromChannel', 'routeTo', 'routeChannel'];
@@ -1700,7 +1739,7 @@ function drawRoutes() {
     return button;
   };
   for (const [i, saved] of routes.entries()) {
-    const { from, to, fromChannel = null, channel, velocity = 100, fromName, toName, state: now } = saved;
+    const { from, to, fromChannel = null, channel, velocity = 127, fromName, toName, state: now } = saved;
     const name = fromName + (fromChannel ? ' · channel ' + fromChannel : '') + ' → ' + toName;
     const route = { from, to, fromChannel };
     const button = addRow(name, now, JSON.stringify(route), () => rpc('route.delete', { ...route, channel }));
@@ -1710,7 +1749,7 @@ function drawRoutes() {
     select.setAttribute('aria-label', 'Channel of ' + name);
     select.onchange = () => rpc('route.set', { ...route, channel: number(select) });
     const change = (velocity) => rpc('route.set', { ...route, channel: number(select), velocity });
-    button.after(routeLevel('routeVelocity-' + i, name, velocity, [10, 200, 5, '%'], change));
+    button.after(volumeSlider('routeVelocity-' + i, name, 'velocity', velocity, change));
   }
   for (const { id, from, to, fromChannel, toChannel, pair, level, fromName, toName, state: now } of audioRoutes) {
     const name = channelsLabel(fromName, fromChannel, pair) + ' → ' + channelsLabel(toName, toChannel, pair);
@@ -1719,7 +1758,7 @@ function drawRoutes() {
     const waits = now === 'Offline' && phone?.connected && audioOutputs.some((d) => d.key === to);
     const button = addRow(name, waits ? 'Silent' : now, id, () => rpc('audio.route.delete', { id }));
     const change = (level) => rpc('audio.route.set', { id, level });
-    button.after(routeLevel('routeLevel-' + id, name, level, [-60, 0, 1, 'dB'], change));
+    button.after(volumeSlider('routeLevel-' + id, name, 'level', level, change));
   }
   channels($('routeFromChannel'), null, 'All');
   channels($('routeChannel'));

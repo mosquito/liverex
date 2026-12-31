@@ -18,8 +18,9 @@ A route works at once and all the time, with or without a recording. LiveRex rem
 it and continues it when a device comes back. A recording stays as it is, because it
 comes from the inputs and not from the routes.
 
-**Volume** makes one route quieter, so you can balance several sources that play on the
-same outputs. At 0 dB the sound stays as it is.
+**Volume** makes one route quieter or up to 20 dB louder, so you can balance several
+sources that play on the same outputs. At the mark, 0 dB, the sound stays as it
+is. Above it a loud source can distort, because nothing limits it.
 
 > [!WARNING]
 > A route from the mixer back to the same mixer can make a loud howl. Turn the

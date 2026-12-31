@@ -49,7 +49,7 @@ fn valid(r: &V) -> bool {
         && channel("fromChannel")
         && channel("toChannel")
         && r["pair"].is_boolean()
-        && level.is_some_and(|x| (-60. ..=0.).contains(&x))
+        && level.is_some_and(|x| (-60. ..=20.).contains(&x))
 }
 
 #[cfg(target_os = "linux")]
@@ -248,6 +248,7 @@ mod tests {
         assert!(set(ends.clone()).is_err());
         let voice = json!({"from": "pipewire:voice", "to": "pipewire:speakers"});
         assert_eq!(set(voice)?[1]["pair"], false);
+        assert_eq!(set(json!({"id": 1, "level": 20}))?[0]["level"], 20);
         // What is not in the request stays.
         set(json!({"id": 1, "level": -12.5}))?;
         let moved = set(json!({"id": 1, "fromChannel": 17}))?;
@@ -256,7 +257,7 @@ mod tests {
         for bad in [
             json!({"id": 1, "fromChannel": 18}),
             json!({"id": 1, "toChannel": 0}),
-            json!({"id": 1, "level": 1}),
+            json!({"id": 1, "level": 21}),
             json!({"id": 1, "from": "pipewire:other"}),
             json!({"id": 9, "level": 0}),
             json!({"from": "pipewire:mixer"}),

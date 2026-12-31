@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 /// No instrument sends more messages in a second. A loop does.
 const LOOP: u32 = 5000;
+/// The hardest note there is.
+pub const AS_PLAYED: u16 = 127;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Route {
@@ -23,8 +25,9 @@ pub struct Route {
     pub from_channel: Option<u8>,
     /// The channel for all notes and controllers, from 0, or as they are played.
     pub channel: Option<u8>,
-    /// How hard the notes are played, in percent of the original.
-    pub velocity: u8,
+    /// How hard the notes are played. `AS_PLAYED` leaves them alone, twice as much
+    /// doubles them.
+    pub velocity: u16,
 }
 impl Route {
     /// Whether the wire of the other route can go on for this one.
@@ -38,8 +41,9 @@ impl Route {
     }
 }
 /// A note never becomes silent, because that would end it.
-fn scale(value: u8, percent: u8) -> u8 {
-    ((u32::from(value) * u32::from(percent) + 50) / 100).clamp(1, 127) as u8
+fn scale(value: u8, velocity: u16) -> u8 {
+    let full = u32::from(AS_PLAYED);
+    ((u32::from(value) * u32::from(velocity) + full / 2) / full).clamp(1, 127) as u8
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
@@ -431,16 +435,17 @@ mod tests {
             to: format!("{to}:Synth"),
             from_channel: None,
             channel,
-            velocity: 100,
+            velocity: AS_PLAYED,
         }
     }
 
     #[test]
     fn a_softer_note_still_sounds() {
-        assert_eq!(scale(100, 100), 100);
-        assert_eq!(scale(100, 50), 50);
-        assert_eq!(scale(1, 10), 1);
-        assert_eq!(scale(100, 200), 127);
+        assert!((1..=127).all(|value| scale(value, AS_PLAYED) == value));
+        assert_eq!(scale(100, 64), 50);
+        assert_eq!(scale(1, 1), 1);
+        assert_eq!(scale(20, 255), 40);
+        assert_eq!(scale(100, 255), 127);
     }
 
     #[test]
@@ -531,12 +536,12 @@ mod tests {
 
         // Another velocity is for the next notes. Those that sound go on.
         let softer = Route {
-            velocity: 50,
+            velocity: 64,
             ..both[0].clone()
         };
         set(&[softer, both[1].clone()]);
         let end = Instant::now() + WAIT;
-        while router.status().routes[0].0.velocity != 50 {
+        while router.status().routes[0].0.velocity != 64 {
             assert!(Instant::now() < end);
             thread::sleep(Duration::from_millis(5));
         }

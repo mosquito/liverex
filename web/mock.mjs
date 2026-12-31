@@ -593,7 +593,7 @@ function command(method, p) {
     }
     case 'route.set':
     case 'route.delete': {
-      const { from, to, fromChannel = null, channel, velocity = 100 } = p;
+      const { from, to, fromChannel = null, channel, velocity = 127 } = p;
       const index = state.routes.findIndex(
         (r) => r.from === from && r.to === to && (r.fromChannel ?? null) === fromChannel,
       );
@@ -604,7 +604,7 @@ function command(method, p) {
       if (method === 'route.delete') {
         if (index < 0) throw invalid;
         state.routes.splice(index, 1);
-      } else if (!(velocity >= 10 && velocity <= 200)) throw invalid;
+      } else if (!(velocity >= 1 && velocity <= 255)) throw invalid;
       else if (index >= 0) Object.assign(state.routes[index], { channel, velocity: p.velocity ?? state.routes[index].velocity });
       else {
         if (!input || !output) throw invalid;
@@ -615,7 +615,7 @@ function command(method, p) {
     case 'audio.route.set': {
       if (p.id !== undefined) {
         const route = state.audioRoutes.find((r) => r.id === p.id);
-        if (!route || !(p.level >= -60 && p.level <= 0)) throw invalid;
+        if (!route || !(p.level >= -60 && p.level <= 20)) throw invalid;
         route.level = p.level;
         break;
       }
