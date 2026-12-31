@@ -137,6 +137,10 @@ pub struct Recorder {
     patchbay: Option<audio::Patchbay>,
     bluetooth: Option<mpsc::Receiver<bluetooth::Report>>,
     phones: Option<crate::bluetooth::Phones>,
+    /// Connected phones that lost their sound, as `bluetooth::Look` has them.
+    lost: Vec<(String, bool)>,
+    /// Phones that are recorded and do not play now.
+    silent: Vec<String>,
     /// Set when the recorder should not be visible to phones any more.
     visible: Arc<std::sync::atomic::AtomicBool>,
     log: events::Log,
@@ -308,6 +312,8 @@ impl Recorder {
             patchbay: audio::start(),
             bluetooth: None,
             phones: crate::backend::shared().then(crate::bluetooth::Phones::start),
+            lost: vec![],
+            silent: vec![],
             visible: Arc::default(),
             log: Default::default(),
         };
@@ -509,7 +515,7 @@ impl Recorder {
                 list += &format!(" and {} more", count - 5);
             }
             self.write(
-                json!({"message": format!("Erased from the trash: {list}"), "reason": reason}),
+                json!({"message": format!("Erased from the trash: {list}"), "reason": reason, "level": "notice"}),
             );
         }
         !erased.is_empty()
@@ -616,7 +622,7 @@ impl Recorder {
                 let job = &self.s["job"];
                 if job["status"] == "Failed" {
                     let entry = json!({"message": "Export failed", "reason": job["error"],
-                        "warn": true, "project": job["id"]});
+                        "level": "error", "project": job["id"]});
                     self.write(entry);
                 }
                 self.list_exports();
@@ -668,6 +674,14 @@ impl Recorder {
                             .find(|b| b["offset"] == n.parse::<u64>().unwrap_or(u64::MAX))
                         {
                             let name = b["name"].clone();
+                            // A phone that is silent for a while is not a broken device.
+                            if let Some(phone) = b["id"].as_str().and_then(cards::phone) {
+                                self.silent.retain(|id| id != phone);
+                                if state.starts_with("false") {
+                                    self.silent.push(phone.into());
+                                }
+                                continue;
+                            }
                             let list = self.s["offline"].as_array_mut().unwrap();
                             list.retain(|x| x != &name);
                             if let Some(reason) = state.strip_prefix("false") {
@@ -839,6 +853,7 @@ impl Recorder {
         self.idle_output.take();
         self.s["click"] = false.into();
         self.cap = Some(cap);
+        self.silent.clear();
         self.parts = p["template"].clone();
         let mut banks = array(&p["banks"]).to_vec();
         banks[0]["rate"] = p["rate"].clone();

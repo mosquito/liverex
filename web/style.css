@@ -1679,6 +1679,9 @@ progress {
 #events.warn {
   color: #ffbd75;
 }
+#events.error {
+  color: #ff858a;
+}
 #events.new {
   animation: event 1s step-end infinite;
 }
@@ -1698,8 +1701,11 @@ progress {
   text-align: right;
   overflow-wrap: normal;
 }
-#eventList .warn > div {
+#eventList .warning > div {
   color: #ffbd75;
+}
+#eventList .error > div {
+  color: #ff858a;
 }
 #eventList small {
   display: block;
@@ -1711,6 +1717,9 @@ progress {
 }
 #status.warn {
   color: #ffbd75;
+}
+#status.error {
+  color: #ff858a;
 }
 #status.warn:before {
   background: currentColor;

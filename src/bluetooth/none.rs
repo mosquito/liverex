@@ -65,12 +65,16 @@ impl Link {
     }
 }
 
+pub struct Look {
+    pub phones: Option<Vec<Phone>>,
+    pub lost: Vec<(String, bool)>,
+}
 pub struct Phones;
 impl Phones {
     pub fn start() -> Self {
         Self
     }
-    pub fn news(&self) -> Option<Vec<Phone>> {
+    pub fn news(&self) -> Option<Look> {
         None
     }
 }

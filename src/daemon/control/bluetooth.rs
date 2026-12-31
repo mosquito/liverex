@@ -132,7 +132,11 @@ impl Recorder {
     }
     /// A phone comes and goes while nobody touches the page.
     pub(super) fn poll_phones(&mut self) -> bool {
-        let Some(phones) = self.phones.as_ref().and_then(bluetooth::Phones::news) else {
+        let Some(look) = self.phones.as_ref().and_then(bluetooth::Phones::news) else {
+            return false;
+        };
+        self.lost = look.lost;
+        let Some(phones) = look.phones else {
             return false;
         };
         let phones = show(&phones);

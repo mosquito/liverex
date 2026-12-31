@@ -1,13 +1,21 @@
 # Solve a problem
 
-First look at the state at the top of the screen. If it is orange, it names the
+First look at the state at the top of the screen. If it is orange or red, it names the
 problem. Tap **Events** next to it.
 
 - **Now** shows what is wrong at this moment, since when, and why.
 - **Earlier** shows what happened before: problems with their start and end,
   dropouts, failed exports, and when each project started and finished.
 
-The button blinks when there is a new event, until you open it. LiveRex keeps the
+Each event has a level:
+
+| Level | Example |
+| --- | --- |
+| Notice, grey | A project started. A phone stopped to play |
+| Warning, orange | A device is offline. Sound was lost. Low disk space |
+| Error, red | The recording stopped. An export failed |
+
+The button blinks when there is a new warning or error, until you open it. LiveRex keeps the
 last 100 events, also after a restart. `LiveRex started` without `LiveRex stopped`
 before it means that the power or the program failed.
 

@@ -23,8 +23,14 @@ pub(super) struct Log {
     ports: HashMap<String, V>,
 }
 
+/// Only the last two ask for attention.
+const NOTICE: &str = "notice";
+const WARNING: &str = "warning";
+const ERROR: &str = "error";
+
 struct Problem {
     key: String,
+    level: &'static str,
     message: String,
     reason: String,
     wait: bool,
@@ -119,8 +125,9 @@ impl Log {
                 .iter_mut()
                 .find(|e| e["key"] == p.key && e["until"].is_null());
             if let Some(entry) = open {
-                if entry["reason"] != p.reason {
+                if entry["reason"] != p.reason || entry["level"] != p.level {
                     entry["reason"] = p.reason.into();
+                    entry["level"] = p.level.into();
                     self.unsaved.extend(entry["id"].as_i64());
                     changed = true;
                 }
@@ -134,9 +141,13 @@ impl Log {
                 continue;
             }
             self.young.remove(&p.key);
+            // A phone that stops after each song must not push everything else out.
+            if p.level == NOTICE && self.list.first().is_some_and(|e| e["key"] == p.key) {
+                self.remove(0);
+            }
             self.add(json!({
                 "at": at, "until": null, "key": p.key, "message": p.message,
-                "reason": p.reason, "warn": true, "project": project
+                "reason": p.reason, "level": p.level, "project": project
             }));
             changed = true;
         }
@@ -151,7 +162,7 @@ impl Recorder {
         Ok(())
     }
     pub(super) fn log(&mut self, message: String) {
-        self.write(json!({"message": message}));
+        self.write(json!({"message": message, "level": NOTICE}));
     }
     pub(super) fn write(&mut self, mut entry: V) {
         entry["at"] = now().into();
@@ -164,8 +175,11 @@ impl Recorder {
     fn show_events(&mut self) {
         let list = &self.log.list;
         self.s["journal"] = json!(list);
-        let open = |e: &&V| e.get("until").is_some_and(V::is_null);
-        self.s["problems"] = json!(list.iter().filter(open).collect::<Vec<_>>());
+        let open = |e: &&V| e.get("until").is_some_and(V::is_null) && e["level"] != NOTICE;
+        let mut open: Vec<_> = list.iter().filter(open).collect();
+        // The page and the panel have place for one.
+        open.sort_by_key(|e| e["level"] != ERROR);
+        self.s["problems"] = json!(open);
     }
     /// Puts a dropout into the journal. A series from one input stays one line,
     /// otherwise a bad cable would push everything else out.
@@ -181,6 +195,11 @@ impl Recorder {
             .as_str()?
             .to_owned();
         let cause = gap["cause"].as_str()?;
+        // It stopped to play, or the radio lost something. That is its nature.
+        let phone = gap["source"].as_str().and_then(cards::phone).is_some();
+        if phone && matches!(cause, "offline" | "disconnect") {
+            return None;
+        }
         let at = clock_time(self.ms(frame));
         let key = json!([self.s["projectId"], source, cause]);
         // The same gap is reported again once its length is known.
@@ -203,11 +222,12 @@ impl Recorder {
         if count > 1 {
             message.push_str(&format!(", {count} in a row"));
         }
-        if same.is_none() {
+        if same.is_none() && !phone {
             self.s["dropouts"] = (num(&self.s["dropouts"]) + 1).into();
         }
         self.write(json!({
-            "message": message, "reason": explain(cause), "warn": true,
+            "message": message, "reason": if phone { "The phone sent nothing for a moment" } else { explain(cause) },
+            "level": if phone { NOTICE } else { WARNING },
             "gap": key, "frame": frame, "count": count
         }));
         Some(())
@@ -236,6 +256,7 @@ impl Recorder {
             };
             list.push(Problem {
                 key: format!("fault {fault}"),
+                level: ERROR,
                 message: message.into(),
                 reason,
                 wait: false,
@@ -263,8 +284,43 @@ impl Recorder {
             };
             list.push(Problem {
                 key: format!("offline {id}"),
+                level: WARNING,
                 message: format!("{name} is offline"),
                 reason,
+                wait: true,
+            });
+        }
+        for phone in array(&self.s["bluetooth"]["phones"]) {
+            let id = phone["id"].as_str().unwrap_or_default();
+            let lost = self
+                .lost
+                .iter()
+                .find(|(address, _)| id.strip_prefix(crate::bluetooth::PREFIX) == Some(address));
+            let key = audio::phone_key(id);
+            let recorded = self.cap.is_some()
+                && self.silent.contains(&key)
+                && array(&self.s["banks"]).iter().any(|b| {
+                    b["id"].as_str().and_then(cards::phone) == Some(&key)
+                        && array(&self.s["recording"]["inputs"]).contains(&b["name"])
+                });
+            let (level, reason) = match lost {
+                Some((_, true)) => (
+                    NOTICE,
+                    "Its sound has no way here. LiveRex asks for it again",
+                ),
+                Some((_, false)) => (
+                    WARNING,
+                    "Its sound has no way here. Disconnect the phone and connect it again",
+                ),
+                None if !recorded => continue,
+                None if phone["connected"] == true => (NOTICE, "The phone plays nothing now"),
+                None => (NOTICE, "The phone is not connected"),
+            };
+            list.push(Problem {
+                key: format!("silent {id}"),
+                level,
+                message: format!("{} is silent", phone["name"].as_str().unwrap_or(id)),
+                reason: reason.into(),
                 wait: true,
             });
         }
@@ -275,6 +331,7 @@ impl Recorder {
             if disk < if open { 5.5 } else { 5. } {
                 list.push(Problem {
                     key: key.into(),
+                    level: WARNING,
                     message: "Low disk space".into(),
                     reason: "Less than 5 GB is free".into(),
                     wait: false,
@@ -348,6 +405,7 @@ mod tests {
     fn offline(reason: &str) -> Vec<Problem> {
         vec![Problem {
             key: "offline 20:0".into(),
+            level: WARNING,
             message: "Keys is offline".into(),
             reason: reason.into(),
             wait: false,
@@ -378,6 +436,31 @@ mod tests {
         assert!(num(&log.list[1]["until"]) > 0);
         log.add(json!({}));
         assert_eq!(log.list[0]["id"], 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_silent_phone_stays_one_quiet_line() -> Result<()> {
+        let silent = |level| {
+            vec![Problem {
+                key: "silent AA".into(),
+                level,
+                message: "Anna is silent".into(),
+                reason: "The phone plays nothing now".into(),
+                wait: false,
+            }]
+        };
+        let mut log = Log::read(&rusqlite::Connection::open_in_memory()?)?;
+        for _ in 0..3 {
+            assert!(log.follow(silent(NOTICE), &V::Null));
+            assert!(log.follow(vec![], &V::Null));
+        }
+        assert_eq!(log.list.len(), 1);
+        // It got worse while it lasted.
+        assert!(log.follow(silent(NOTICE), &V::Null));
+        assert!(log.follow(silent(WARNING), &V::Null));
+        assert_eq!(log.list.len(), 1);
+        assert_eq!(log.list[0]["level"], WARNING);
         Ok(())
     }
 

@@ -386,17 +386,21 @@ impl Bus {
     /// the sound of a phone but keeps the phone, which then plays to nobody. `missing`
     /// counts how often that was seen. The first time the phone may still be busy
     /// with it.
-    async fn look(&self, missing: &mut HashMap<String, u32>) -> Result<Option<Vec<Phone>>> {
+    async fn look(&self, missing: &mut HashMap<String, u32>) -> Result<Look> {
         let objects = self.objects().await?;
         let phones = objects.devices().phones;
         let silent = match phones {
             Some(_) => objects.silent(),
             None => vec![],
         };
+        let mut lost = vec![];
         missing.retain(|address, _| silent.iter().any(|(a, _)| a == address));
         for (address, path) in silent {
             let count = missing.entry(address.clone()).or_default();
             *count += 1;
+            if *count > 1 {
+                lost.push((address.clone(), *count < 2 + ASK));
+            }
             if (2..2 + ASK).contains(count)
                 && let Err(e) = self
                     .call(path.as_str(), DEVICE, "ConnectProfile", &(PLAYS,))
@@ -405,7 +409,7 @@ impl Bus {
                 eprintln!("bluetooth {address} no sound: {e}");
             }
         }
-        Ok(phones)
+        Ok(Look { phones, lost })
     }
     /// The Bluetooth service keeps the name, and everybody on this computer sees it.
     /// Without a name the device gets its own one back.
@@ -461,8 +465,17 @@ pub fn forget(address: &str) -> Result<()> {
     run(async { Bus::open().await?.forget(address).await })
 }
 
+/// What one look at the phones found.
+#[derive(Default)]
+pub struct Look {
+    /// `None` if nothing here takes their sound.
+    pub phones: Option<Vec<Phone>>,
+    /// Addresses of connected phones without sound, and whether they are still asked for it.
+    pub lost: Vec<(String, bool)>,
+}
+
 /// Keeps an eye on the phones as long as it lives.
-pub struct Phones(Arc<Mutex<Option<Vec<Phone>>>>);
+pub struct Phones(Arc<Mutex<Option<Look>>>);
 impl Phones {
     pub fn start() -> Self {
         let list = Arc::<Mutex<_>>::default();
@@ -470,19 +483,19 @@ impl Phones {
         thread::spawn(move || {
             let mut missing = HashMap::new();
             while let Some(list) = weak.upgrade() {
-                let phones = run(async {
+                let look = run(async {
                     let look = async { Bus::open().await?.look(&mut missing).await };
                     timeout(LOOK, look).await?
                 });
-                *list.lock().unwrap() = phones.unwrap_or_default();
+                *list.lock().unwrap() = Some(look.unwrap_or_default());
                 drop(list);
                 thread::sleep(LOOK);
             }
         });
         Self(list)
     }
-    /// The phones, once after each look.
-    pub fn news(&self) -> Option<Vec<Phone>> {
+    /// Each look is given out once.
+    pub fn news(&self) -> Option<Look> {
         self.0.lock().unwrap().take()
     }
 }
@@ -1026,8 +1039,11 @@ mod tests {
         // The phone is connected and its sound is not.
         let mut missing = HashMap::new();
         let mut look = || run(async { Bus::open().await?.look(&mut missing).await });
-        for asked in [0, 1, 2, 2] {
-            assert_eq!(look()?.unwrap().len(), 1);
+        let phone = |asking| vec![("AA:11:22:33:44:55".to_owned(), asking)];
+        for (asked, lost) in [(0, vec![]), (1, phone(true)), (2, phone(true)), (2, vec![])] {
+            let look = look()?;
+            assert_eq!(look.phones.unwrap().len(), 1);
+            assert_eq!(look.lost, lost);
             assert_eq!(state.lock().unwrap().asked, asked);
         }
         // It is lost once more, and now the phone never gives it back.
@@ -1036,6 +1052,7 @@ mod tests {
             look()?;
             assert_eq!(state.lock().unwrap().asked, asked);
         }
+        assert_eq!(look()?.lost, phone(false));
         Ok(())
     }
 }

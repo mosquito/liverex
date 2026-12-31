@@ -281,6 +281,7 @@ function openSocket(firstAttempt) {
     $('status').textContent =
       warning || (state.projectId ? (state.live ? 'Capturing' : 'Demo capture') : 'Idle');
     $('status').classList.toggle('warn', !!warning);
+    $('status').classList.toggle('error', problem?.level === 'error');
     if ($('panel').open && $('health')) health();
     drawEvents();
     if ($('usbPicker').open) refreshDrive();
@@ -2359,7 +2360,7 @@ function eventRow(e) {
         ? 'since ' + at
         : at + ' – ' + (e.until ? eventTime(e.until, e.at) : 'restart');
   const project = e.project && !e.message.includes(e.project) ? 'Project ' + projectLabel(e.project) : '';
-  return `<div class="row${e.warn ? ' warn' : ''}"><div>${escapeText(e.message)}
+  return `<div class="row ${e.level}"><div>${escapeText(e.message)}
     ${[e.reason, project]
       .filter(Boolean)
       .map((line) => `<small>${escapeText(line)}</small>`)
@@ -2387,13 +2388,17 @@ function drawEvents() {
   seenEvent ??= seeEvent();
   if (list && seenEvent !== newest) seenEvent = seeEvent(newest);
   // The recorder may have begun to count anew.
-  const fresh = journal.filter((e) => e.id > (seenEvent > newest ? 0 : seenEvent));
+  const fresh = journal.filter((e) => e.level !== 'notice' && e.id > (seenEvent > newest ? 0 : seenEvent));
   button.classList.toggle('new', fresh.length > 0);
-  button.classList.toggle('warn', problems.length > 0 || fresh.some((e) => e.warn));
+  button.classList.toggle('warn', problems.length > 0 || fresh.length > 0);
+  button.classList.toggle(
+    'error',
+    [...problems, ...fresh].some((e) => e.level === 'error'),
+  );
   if (!list) return;
   const html = `<h3>Now</h3>${problems.map(eventRow).join('') || '<p>Nothing is wrong</p>'}
     <h3>Earlier</h3>${journal
-      .filter((e) => e.until !== null)
+      .filter((e) => e.until !== null || e.level === 'notice')
       .map(eventRow)
       .join('')}`;
   if (list.shown !== html) list.innerHTML = list.shown = html;

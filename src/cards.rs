@@ -134,9 +134,20 @@ fn twin(address: &str, cards: &[Card]) -> bool {
     })
 }
 
+/// The name of a phone in PipeWire without the number after it. The number is a new
+/// one each time the phone begins to play.
+pub fn phone(id: &str) -> Option<&str> {
+    let address = id.strip_prefix("pipewire:bluez_input.")?;
+    let number = address.find('.').map_or(0, |i| address.len() - i);
+    Some(&id[..id.len() - number])
+}
+
 /// The name under which the settings of the channels are kept. It is the same
 /// for both sound systems, if the card is not one of several equal ones.
 pub fn key(id: &str, cards: &[Card]) -> String {
+    if let Some(phone) = phone(id) {
+        return phone.into();
+    }
     match address(id, cards) {
         Some(address) if !id.starts_with(PIPEWIRE) || !twin(&address, cards) => address,
         _ => id.into(),
@@ -147,6 +158,11 @@ pub fn key(id: &str, cards: &[Card]) -> String {
 pub fn find(saved: &str, now: &[&str], cards: &[Card]) -> Match {
     if let Some(i) = now.iter().position(|id| *id == saved) {
         return Match::Found(i);
+    }
+    if let Some(name) = phone(saved) {
+        // The last one is the newest.
+        let same = now.iter().rposition(|id| phone(id) == Some(name));
+        return same.map_or(Match::Missing, Match::Found);
     }
     let pipewire = saved.starts_with(PIPEWIRE);
     let others: Vec<_> = (0..now.len())
@@ -208,6 +224,21 @@ mod tests {
 
     const ALSA: &str = "alsa:front:CARD=X18XR18,DEV=0";
     const NODE: &str = "pipewire:alsa_input.usb-BEHRINGER_X18_XR18_0655F86F-00.pro-input-0";
+
+    #[test]
+    fn a_phone_returns_under_another_number() {
+        let phone = "pipewire:bluez_input.AA_11";
+        let now = [
+            NODE,
+            "pipewire:bluez_input.BB_22.1",
+            "pipewire:bluez_input.AA_11.3",
+        ];
+        for saved in [phone, "pipewire:bluez_input.AA_11.2"] {
+            assert_eq!(find(saved, &now, &[]), Match::Found(2));
+            assert_eq!(find(saved, &now[..2], &[]), Match::Missing);
+            assert_eq!(key(saved, &[]), phone);
+        }
+    }
 
     fn card(index: u32, id: &str, name: &str, bus: &str, product: Option<&str>) -> Card {
         Card {
