@@ -190,7 +190,7 @@ function openSocket(firstAttempt) {
     const next = msg.result ?? msg.params;
     if (!next?.channels) return;
     const { inputs, bits, rate } = next.recording;
-    document.body.classList.toggle('legacy', next.live && !next.markers);
+    document.body.classList.toggle('legacy', !!next.live && !next.markers);
     if (!state) {
       const badge = document.querySelector('.badge');
       badge.textContent = next.live ? 'LIVE' : 'DEMO';
