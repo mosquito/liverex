@@ -28,6 +28,8 @@ A stereo keyboard or two overhead microphones use two inputs next to each other.
 Press **Link →** on the left one. **Split** separates them again. The recorder
 always keeps both inputs, so you can still change this after the recording.
 
+A phone and AirPlay begin as a stereo pair.
+
 ## Save the template
 
 Press **Save template**, enter a name and switch on **Use by default for new

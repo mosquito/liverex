@@ -142,6 +142,12 @@ pub fn phone(id: &str) -> Option<&str> {
     Some(&id[..id.len() - number])
 }
 
+/// Phones and AirPlay always give one stereo sound. Two channels of a card can be two
+/// microphones.
+pub fn stereo(id: &str) -> bool {
+    id == "pipewire:airplay" || phone(id).is_some()
+}
+
 /// The name under which the settings of the channels are kept. It is the same
 /// for both sound systems, if the card is not one of several equal ones.
 pub fn key(id: &str, cards: &[Card]) -> String {

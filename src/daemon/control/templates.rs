@@ -81,6 +81,12 @@ pub(super) fn assemble(banks: &[V], layout: &V, existing: &[V]) -> Result<V> {
                 }
                 channels.push(ch);
             }
+            // Without a saved layout. Somebody can have split the pair on purpose.
+            if local.len() != count && count == 2 && cards::stereo(string(&bank["id"])?) {
+                channels[offset]["partner"] = (offset + 1).into();
+                channels[offset + 1]["partner"] = offset.into();
+                channels[offset]["pairLabel"] = blank["label"].clone();
+            }
         }
         offset += count;
     }
@@ -366,5 +372,36 @@ fn links_follow_the_device() -> Result<()> {
     assert_eq!(joined[0]["gate"], -50);
     assert_eq!(joined[2]["partner"], 3);
     assert_eq!(joined[3]["partner"], 2);
+    Ok(())
+}
+
+#[test]
+fn stereo_inputs_begin_as_a_pair() -> Result<()> {
+    let banks = [
+        json!({"id":"alsa:hw:CARD=Two","count":2,"offset":0}),
+        json!({"id":"pipewire:airplay","count":2,"offset":2}),
+        json!({"id":"pipewire:bluez_input.28_49_E9_E2_38_09","count":2,"offset":4}),
+    ];
+    let mut channels = assemble(&banks, &json!({}), &[])?;
+    let partners = |channels: &V| -> Vec<_> {
+        array(channels)
+            .iter()
+            .map(|c| c["partner"].as_u64())
+            .collect()
+    };
+    let paired = [None, None, Some(3), Some(2), Some(5), Some(4)];
+    assert_eq!(partners(&channels), paired);
+    for channel in &mut channels.as_array_mut().unwrap()[2..4] {
+        channel["partner"] = V::Null;
+    }
+    let layout = parts(&banks, array(&channels), true)?;
+    let split = assemble(&banks, &layout, &[])?;
+    assert_eq!(partners(&split), [None, None, None, None, Some(5), Some(4)]);
+    // An input that joins a running project is paired too. The others stay as they are.
+    let joined = assemble(&banks, &json!({}), &array(&split)[..4])?;
+    assert_eq!(
+        partners(&joined),
+        [None, None, None, None, Some(5), Some(4)]
+    );
     Ok(())
 }
