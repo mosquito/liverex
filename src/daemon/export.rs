@@ -998,7 +998,7 @@ mod tests {
         let mut project = project;
         let at = now();
         project["journal"] = json!([
-            {"message":format!("Finished {id}"),"project":id,"at":at + 2000},
+            {"message":format!("Finished {id}"),"project":null,"at":at + 2000},
             {"message":"Dropout Desk","gap":["x"],"project":id,"at":at},
             {"message":"No sound","reason":"Кабель \"A\"\n>\r\n|<TRACK","project":id,"at":at + 1000,"until":at + 1500},
             {"message":"Elsewhere","project":"2020-01-01_00-00-00","at":at},
@@ -1031,7 +1031,7 @@ mod tests {
                 2 * usize::from(events)
             );
             assert!(rpp.contains("Take 1") && rpp.contains("<TEMPOENVEX"));
-            assert!(!file("events.txt").exists());
+            assert!(!file("events.txt").exists() && !file("markers.mid").exists());
             let out = export("STEMS", events, markers)?;
             let file = |name: &str| out.path().join(name);
             assert_eq!(file("events.txt").exists(), events);

@@ -89,7 +89,7 @@ pub(super) fn write(
     if w.options["metronome"] == true {
         save(w, plan, "metronome.mid", vec![])?
     }
-    if w.options["markers"] == true {
+    if w.options["format"] == "STEMS" && w.options["markers"] == true {
         let marker = |frame, label: String| {
             let mut bytes = vec![255, 6];
             variable(&mut bytes, label.len());
