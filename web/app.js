@@ -2222,7 +2222,8 @@ function health() {
 let driveId,
   folder = '',
   draftDrive,
-  draftFolder;
+  draftFolder,
+  listed = [];
 const currentDrive = (id = driveId) => state.drives.find((d) => d.id === id) ?? state.drives[0];
 $('usb').onclick = browse;
 $('refreshDrives').onclick = () => {
@@ -2243,6 +2244,7 @@ function browse() {
 }
 function openFolder(path) {
   draftFolder = path;
+  listed = [];
   if (state.live) rpc('usb.list', { drive: draftDrive, folder: path });
   $('newFolder').value = '';
   $('entries').scrollTop = 0;
@@ -2290,9 +2292,14 @@ function refreshDrive() {
   $('usbPath').textContent = mounted ? '/' + draftFolder : drive.status;
   $('usbPath').scrollTop = $('usbPath').scrollHeight;
   $('entries').replaceChildren();
-  if (!mounted) return;
+  if (!mounted) {
+    listed = [];
+    return;
+  }
   const prefix = draftFolder ? draftFolder + '/' : '';
-  for (const entry of drive.entries) {
+  // Another client may look into another folder; then the entries are of that one.
+  if (!state.live || drive.folder === draftFolder) listed = drive.entries;
+  for (const entry of listed) {
     const name = entry.path.slice(prefix.length);
     if (entry.size !== undefined || !entry.path.startsWith(prefix) || name.includes('/')) continue;
     const row = document.createElement('button');
