@@ -1620,12 +1620,53 @@ const audioEnds = (devices) =>
     }),
   );
 const channelsLabel = (name, channel, pair) => `${name} · ${channel}${pair ? '–' + (channel + 1) : ''}`;
+function showLevel(slider, level) {
+  slider.value = level;
+  slider.setAttribute('aria-valuetext', level + ' dB');
+  slider.nextElementSibling.value = level + ' dB';
+}
+/** The volume follows the slider while it moves, but not with every pixel. */
+function routeLevel(id, name, level) {
+  const label = document.createElement('label');
+  label.innerHTML = `Volume <input type="range" id="routeLevel-${id}" min="-60" max="0"><output></output>`;
+  const slider = label.querySelector('input');
+  slider.setAttribute('aria-label', 'Volume of ' + name);
+  showLevel(slider, level);
+  let pending, settled;
+  const send = () => {
+    clearTimeout(pending);
+    pending = null;
+    rpc('audio.route.set', { id, level: +slider.value });
+  };
+  slider.oninput = () => {
+    clearTimeout(settled);
+    slider.dataset.moving = true;
+    showLevel(slider, +slider.value);
+    pending ??= setTimeout(send, 100);
+  };
+  slider.onchange = () => {
+    send();
+    // The answers to the last steps are still on their way.
+    settled = setTimeout(() => delete slider.dataset.moving, 500);
+  };
+  return label;
+}
 function drawRoutes() {
   const box = $('routes');
   const { routes = [], midiOutputs = [], midiPorts: inputs = [], audioInputs, audioOutputs = [] } = state;
   const { audioRoutes = [], sound } = state;
-  const key = JSON.stringify([routes, midiOutputs, inputs, audioRoutes, audioInputs, audioOutputs, sound]);
-  if (!box || key === shownRoutes) return;
+  const phones = state.bluetooth?.phones ?? [];
+  const fixed = audioRoutes.map((r) => ({ ...r, level: 0 }));
+  const key = JSON.stringify([routes, midiOutputs, inputs, fixed, audioInputs, audioOutputs, sound, phones]);
+  if (!box) return;
+  // Somebody else can move a volume too. The one under the finger stays.
+  if (key === shownRoutes) {
+    for (const { id, level } of audioRoutes) {
+      const slider = $('routeLevel-' + id);
+      if (slider && !slider.dataset.moving) showLevel(slider, level);
+    }
+    return;
+  }
   const fields = ['routeType', 'routeFrom', 'routeFromChannel', 'routeTo', 'routeChannel'];
   const chosen = fields.map((id) => $(id)?.value);
   shownRoutes = key;
@@ -1645,7 +1686,12 @@ function drawRoutes() {
   const number = (select) => (select.value ? +select.value : null);
   const addRow = (name, now, id, remove) => {
     const row = document.createElement('div');
-    const note = { Offline: 'Not connected', Loop: 'Stopped: the notes came back in a loop' }[now] ?? '';
+    const notes = {
+      Offline: 'Not connected',
+      Silent: 'Waiting for music',
+      Loop: 'Stopped: the notes came back in a loop',
+    };
+    const note = notes[now] ?? '';
     row.innerHTML = `<span>${escapeText(name)}<small>${note}</small></span><button>Hold to remove</button>`;
     const button = row.querySelector('button');
     button.setAttribute('aria-label', 'Hold to remove ' + name);
@@ -1663,9 +1709,13 @@ function drawRoutes() {
     select.setAttribute('aria-label', 'Channel of ' + name);
     select.onchange = () => rpc('route.set', { ...route, channel: number(select) });
   }
-  for (const { id, from, to, fromChannel, toChannel, pair, fromName, toName, state: now } of audioRoutes) {
+  for (const { id, from, to, fromChannel, toChannel, pair, level, fromName, toName, state: now } of audioRoutes) {
     const name = channelsLabel(fromName, fromChannel, pair) + ' → ' + channelsLabel(toName, toChannel, pair);
-    addRow(name, now, id, () => rpc('audio.route.delete', { id }));
+    // The sound of a phone is there only while it plays.
+    const phone = phones.find((p) => from.endsWith('.' + p.id.replace('bluetooth:', '').replaceAll(':', '_')));
+    const waits = now === 'Offline' && phone?.connected && audioOutputs.some((d) => d.key === to);
+    const button = addRow(name, waits ? 'Silent' : now, id, () => rpc('audio.route.delete', { id }));
+    button.after(routeLevel(id, name, level));
   }
   channels($('routeFromChannel'), null, 'All');
   channels($('routeChannel'));

@@ -23,6 +23,23 @@ fn devices(list: &[V]) -> V {
         .collect()
 }
 
+/// The source of a phone in PipeWire, without the number that changes.
+fn phone_key(id: &str) -> String {
+    let address = id.trim_start_matches(crate::bluetooth::PREFIX);
+    format!("{PREFIX}bluez_input.{}", address.replace(':', "_"))
+}
+
+/// PipeWire has the source of a phone only while the phone plays. The page shows
+/// every known phone all the time, so its route can be made before.
+fn with_phones(mut inputs: Vec<V>, phones: &V) -> Vec<V> {
+    for phone in array(phones) {
+        let key = phone_key(phone["id"].as_str().unwrap_or_default());
+        inputs.retain(|d| !d["id"].as_str().is_some_and(|id| id.starts_with(&key)));
+        inputs.push(json!({"id": key, "name": phone["name"], "count": 2}));
+    }
+    inputs
+}
+
 fn valid(r: &V) -> bool {
     let channel = |key: &str| r[key].as_u64().is_some_and(|n| (1..=1024).contains(&n));
     let level = r["level"].as_f64();
@@ -118,7 +135,12 @@ impl Recorder {
     /// The running project may know a device by an older name, so this has a list of
     /// its own.
     pub(super) fn list_audio_inputs(&mut self) {
-        self.s["audioInputs"] = devices(&self.inputs);
+        // Without PipeWire there are no routes.
+        let phones = match self.patchbay {
+            Some(_) => &self.s["bluetooth"]["phones"],
+            None => &V::Null,
+        };
+        self.s["audioInputs"] = devices(&with_phones(self.inputs.clone(), phones));
     }
     pub(super) fn list_audio_outputs(&mut self) {
         self.s["audioOutputs"] = devices(&self.outputs);
@@ -140,8 +162,7 @@ impl Recorder {
     }
     /// A forgotten phone will not come back. PipeWire names it after its address.
     pub(super) fn drop_phone_routes(&mut self, id: &str) -> Result<()> {
-        let address = id.trim_start_matches(crate::bluetooth::PREFIX);
-        let node = format!("pipewire:bluez_input.{}", address.replace(':', "_"));
+        let node = phone_key(id);
         let mut list = array(&self.s["audioRoutes"]).to_vec();
         let count = list.len();
         list.retain(|r| !r["from"].as_str().is_some_and(|key| key.starts_with(&node)));
@@ -190,6 +211,22 @@ impl Recorder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_known_phone_is_always_an_input() {
+        let key = "pipewire:bluez_input.AA_11_22_33_44_55";
+        let playing = json!({"id": format!("{key}.2"), "name": "iPhone", "count": 2});
+        let mixer = json!({"id": "pipewire:mixer", "name": "Mixer", "count": 18});
+        let phone = |connected| json!([{"id": "bluetooth:AA:11:22:33:44:55", "name": "Phone", "connected": connected}]);
+        // The same entry in silence and with music.
+        for inputs in [vec![mixer.clone()], vec![playing, mixer.clone()]] {
+            let list = with_phones(inputs, &phone(true));
+            assert_eq!(list.len(), 2);
+            assert_eq!(list[1], json!({"id": key, "name": "Phone", "count": 2}));
+        }
+        assert_eq!(with_phones(vec![mixer.clone()], &phone(false)).len(), 2);
+        assert_eq!(with_phones(vec![mixer], &V::Null).len(), 1);
+    }
 
     #[test]
     fn change_routes() -> Result<()> {

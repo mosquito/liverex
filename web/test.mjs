@@ -276,8 +276,12 @@ test('the demo finds, connects and forgets a Bluetooth device', { timeout: 15000
   assert.deepEqual(state.bluetooth.phones, []);
   send('bluetooth.phone', {});
   await until((s) => !s.bluetooth.busy && s.bluetooth.phones.length);
+  const music = state.audioInputs.find((d) => d.label === 'Phone').key;
+  send('audio.route.set', { from: music, to: 'headphones' });
+  await until((s) => s.audioRoutes.some((r) => r.from === music && r.state === 'Offline'));
   send('bluetooth.forget', { id: state.bluetooth.phones[0].id });
   await until((s) => !s.bluetooth.busy && !s.bluetooth.phones.length);
+  assert.ok(!state.audioInputs.some((d) => d.key === music) && !state.audioRoutes.length);
   assert.ok(port(state));
   send('bluetooth.forget', { id });
   await until((s) => !port(s) && !s.bluetooth.devices.length && !s.routes.length);
@@ -286,6 +290,8 @@ test('the demo finds, connects and forgets a Bluetooth device', { timeout: 15000
   send('audio.route.set', { ...sound, fromChannel: 17, toChannel: 1, pair: true });
   await until((s) => s.audioRoutes.length);
   assert.equal(state.audioRoutes[0].fromChannel, 17);
+  send('audio.route.set', { id: state.audioRoutes[0].id, level: -12 });
+  await until((s) => s.audioRoutes[0].level === -12);
   send('audio.route.delete', { id: state.audioRoutes[0].id });
   await until((s) => !s.audioRoutes.length);
 });

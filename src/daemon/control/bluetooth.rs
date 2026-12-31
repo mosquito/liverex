@@ -137,6 +137,7 @@ impl Recorder {
         }
         self.s["bluetooth"] = next;
         self.refresh_midi();
+        self.list_audio_inputs();
         true
     }
 }

@@ -35,6 +35,7 @@ const names = [
   'Hall L',
   'Hall R',
 ];
+const PHONE = 'pipewire:bluez_input.AA_11_22_33_44_55';
 const state = {
   exportOptions: {},
   offline: [],
@@ -611,15 +612,31 @@ function command(method, p) {
       break;
     }
     case 'audio.route.set': {
+      if (p.id !== undefined) {
+        const route = state.audioRoutes.find((r) => r.id === p.id);
+        if (!route || !(p.level >= -60 && p.level <= 0)) throw invalid;
+        route.level = p.level;
+        break;
+      }
       const { from, to, fromChannel = 1, toChannel = 1, pair = true, level = 0 } = p;
       const input = state.audioInputs.find((d) => d.key === from);
       const output = state.audioOutputs.find((d) => d.key === to);
       const fits = (d, first) => Number.isInteger(first) && first >= 1 && first + (pair ? 1 : 0) <= d.count;
-      if (p.id !== undefined || !input || !output || !fits(input, fromChannel) || !fits(output, toChannel))
+      if (!input || !output || !fits(input, fromChannel) || !fits(output, toChannel))
         throw invalid;
       const id = Math.max(0, ...state.audioRoutes.map((r) => r.id)) + 1;
       const names = { fromName: input.label, toName: output.label };
-      state.audioRoutes.push({ id, from, to, fromChannel, toChannel, pair, level, ...names, state: 'Active' });
+      state.audioRoutes.push({
+        id,
+        from,
+        to,
+        fromChannel,
+        toChannel,
+        pair,
+        level,
+        ...names,
+        state: from === PHONE ? 'Offline' : 'Active',
+      });
       break;
     }
     case 'audio.route.delete': {
@@ -642,8 +659,10 @@ function command(method, p) {
       if (bluetooth.busy) throw invalid;
       bluetooth.busy = 'phone';
       setTimeout(() => {
-        if (bluetooth.busy === 'phone' && !bluetooth.phones.length)
+        if (bluetooth.busy === 'phone' && !bluetooth.phones.length) {
           bluetooth.phones = [{ id: 'bluetooth:AA:11:22:33:44:55', name: 'Phone', connected: true }];
+          state.audioInputs.push({ key: PHONE, label: 'Phone', count: 2 });
+        }
         done();
       }, 1500);
       break;
@@ -664,8 +683,11 @@ function command(method, p) {
         } else if (method === 'bluetooth.connect') {
           device.known = true;
           midiPorts.push({ id: device.id, name: device.name, type: 'Bluetooth' });
-        } else if (phone) bluetooth.phones = [];
-        else {
+        } else if (phone) {
+          bluetooth.phones = [];
+          state.audioInputs = state.audioInputs.filter((d) => d.key !== PHONE);
+          state.audioRoutes = state.audioRoutes.filter((r) => r.from !== PHONE);
+        } else {
           bluetooth.devices = [];
           midiPorts.splice(
             midiPorts.findIndex((port) => port.id === device.id),

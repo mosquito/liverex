@@ -1038,6 +1038,13 @@ dialog::backdrop {
   align-items: center;
   gap: 8px;
 }
+#routes > div > div > label {
+  flex: 1 0 100%;
+  grid-template-columns: 70px minmax(0, 1fr) 56px;
+}
+#routes output {
+  text-align: right;
+}
 #routes select {
   min-width: 0;
   min-height: 44px;

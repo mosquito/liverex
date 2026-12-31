@@ -18,6 +18,9 @@ A route works at once and all the time, with or without a recording. LiveRex rem
 it and continues it when a device comes back. A recording stays as it is, because it
 comes from the inputs and not from the routes.
 
+**Volume** makes one route quieter, so you can balance several sources that play on the
+same outputs. At 0 dB the sound stays as it is.
+
 > [!WARNING]
 > A route from the mixer back to the same mixer can make a loud howl. Turn the
 > faders down before you try it.
@@ -47,6 +50,9 @@ and LiveRex lets the phone in.
 2. Open the Bluetooth settings of the phone and choose the recorder. It can be seen for
    two minutes.
 3. Make a route from the phone to your mixer.
+
+A phone stays in the list while it is away. Its route says **Waiting for music** when the
+phone is connected and does not play.
 
 A known phone connects without the button. **Hold to forget** removes it. At all other
 times the recorder accepts no new phone.

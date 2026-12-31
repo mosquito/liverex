@@ -154,7 +154,13 @@ impl Graph {
         self.links.remove(&id);
     }
     fn node(&self, name: &str) -> Option<u32> {
-        let mut same = self.nodes.iter().filter(|(_, n)| *n == name);
+        // PipeWire puts a new number after the name of a phone.
+        let same_phone = |n: &str| {
+            name.starts_with("bluez_input.")
+                && n.strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        };
+        let mut same = (self.nodes.iter()).filter(|(_, n)| *n == name || same_phone(n));
         // A returning device can be there twice for a moment. The newer one stays.
         same.by_ref().map(|(id, _)| *id).max()
     }
@@ -530,6 +536,18 @@ mod tests {
         assert_eq!(graph.wires(&far, 30), None);
         graph.remove(20);
         assert_eq!(graph.wires(&route(), 30), None);
+    }
+
+    #[test]
+    fn a_phone_is_found_without_its_number() {
+        let nodes = [(10, "bluez_input.AA_11.2"), (20, "mixer.in")];
+        let graph = Graph {
+            nodes: nodes.map(|(id, name)| (id, name.into())).into(),
+            ..Graph::default()
+        };
+        assert_eq!(graph.node("bluez_input.AA_11"), Some(10));
+        assert_eq!(graph.node("bluez_input.AA_1"), None);
+        assert_eq!(graph.node("mixer"), None);
     }
 
     #[test]
