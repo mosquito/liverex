@@ -228,13 +228,18 @@ impl Inputs {
                     thread::park();
                     continue;
                 }
+                let mut failed = std::collections::BTreeMap::new();
                 for id in &ids {
                     // The daemon connects these and sends their messages here.
                     if id.starts_with(bluetooth::PREFIX) {
                         continue;
                     }
-                    let Ok(input) = MidiInput::new("LiveRex") else {
-                        continue;
+                    let input = match MidiInput::new("LiveRex") {
+                        Ok(input) => input,
+                        Err(e) => {
+                            failed.insert(id, e.to_string());
+                            continue;
+                        }
                     };
                     if let Some(port) = input.find_port_by_id(id) {
                         if active.contains_key(id) {
@@ -242,7 +247,7 @@ impl Inputs {
                         }
                         let mut port_in =
                             Port::new(id.clone(), clock.clone(), tx.clone(), lost.clone());
-                        if let Ok(conn) = input.connect(
+                        match input.connect(
                             &port,
                             "LiveRex",
                             move |_, data, _| {
@@ -251,15 +256,24 @@ impl Inputs {
                             },
                             (),
                         ) {
-                            active.insert(id.clone(), conn);
+                            Ok(conn) => {
+                                active.insert(id.clone(), conn);
+                            }
+                            Err(e) => {
+                                failed.insert(id, e.to_string());
+                            }
                         }
                     } else {
+                        failed.insert(id, format!("The system has no MIDI port {id} now"));
                         active.remove(id);
                     }
                 }
                 output::state(
                     "PORTS",
-                    serde_json::json!(active.keys().collect::<Vec<_>>()).to_string(),
+                    serde_json::json!({
+                        "active": active.keys().collect::<Vec<_>>(), "failed": failed
+                    })
+                    .to_string(),
                 );
                 thread::park_timeout(Duration::from_secs(1));
             }

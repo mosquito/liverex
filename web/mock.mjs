@@ -39,6 +39,7 @@ const state = {
   exportOptions: {},
   offline: [],
   events: [],
+  journal: [],
   overruns: 0,
   fault: '',
   recording: {
@@ -182,6 +183,14 @@ function snapshot() {
   return {
     ...state,
     serverTime: Date.now(),
+    problems: state.offline.map((name) => ({
+      id: 0,
+      at: state.journal.find((e) => e.message === name + ' disconnected')?.at ?? Date.now(),
+      until: null,
+      warn: true,
+      message: name + ' is offline',
+      reason: 'Disconnected in the demo',
+    })),
     clock: { ntp, zone, now: recorderNow().getTime() },
     ms: projectId ? measuredAt : 0,
     projectId,
@@ -279,6 +288,8 @@ function completeJob() {
 function log(message) {
   state.events.unshift(stamp(recorderNow()).slice(11).replaceAll('-', ':') + ' · ' + message);
   state.events.length = Math.min(60, state.events.length);
+  const id = (state.journal[0]?.id ?? 0) + 1;
+  state.journal = [{ id, at: recorderNow().getTime(), message, project: projectId }, ...state.journal].slice(0, 100);
 }
 function checkpoint(reason = 'Interrupted') {
   account();

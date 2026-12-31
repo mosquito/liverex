@@ -1,7 +1,17 @@
 # Solve a problem
 
-First look at the state at the top of the screen. If it is orange, tap it. It
-opens a short report: which devices are active and what happened.
+First look at the state at the top of the screen. If it is orange, it names the
+problem. Tap **Events** next to it.
+
+- **Now** shows what is wrong at this moment, since when, and why.
+- **Earlier** shows what happened before: problems with their start and end,
+  dropouts, failed exports, and when each project started and finished.
+
+The button blinks when there is a new event, until you open it. LiveRex keeps the
+last 100 events, also after a restart. `LiveRex started` without `LiveRex stopped`
+before it means that the power or the program failed.
+
+Tap the state itself to see which devices are active.
 
 ![The system status](images/status.png)
 
@@ -33,15 +43,24 @@ Now you can export it like any other project.
 | Low disk space | Copy projects to another disk and [free some space](projects.md#free-some-space) |
 | Recorder killed, or Recorder exited | The system ended the program, or it failed. Give the report to the technical person |
 
+## A device is offline
+
+LiveRex watches the selected devices during a recording. When one of them is lost,
+the recording goes on without it. When the device is back, LiveRex connects it again.
+
+A MIDI device can come back under another number. Then it stays offline, and
+**Events** gives the new number. Select that one in **Settings** and switch the old
+one off.
+
 ## Dropouts
 
 A dropout is a place where sound was lost. LiveRex fills it with silence, so that
 everything after it stays in time.
 
-During the recording, tap the state at the top. The report lists each dropout as
-it happens.
+During the recording, tap **Events** at the top. It lists each dropout as it
+happens.
 
-![Dropouts in the system status](images/status-dropout.png)
+![A dropout in the events](images/status-dropout.png)
 
 Later you find them in the project.
 

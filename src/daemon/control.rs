@@ -11,6 +11,7 @@ use std::{
     time::Instant,
 };
 mod bluetooth;
+mod events;
 mod routing;
 mod settings;
 mod templates;
@@ -131,6 +132,7 @@ pub struct Recorder {
     job: Option<export::Job>,
     router: crate::routes::Router,
     bluetooth: Option<mpsc::Receiver<bluetooth::Report>>,
+    log: events::Log,
 }
 /// How the recorder process ended.
 fn ending(status: std::process::ExitStatus) -> String {
@@ -267,7 +269,7 @@ impl Recorder {
         let exports = PathBuf::from(env::var("EXPORTS").unwrap_or("exports".into()));
         let s = json!({
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
-            "midiPorts": [], "midiOutputs": [], "routes": [], "bluetooth": null, "journal": [],
+            "midiPorts": [], "midiOutputs": [], "routes": [], "bluetooth": null, "journal": [], "problems": [],
             "sound": {"system": crate::backend::name(), "fallback": crate::backend::fallback()},
             "stopLocked": false, "fault": "", "projectId": null, "offline": [],
             "periods": [], "takes": [], "markers": [], "resumes": [], "exports": [], "used": 0, "ms": 0, "dropouts": 0,
@@ -293,7 +295,9 @@ impl Recorder {
             job: None,
             router: crate::routes::Router::start(),
             bluetooth: None,
+            log: Default::default(),
         };
+        r.load_events()?;
         r.load_templates()?;
         r.parts = r.default_layout()?;
         r.refresh()?;
@@ -357,15 +361,8 @@ impl Recorder {
         Ok(())
     }
     fn refresh_midi(&mut self) {
-        let mut midi = list("midi").unwrap_or_default();
-        for port in array(&self.s["midiPorts"]) {
-            if array(&self.s["recording"]["midi"]).contains(&port["id"])
-                && !midi.iter().any(|d| d["id"] == port["id"])
-            {
-                midi.push(port.clone())
-            }
-        }
-        self.s["midiPorts"] = json!(midi);
+        self.s["midiPorts"] = json!(list("midi").unwrap_or_default());
+        self.keep_ports();
         self.s["midiOutputs"] = json!(list("midi-outputs").unwrap_or_default());
     }
     fn refresh(&mut self) -> Result<()> {
@@ -466,53 +463,6 @@ impl Recorder {
         list.sort_by(|a, b| b["id"].as_str().cmp(&a["id"].as_str()));
         Ok(())
     }
-    fn log(&mut self, message: String) {
-        let log = self.s["journal"].as_array_mut().unwrap();
-        log.insert(0, json!({"at":now(),"message":message}));
-        log.truncate(50);
-    }
-    /// Puts a dropout into the journal. A series from one input stays one line,
-    /// otherwise a bad cable would push everything else out.
-    fn log_gap(&mut self, data: &str) -> Option<()> {
-        let (frame, data) = data.split_once(' ')?;
-        let frame: u64 = frame.parse().ok()?;
-        let gap: V = serde_json::from_str(data).ok()?;
-        let source = array(&self.s["banks"])
-            .iter()
-            .find(|b| b["id"] == gap["source"])
-            .map(|b| &b["name"])
-            .unwrap_or(&gap["source"])
-            .as_str()?
-            .to_owned();
-        let cause = gap["cause"].as_str()?;
-        let at = clock_time(self.ms(frame));
-        let key = json!([source, cause]);
-        let last = self.s["journal"][0].clone();
-        let repeated = last["gap"] == key;
-        // The same gap is reported again once its length is known.
-        let known = repeated && last["frame"] == frame;
-        let count = if repeated { num(&last["count"]) } else { 0 } + u64::from(!known);
-        let mut message = match gap["frames"].as_u64() {
-            Some(n) if n < 1000 => format!("Dropout {source} {cause} {n} frames at {at}"),
-            Some(n) => format!("Dropout {source} {cause} {} ms at {at}", self.ms(n)),
-            None => format!("Dropout {source} {cause} since {at}"),
-        };
-        if count > 1 {
-            message.push_str(&format!(", {count} in a row"));
-        }
-        if repeated {
-            self.s["journal"].as_array_mut()?.remove(0);
-        }
-        if !known {
-            self.s["dropouts"] = (num(&self.s["dropouts"]) + 1).into();
-        }
-        self.log(message);
-        let entry = &mut self.s["journal"][0];
-        entry["gap"] = key;
-        entry["frame"] = frame.into();
-        entry["count"] = count.into();
-        Some(())
-    }
     fn storage(&mut self) -> Result<()> {
         let mut storage = json!({"disk":fs2::available_space(&self.root)? as f64/1e9,"total":fs2::total_space(&self.root)? as f64/1e9});
         if let Some(cap) = &self.cap {
@@ -606,6 +556,12 @@ impl Recorder {
             }
             if job.finished() {
                 self.job.take().unwrap().finish(&mut self.s["job"]);
+                let job = &self.s["job"];
+                if job["status"] == "Failed" {
+                    let entry = json!({"message": "Export failed", "reason": job["error"],
+                        "warn": true, "project": job["id"]});
+                    self.write(entry);
+                }
                 self.list_exports();
                 changed = true
             }
@@ -621,7 +577,12 @@ impl Recorder {
                     if let Some(gap) = line.strip_prefix("GAP ") {
                         changed |= self.log_gap(gap).is_some();
                     } else if let Some(data) = line.strip_prefix("PORTS ") {
-                        if let Ok(ports) = serde_json::from_str::<Vec<V>>(data) {
+                        if let Ok(state) = serde_json::from_str::<V>(data) {
+                            let ports = array(&state["active"]);
+                            for (id, reason) in state["failed"].as_object().into_iter().flatten() {
+                                let reason = reason.as_str().unwrap_or_default();
+                                self.log.reasons.insert(id.clone(), reason.into());
+                            }
                             // The router knows about these.
                             let wireless = |v: &V| {
                                 v.as_str()
@@ -652,7 +613,14 @@ impl Recorder {
                             let name = b["name"].clone();
                             let list = self.s["offline"].as_array_mut().unwrap();
                             list.retain(|x| x != &name);
-                            if state == "false" {
+                            if let Some(reason) = state.strip_prefix("false") {
+                                if let Some(name) = name.as_str() {
+                                    let reason = match reason.trim_start() {
+                                        "" => "Not connected",
+                                        reason => reason,
+                                    };
+                                    self.log.reasons.insert(name.into(), reason.into());
+                                }
                                 list.push(name)
                             }
                         }
@@ -679,11 +647,16 @@ impl Recorder {
                 }
             }
         }
+        changed |= self.watch();
+        self.save_events(false);
         if changed {
             notify(&self.bus, "state.changed", &self.s)
         }
     }
     pub fn shutdown(&mut self) {
+        // Without this line before the next start, the program or the power failed.
+        self.log("LiveRex stopped".into());
+        self.save_events(true);
         self.cap.take();
         if let Some(job) = self.job.take() {
             job.cancel();
@@ -740,7 +713,6 @@ impl Recorder {
                 .map_or_else(|| ending(status), str::to_owned);
             self.s["fault"] =
                 format!("Capture stopped: {reason}. Recording does not continue by itself.").into();
-            self.log(format!("Capture stopped {id}: {reason}"));
             bail!("Capture stopped")
         }
         self.log(format!("Finished {id}"));
@@ -824,6 +796,7 @@ impl Recorder {
             .retain(|v| v["id"] != id);
         self.s["projectId"] = id.clone().into();
         self.s["recording"]["midi"] = midi;
+        self.keep_ports();
         self.update_router();
         self.s["recording"]["bits"] = p["currentBits"].clone();
         self.s["fault"] = "".into();
@@ -1209,6 +1182,7 @@ impl Recorder {
             });
         }
         self.update_time();
+        self.watch();
         if method != "state.get" {
             notify(&self.bus, "state.changed", &self.s)
         }
