@@ -120,6 +120,8 @@ pub struct Recorder {
     templates: rusqlite::Connection,
     parts: V,
     exports: PathBuf,
+    trash: trash::Trash,
+    sending: download::Sending,
     s: V,
     inputs: Vec<V>,
     outputs: Vec<V>,
@@ -271,6 +273,7 @@ impl Recorder {
         fs::create_dir_all(&root)?;
         let root = root.canonicalize()?;
         let exports = PathBuf::from(env::var("EXPORTS").unwrap_or("exports".into()));
+        let trash = trash::Trash::new(&root);
         let s = json!({
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
             "midiPorts": [], "midiOutputs": [], "routes": [], "audioInputs": [], "audioOutputs": [], "audioRoutes": [], "bluetooth": null, "journal": [], "problems": [],
@@ -286,6 +289,8 @@ impl Recorder {
             templates: rusqlite::Connection::open(root.join(".layouts.sqlite3"))?,
             root,
             exports,
+            trash,
+            sending: Default::default(),
             s,
             inputs: vec![],
             outputs: vec![],
@@ -471,6 +476,22 @@ impl Recorder {
         list.sort_by(|a, b| b["id"].as_str().cmp(&a["id"].as_str()));
         Ok(())
     }
+    /// The project goes to the trash with everything in its folder.
+    fn delete(&mut self, id: &str) -> Result<()> {
+        ensure!(self.s["projectId"] != id, "Project is open");
+        ensure!(!self.sending.has(id), "Wait for the download");
+        self.trash.take("recordings", &self.root, id)?;
+        // The copy for the network would keep the space of the files.
+        if let Err(e) = archive::revoke(&self.root, id) {
+            eprintln!("Cannot take {id} from the share: {e}")
+        }
+        self.s["archive"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|v| v["id"] != id);
+        self.log(format!("{id} moved to the trash"));
+        Ok(())
+    }
     fn storage(&mut self) -> Result<()> {
         let mut storage = json!({"disk":fs2::available_space(&self.root)? as f64/1e9,"total":fs2::total_space(&self.root)? as f64/1e9});
         if let Some(cap) = &self.cap {
@@ -527,6 +548,9 @@ impl Recorder {
     }
     pub fn recordings(&self) -> &Path {
         &self.root
+    }
+    pub fn sending(&self) -> download::Sending {
+        self.sending.clone()
     }
     pub fn exports(&self) -> &Path {
         &self.exports
@@ -958,7 +982,7 @@ impl Recorder {
                 return platform::usb(&mut self.s, method, p, &self.root, &self.exports);
             }
             "export.delete" => {
-                let deleted = download::delete(&self.exports, string(&p["name"])?);
+                let deleted = download::delete(&self.trash, &self.exports, string(&p["name"])?);
                 self.list_exports();
                 return deleted;
             }
@@ -1047,7 +1071,8 @@ impl Recorder {
                 return Ok(());
             }
             "project.start" => return self.start(None),
-            "project.resume" | "project.recover" | "layout.set" | "export.start" => {
+            "project.resume" | "project.recover" | "project.delete" | "layout.set"
+            | "export.start" => {
                 let id = string(&p["id"])?;
                 let mut project = array(&self.s["archive"])
                     .iter()
@@ -1073,6 +1098,9 @@ impl Recorder {
                 ensure!(project["incomplete"] == false, "Project is open");
                 if method == "project.resume" {
                     return self.start(Some(&project));
+                }
+                if method == "project.delete" {
+                    return self.delete(id);
                 }
                 if method == "layout.set" {
                     let ch = settings::channels(&project, method, p)?;

@@ -3,6 +3,7 @@ mod control;
 mod download;
 mod export;
 mod platform;
+mod trash;
 mod zip;
 use anyhow::{Context, Result, bail, ensure};
 use axum::{
@@ -43,6 +44,7 @@ struct Server {
     events: Events,
     exports: PathBuf,
     recordings: PathBuf,
+    sending: download::Sending,
     control: Mutex<control::Recorder>,
 }
 fn now() -> i64 {
@@ -299,6 +301,7 @@ pub async fn run() -> Result<()> {
         events,
         exports: control.exports().to_owned(),
         recordings: control.recordings().to_owned(),
+        sending: control.sending(),
         control: Mutex::new(control),
     });
     let app = Router::new()

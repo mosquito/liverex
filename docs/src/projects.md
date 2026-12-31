@@ -42,5 +42,5 @@ LiveRex never deletes a recording by itself. To make space:
 
 1. [Copy the project](export.md) to another disk.
 2. Open the copy and listen to it.
-3. Finish any active project. Then delete the old project folder on the
-   recorder. See [Files on the disk](files.md).
+3. Open the old project on the page and hold **Hold to delete**. It moves to
+   [the trash](files.md#the-trash).

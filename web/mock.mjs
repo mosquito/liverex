@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { loadProjects, saveProject } from './store.mjs';
+import { loadProjects, saveProject, trashProject } from './store.mjs';
 import { usbError, usbFiles, exportPlan, gigabytesPerHour } from './projects.mjs';
 import { metroSettings, outputs, clickControls, devices, midiPorts } from './recording.mjs';
 import { defaults, restoreGates, updateChannels } from './channels.mjs';
@@ -416,6 +416,14 @@ function command(method, p) {
       finishProject();
       break;
     }
+    case 'project.delete': {
+      const index = archive.findIndex((a) => a.id === p.id);
+      if (index < 0 || archive[index].incomplete || (job?.status === 'Running' && job.id === p.id)) throw invalid;
+      trashProject(p.id, stamp(recorderNow()));
+      archive.splice(index, 1);
+      log(p.id + ' moved to the trash');
+      break;
+    }
     case 'project.resume': {
       const project = archive.find((item) => item.id === p.id);
       if (
@@ -551,7 +559,6 @@ function command(method, p) {
       account();
       const [gone] = exportList.splice(index, 1);
       archives.delete(gone.name);
-      storage.disk += gone.size;
       break;
     }
     case 'export.cancel':

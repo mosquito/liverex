@@ -2132,4 +2132,7 @@ body:not(.editing) #templateBar,
   #exportList button {
     flex: 1;
   }
+  #deleteProject {
+    flex-basis: 100%;
+  }
 }

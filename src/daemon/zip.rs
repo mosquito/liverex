@@ -189,9 +189,10 @@ pub fn pack(entries: Vec<Entry>) -> Result<(u64, Parts)> {
     Ok((length, rx))
 }
 
-pub fn response(name: &str, (length, rx): (u64, Parts)) -> Response {
-    let parts = futures_util::stream::unfold(rx, |mut rx| async {
-        rx.recv().await.map(|part| (part, rx))
+/// `ticket` is dropped when the download ends, also when the client goes away.
+pub fn response<T: Send + 'static>(name: &str, (length, rx): (u64, Parts), ticket: T) -> Response {
+    let parts = futures_util::stream::unfold((rx, ticket), |(mut rx, ticket)| async {
+        rx.recv().await.map(|part| (part, (rx, ticket)))
     });
     let headers = [
         (header::CONTENT_TYPE, "application/zip".to_owned()),

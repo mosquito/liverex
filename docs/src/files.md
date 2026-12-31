@@ -37,9 +37,25 @@ Work on a copy.
 
 ## Copy or delete a project
 
-Finish the active project first. Then copy or delete the whole folder with the
-normal tools of the system. Restart LiveRex after you delete a project.
+Finish the active project first. Then copy the whole folder with the normal tools
+of the system.
 
-If LiveRex [shares projects on the network](box.md#share-finished-projects-on-the-network),
-also delete the folder with the same name in `recordings/.smb/recordings`. The
-space becomes free only when both are gone.
+To delete a project, open it on the page and hold **Hold to delete**. Its folder
+moves to the trash.
+
+## The trash
+
+Deleted projects and exports are in the folder `.trash` inside the recordings
+folder. `LIVEREX_TRASH` can [name another folder](reference.md#environment-variables). LiveRex
+does not show the trash on the page.
+
+```text
+.trash/deleted-2026-12-31_15-20-00/recordings/2026-12-26_19-30-00
+```
+
+This project was deleted on 31 December at 15:20. To get it back, move the folder
+`2026-12-26_19-30-00` back to the recordings folder and restart LiveRex. An export
+goes back to the exports folder and needs no restart.
+
+If the exports or recordings are on another disk than the trash, what you delete
+there stays on that disk, in a folder `.trash` of its own.

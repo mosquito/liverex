@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +29,13 @@ function writeProject({ settings, ...project }) {
   } finally {
     db.close();
   }
+}
+
+// The recorder keeps deleted projects in the same way.
+export function trashProject(id, time) {
+  const folder = join(root, '.trash', 'deleted-' + time, 'recordings');
+  mkdirSync(folder, { recursive: true });
+  renameSync(join(root, id), join(folder, id));
 }
 
 export function loadProjects() {

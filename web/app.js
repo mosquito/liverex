@@ -1083,6 +1083,8 @@ const downloadLink = (project) =>
 function drawProjects() {
   const { projectId, archive, recording, job } = state;
   const project = archive.find((p) => p.id === selectedProject);
+  // Somebody may have deleted it on another screen.
+  if (!project) selectedProject = undefined;
   const running = job?.status === 'Running';
   drawStorage(state.ms);
   if ($('projectsView').hidden) return;
@@ -1173,7 +1175,7 @@ function drawProjects() {
     <h2>${projectLabel(project.id)}</h2>
     <p>${escapeText(project.inputs.join(' + '))} · ${project.rate / 1000} kHz · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
     <button id="resumeProject"></button><p id="resumeHint"></p>
-    <div class="projectActions"><button id="exportProject">Export</button><button id="exportUsb">Export to USB</button>${downloadLink(project)}</div>
+    <div class="projectActions"><button id="exportProject">Export</button><button id="exportUsb">Export to USB</button>${downloadLink(project)}<button id="deleteProject">Hold to delete</button></div>
     ${project.share ? `<details class="period"><summary>SMB</summary><code>${escapeText(project.share)}</code></details>` : ''}
     <p>${escapeText(project.reason ?? '')}</p>
     ${project.incomplete ? '<button id="recover">Recover complete audio blocks</button>' : ''}
@@ -1203,7 +1205,7 @@ function drawProjects() {
     ${project.incomplete ? '<button id="recover">Recover project · Demo</button>' : ''}
     <button id="resumeProject"></button>
     <p id="resumeHint"></p>
-    <div class="projectActions"><button id="exportProject">Export</button><button id="exportUsb">Export to USB</button>${downloadLink(project)}</div>
+    <div class="projectActions"><button id="exportProject">Export</button><button id="exportUsb">Export to USB</button>${downloadLink(project)}<button id="deleteProject">Hold to delete</button></div>
     <h3>Recording periods · ${project.periods.length}</h3>
     ${project.periods
       .map(
@@ -1285,6 +1287,14 @@ function drawProjects() {
     }
   }
   $('exportProject').disabled = $('exportUsb').disabled = running || project.incomplete;
+  const remove = $('deleteProject');
+  remove.disabled = !!project.incomplete || (running && job.id === project.id);
+  remove.setAttribute('aria-label', 'Hold to delete ' + projectLabel(project.id));
+  bindHold(
+    remove,
+    () => project.id,
+    (id) => rpc('project.delete', { id }),
+  );
   $('exportProject').onclick = () => exportDialog(project, false);
   $('exportUsb').onclick = () => exportDialog(project, true);
 }
