@@ -40,7 +40,8 @@ On macOS and Windows, connect the device in the settings of the system.
 A **route** sends everything from a MIDI input to a MIDI output, for example from
 a Bluetooth keyboard to a synthesizer on USB.
 
-1. Open **Settings** and find **MIDI routes**.
+1. Open **Settings** and find **Routes**. If there is a **Type**, choose
+   **MIDI**.
 2. Choose the input under **From** and the output under **To**.
 3. Leave **Channel** at **As played**, or choose the channel to which the
    synthesizer listens. Then everything goes to this one channel, also drums.

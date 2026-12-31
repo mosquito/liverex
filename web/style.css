@@ -1009,7 +1009,8 @@ dialog::backdrop {
   gap: 8px;
 }
 #bluetooth[hidden],
-#routes form[hidden] {
+#routes form[hidden],
+#routes label[hidden] {
   display: none;
 }
 #bluetooth > div > div,
