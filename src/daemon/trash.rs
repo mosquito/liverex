@@ -46,6 +46,7 @@ impl Trash {
                 places.push(own);
             }
         }
+        let recordings = folders[0].to_owned();
         let (wake, woken) = mpsc::channel();
         let (tx, rx) = mpsc::channel();
         (self.wake, self.erased) = (Some(wake), Some(rx));
@@ -55,6 +56,7 @@ impl Trash {
             loop {
                 let jump = now() / 1000 - clock.1 - clock.0.elapsed().as_secs() as i64;
                 clock = (Instant::now(), now() / 1000);
+                archive::tidy(&recordings);
                 for place in &places {
                     // Somebody has set the clock. Nothing became older by that.
                     if jump > 60 {
