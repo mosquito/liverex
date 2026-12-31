@@ -15,7 +15,8 @@ env:
 jobs:
   # Everything but macOS is cross-compiled. Debian 12 has an old C library, so
   # the program also starts on Ubuntu 22.04 and on Raspberry Pi OS of the same
-  # age. Debian supports RISC-V only since version 13.
+  # age. Debian supports RISC-V only since version 13. Windows programs do not use
+  # that library, and with the old MinGW of Debian 12 they crash at the start.
   linux-windows:
     strategy:
       matrix:
@@ -24,7 +25,7 @@ jobs:
           - { name: linux-arm64, debian: bookworm }
           - { name: linux-arm, debian: bookworm }
           - { name: linux-riscv64, debian: trixie }
-          - { name: windows-amd64, debian: bookworm }
+          - { name: windows-amd64, debian: trixie }
           - { name: windows-arm64, debian: trixie }
     runs-on: ubuntu-latest
     container: rust:1-slim-${{ matrix.debian }}
