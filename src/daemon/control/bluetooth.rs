@@ -94,6 +94,23 @@ impl Recorder {
         });
         Ok(())
     }
+    /// A phone comes and goes while nobody touches the page.
+    pub(super) fn poll_phones(&mut self) -> bool {
+        let Some(phones) = self.phones.as_ref().and_then(bluetooth::Phones::news) else {
+            return false;
+        };
+        let phones = show(&phones);
+        // The work that runs now brings its own list.
+        if self.bluetooth.is_some()
+            || !self.s["bluetooth"].is_object()
+            || self.s["bluetooth"]["phones"] == phones
+        {
+            return false;
+        }
+        self.s["bluetooth"]["phones"] = phones;
+        self.list_audio_inputs();
+        true
+    }
     /// Returns whether the page has something new to show.
     pub(super) fn poll_bluetooth(&mut self) -> bool {
         let result = match self.bluetooth.as_ref().map(|rx| rx.try_recv()) {
@@ -120,10 +137,7 @@ impl Recorder {
             }
         }
         let next = result.devices.map(|devices| {
-            let phones = devices.phones.map(|phones| {
-                let show = |p: &bluetooth::Phone| json!({"id":p.id(),"name":p.name,"connected":p.connected});
-                phones.iter().map(show).collect::<Vec<_>>()
-            });
+            let phones = devices.phones.as_deref().map(show);
             let devices: Vec<_> = devices
                 .midi
                 .iter()
@@ -140,6 +154,11 @@ impl Recorder {
         self.list_audio_inputs();
         true
     }
+}
+
+fn show(phones: &[bluetooth::Phone]) -> V {
+    let show = |p: &bluetooth::Phone| json!({"id":p.id(),"name":p.name,"connected":p.connected});
+    phones.iter().map(show).collect()
 }
 
 /// An error leaves the list of the devices as it is now.

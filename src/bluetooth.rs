@@ -22,6 +22,7 @@ use zbus::{Connection, OwnedFd, OwnedObjectPath, OwnedVariant, Variant};
 const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
 const DEVICE: &str = "org.bluez.Device1";
+const TRANSPORT: &str = "org.bluez.MediaTransport1";
 const CHARACTERISTIC: &str = "org.bluez.GattCharacteristic1";
 const SERVICE: &str = "03b80e5a-ede8-4b33-a751-6ce34ec4c700";
 const DATA: &str = "7772e5db-3868-4112-a1a9-f2669d106bf3";
@@ -32,6 +33,10 @@ const SEARCH: Duration = Duration::from_secs(8);
 /// takes the sound.
 const PLAYS: &str = "0000110a-0000-1000-8000-00805f9b34fb";
 const HEARS: &str = "0000110b-0000-1000-8000-00805f9b34fb";
+/// How often the phones are looked at, and how often in a row a phone without its sound
+/// is asked for it.
+const LOOK: Duration = Duration::from_secs(10);
+const ASK: u32 = 3;
 /// How long a new phone can find the recorder.
 const VISIBLE: Duration = Duration::from_secs(120);
 
@@ -121,6 +126,21 @@ impl Objects {
             .collect();
         list.sort_by(|a, b| (&a.name, &a.address).cmp(&(&b.name, &b.address)));
         list
+    }
+    /// Connected phones whose sound has no way to the recorder.
+    fn silent(&self) -> Vec<(String, &OwnedObjectPath)> {
+        let hears = |path: &OwnedObjectPath| {
+            let below = format!("{path}/");
+            self.all(TRANSPORT)
+                .any(|(t, _)| t.as_str().starts_with(&below))
+        };
+        self.phones()
+            .into_iter()
+            .filter(|p| p.connected)
+            .filter_map(|p| Some((self.device(&p.address)?.0, p.address)))
+            .filter(|(path, _)| !hears(path))
+            .map(|(path, address)| (address, path))
+            .collect()
     }
     fn midi(&self) -> Vec<Device> {
         let mut list: Vec<_> = self
@@ -362,6 +382,31 @@ impl Bus {
         self.set(path.as_str(), DEVICE, "Trusted", true).await?;
         Ok(())
     }
+    /// Phones that were let in. When PipeWire starts again, the Bluetooth service closes
+    /// the sound of a phone but keeps the phone, which then plays to nobody. `missing`
+    /// counts how often that was seen. The first time the phone may still be busy
+    /// with it.
+    async fn look(&self, missing: &mut HashMap<String, u32>) -> Result<Option<Vec<Phone>>> {
+        let objects = self.objects().await?;
+        let phones = objects.devices().phones;
+        let silent = match phones {
+            Some(_) => objects.silent(),
+            None => vec![],
+        };
+        missing.retain(|address, _| silent.iter().any(|(a, _)| a == address));
+        for (address, path) in silent {
+            let count = missing.entry(address.clone()).or_default();
+            *count += 1;
+            if (2..2 + ASK).contains(count)
+                && let Err(e) = self
+                    .call(path.as_str(), DEVICE, "ConnectProfile", &(PLAYS,))
+                    .await
+            {
+                eprintln!("bluetooth {address} no sound: {e}");
+            }
+        }
+        Ok(phones)
+    }
     async fn forget(&self, address: &str) -> Result<()> {
         let objects = self.objects().await?;
         if let Some((path, state)) = objects.device(address) {
@@ -403,6 +448,32 @@ pub fn welcome(stop: &AtomicBool) -> Result<()> {
 }
 pub fn forget(address: &str) -> Result<()> {
     run(async { Bus::open().await?.forget(address).await })
+}
+
+/// Keeps an eye on the phones as long as it lives.
+pub struct Phones(Arc<Mutex<Option<Vec<Phone>>>>);
+impl Phones {
+    pub fn start() -> Self {
+        let list = Arc::<Mutex<_>>::default();
+        let weak = Arc::downgrade(&list);
+        thread::spawn(move || {
+            let mut missing = HashMap::new();
+            while let Some(list) = weak.upgrade() {
+                let phones = run(async {
+                    let look = async { Bus::open().await?.look(&mut missing).await };
+                    timeout(LOOK, look).await?
+                });
+                *list.lock().unwrap() = phones.unwrap_or_default();
+                drop(list);
+                thread::sleep(LOOK);
+            }
+        });
+        Self(list)
+    }
+    /// The phones, once after each look.
+    pub fn news(&self) -> Option<Vec<Phone>> {
+        self.0.lock().unwrap().take()
+    }
 }
 
 /// Nanoseconds on the clock that all processes share.
@@ -576,6 +647,9 @@ mod tests {
         time: [u32; 2],
         phone: bool,
         phone_trusted: u32,
+        /// Whether the sound of the phone comes through, and how often it was asked for.
+        sound: bool,
+        asked: u32,
         peer: Option<std::os::fd::OwnedFd>,
         written: Option<std::os::fd::OwnedFd>,
     }
@@ -623,6 +697,10 @@ mod tests {
                     ("Paired".into(), value(true)),
                 ]);
                 all.insert(path(PHONE), one(DEVICE, phone));
+                if radio.sound {
+                    let sound = path(&format!("{PHONE}/sep3/fd0"));
+                    all.insert(sound, one(TRANSPORT, HashMap::new()));
+                }
             }
             if radio.found {
                 let device = HashMap::from([
@@ -740,6 +818,13 @@ mod tests {
     struct Mobile(State);
     #[zbus::interface(name = "org.bluez.Device1")]
     impl Mobile {
+        fn connect_profile(&self, profile: String) {
+            assert_eq!(profile, PLAYS);
+            let mut radio = self.0.lock().unwrap();
+            radio.asked += 1;
+            // The first time is not enough.
+            radio.sound = radio.asked == 2;
+        }
         #[zbus(property)]
         fn trusted(&self) -> bool {
             self.0.lock().unwrap().phone_trusted > 0
@@ -904,6 +989,20 @@ mod tests {
         let phones = devices()?.phones.unwrap();
         assert!(matches!(&phones[..], [p] if p.name == "Phone" && p.connected));
         assert_eq!(search()?.midi.iter().filter(|d| !d.known).count(), 1);
+
+        // The phone is connected and its sound is not.
+        let mut missing = HashMap::new();
+        let mut look = || run(async { Bus::open().await?.look(&mut missing).await });
+        for asked in [0, 1, 2, 2] {
+            assert_eq!(look()?.unwrap().len(), 1);
+            assert_eq!(state.lock().unwrap().asked, asked);
+        }
+        // It is lost once more, and now the phone never gives it back.
+        state.lock().unwrap().sound = false;
+        for asked in [2, 3, 4, 5, 5, 5] {
+            look()?;
+            assert_eq!(state.lock().unwrap().asked, asked);
+        }
         Ok(())
     }
 }

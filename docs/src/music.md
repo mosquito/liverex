@@ -55,6 +55,9 @@ and LiveRex lets the phone in.
 A phone stays in the list while it is away. Its route says **Waiting for music** when the
 phone is connected and does not play.
 
+A phone can be connected and still play to nobody, for example after an update of the
+recorder. LiveRex sees that and gets the sound back within half a minute.
+
 A known phone connects without the button. **Hold to forget** removes it. At all other
 times the recorder accepts no new phone.
 

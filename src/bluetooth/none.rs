@@ -61,3 +61,13 @@ impl Link {
         Writer
     }
 }
+
+pub struct Phones;
+impl Phones {
+    pub fn start() -> Self {
+        Self
+    }
+    pub fn news(&self) -> Option<Vec<Phone>> {
+        None
+    }
+}

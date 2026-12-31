@@ -136,6 +136,7 @@ pub struct Recorder {
     router: crate::routes::Router,
     patchbay: Option<audio::Patchbay>,
     bluetooth: Option<mpsc::Receiver<bluetooth::Report>>,
+    phones: Option<crate::bluetooth::Phones>,
     /// Set when the recorder should not be visible to phones any more.
     visible: Arc<std::sync::atomic::AtomicBool>,
     log: events::Log,
@@ -306,6 +307,7 @@ impl Recorder {
             router: crate::routes::Router::start(),
             patchbay: audio::start(),
             bluetooth: None,
+            phones: crate::backend::shared().then(crate::bluetooth::Phones::start),
             visible: Arc::default(),
             log: Default::default(),
         };
@@ -601,6 +603,7 @@ impl Recorder {
             changed = true;
         }
         changed |= self.poll_bluetooth();
+        changed |= self.poll_phones();
         changed |= self.poll_router();
         changed |= self.poll_patchbay();
         changed |= self.poll_trash();
