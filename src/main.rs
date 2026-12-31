@@ -5,6 +5,8 @@ macro_rules! report {
     }};
 }
 
+#[cfg_attr(not(target_os = "linux"), path = "bluetooth/none.rs")]
+mod bluetooth;
 mod capture;
 mod click;
 mod daemon;

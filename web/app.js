@@ -248,6 +248,7 @@ function openSocket(firstAttempt) {
       $('strips').replaceChildren();
     }
     if (settingsChanged && $('recording')) recordingSettings();
+    else drawBluetooth();
     if (midiChanged) drawMidi();
     if (changed) {
       const selected = $('panel').open && ($('inputMeter') || $('picker'));
@@ -1181,7 +1182,7 @@ function drawProjects() {
     <details class="period"><summary>Saved settings</summary>
       <p>${project.recording.inputs.join(' + ')} · Clock ${project.recording.clock} · ${project.recording.bits === 32 ? '32-bit float' : project.recording.bits + ' bit'}</p>
       <p>MIDI · ${
-        midiPorts
+        (state.midiPorts ?? midiPorts)
           .filter((port) => project.recording.midi.includes(port.id))
           .map((port) => port.name)
           .join(', ') || 'No ports'
@@ -1203,7 +1204,7 @@ function drawProjects() {
       ${period.inputs.map((name) => `<code>${name} / ${period.file}</code>`).join('')}
       ${(period.gaps ?? []).map((g) => `<p>${g.name} offline · ${time(g.start)} – ${time(g.end ?? project.duration)}</p>${g.file ? `<code>${g.name} / ${g.file}</code>` : ''}`).join('')}
       <p>MIDI · ${
-        midiPorts
+        (state.midiPorts ?? midiPorts)
           .filter((port) => period.midi.includes(port.id))
           .map((port) => port.name)
           .join(', ') || 'No ports'
@@ -1510,6 +1511,44 @@ function editClock() {
     $('panel').close();
   };
 }
+// Drawn apart from the other settings, which may have changes that are not applied yet.
+let shownBluetooth;
+function drawBluetooth() {
+  const box = $('bluetooth');
+  const key = JSON.stringify(state.bluetooth ?? null);
+  if (!box || key === shownBluetooth) return;
+  shownBluetooth = key;
+  box.hidden = !state.bluetooth;
+  if (box.hidden) return;
+  const { busy, devices, error } = state.bluetooth;
+  box.innerHTML = `<strong>Bluetooth MIDI</strong><div></div>
+    <button id="searchBluetooth">${busy === 'search' ? 'Searching…' : 'Search'}</button>
+    <p role="status"></p>`;
+  for (const { id, name, known } of devices) {
+    const row = document.createElement('div');
+    const button = document.createElement('button');
+    row.innerHTML = `<span>${escapeText(name)}</span>`;
+    button.textContent = busy === id ? (known ? 'Forgetting…' : 'Connecting…') : known ? 'Hold to forget' : 'Connect';
+    button.setAttribute('aria-label', button.textContent + ' ' + name);
+    button.disabled = !!busy;
+    if (known)
+      bindHold(
+        button,
+        () => id,
+        (id) => rpc('bluetooth.forget', { id }),
+      );
+    else button.onclick = () => rpc('bluetooth.connect', { id });
+    row.append(button);
+    box.querySelector('div').append(row);
+  }
+  $('searchBluetooth').disabled = !!busy;
+  $('searchBluetooth').onclick = () => rpc('bluetooth.search');
+  box.querySelector('p').textContent =
+    error ||
+    (devices.some((d) => d.known)
+      ? 'A connected device is one of the MIDI input ports above.'
+      : 'Switch the device on, hold it near the recorder and press Search.');
+}
 function recordingSettings() {
   const { inputs, clock, bits, midi } = state.recording;
   const sourcesList = state.live ? state.devices : devices;
@@ -1543,7 +1582,7 @@ function recordingSettings() {
           ? '<div id="midiSettings"><strong>MIDI input ports</strong><div id="ports"></div></div>'
           : `<div id="midiSettings">
         <strong>MIDI input ports</strong>
-        <div id="ports">${midiPorts
+        <div id="ports">${(state.midiPorts ?? midiPorts)
           .map(
             (port) => `
           <button value="${port.id}" aria-pressed="${midi.includes(port.id)}">${port.name}<span>${state.offline.includes(port.id) ? 'Offline' : port.type}</span></button>`,
@@ -1572,7 +1611,8 @@ function recordingSettings() {
   }
   $('midiSettings').insertAdjacentHTML(
     'beforeend',
-    `        <div id="systemClock">
+    `        <div id="bluetooth"></div>
+        <div id="systemClock">
           <strong>Date and time</strong>
           <div id="clockReadout"></div>
           <div id="clockStatus"></div>
@@ -1581,6 +1621,8 @@ function recordingSettings() {
 `,
   );
   $('editClock').onclick = editClock;
+  shownBluetooth = undefined;
+  drawBluetooth();
   drawClock();
   const ports = [...$('ports').children];
   for (const b of ports)
@@ -2031,7 +2073,7 @@ function health() {
           : 'Sync · +12 ppm'
         : 'Inactive',
     ]),
-    ...midiPorts.map((m) => [m.id, m.name, recording.midi.includes(m.id) ? m.type : 'Inactive']),
+    ...(state.midiPorts ?? midiPorts).map((m) => [m.id, m.name, recording.midi.includes(m.id) ? m.type : 'Inactive']),
   ];
   $('health').innerHTML = `
  <strong>${state.fault || (projectId ? 'Capture active' : 'Idle')} · Demo</strong>

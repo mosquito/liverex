@@ -1,6 +1,6 @@
 [Unit]
 Description=LiveRex recorder
-After=sound.target
+After=sound.target bluetooth.service
 
 [Service]
 Nice=-20

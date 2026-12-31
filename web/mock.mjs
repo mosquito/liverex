@@ -71,6 +71,8 @@ const state = {
   stopLocked: false,
   markers: [],
   takes: [],
+  midiPorts,
+  bluetooth: { busy: null, devices: [], error: '' },
 };
 const ntp = process.env.MOCK_NTP === '1';
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -555,6 +557,33 @@ function command(method, p) {
         projectBits = Math.max(projectBits, bits);
       }
       state.recording = { inputs, clock, bits, midi };
+      break;
+    }
+    case 'bluetooth.search':
+    case 'bluetooth.connect':
+    case 'bluetooth.forget': {
+      const { bluetooth } = state;
+      const device = bluetooth.devices.find((d) => d.id === p.id);
+      if (bluetooth.busy || (method !== 'bluetooth.search' && !device)) throw invalid;
+      bluetooth.busy = device?.id ?? 'search';
+      setTimeout(() => {
+        bluetooth.busy = null;
+        if (method === 'bluetooth.search') {
+          if (!bluetooth.devices.length)
+            bluetooth.devices = [{ id: 'bluetooth:C0:11:22:33:44:55', name: 'Wireless keys', known: false }];
+        } else if (method === 'bluetooth.connect') {
+          device.known = true;
+          midiPorts.push({ id: device.id, name: device.name, type: 'Bluetooth' });
+        } else {
+          bluetooth.devices = [];
+          midiPorts.splice(
+            midiPorts.findIndex((port) => port.id === device.id),
+            1,
+          );
+          state.recording.midi = state.recording.midi.filter((id) => id !== device.id);
+        }
+        broadcast(JSON.stringify({ jsonrpc: '2.0', method: 'state.changed', params: snapshot() }));
+      }, 700);
       break;
     }
     case 'take.start':

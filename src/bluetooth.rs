@@ -1,0 +1,623 @@
+//! Bluetooth MIDI on Linux.
+//!
+//! The Bluetooth service of the system keeps the radio and the keys of paired devices.
+//! Everything else happens here: LiveRex looks for the devices, pairs them, connects
+//! them again after a break and reads their packets.
+mod packet;
+
+use crate::midi::Port;
+use anyhow::{Context, Result, bail, ensure};
+use std::collections::HashMap;
+use std::future::Future;
+use std::io::ErrorKind;
+use std::os::unix::net::UnixDatagram;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::thread;
+use std::time::Duration;
+use tokio::time::{Instant, sleep, timeout};
+use zbus::zvariant::DynamicType;
+use zbus::{Connection, OwnedFd, OwnedObjectPath, OwnedVariant, Variant};
+
+const BLUEZ: &str = "org.bluez";
+const ADAPTER: &str = "org.bluez.Adapter1";
+const DEVICE: &str = "org.bluez.Device1";
+const CHARACTERISTIC: &str = "org.bluez.GattCharacteristic1";
+const SERVICE: &str = "03b80e5a-ede8-4b33-a751-6ce34ec4c700";
+const DATA: &str = "7772e5db-3868-4112-a1a9-f2669d106bf3";
+/// What the name of a port starts with. The address of the device follows.
+pub const PREFIX: &str = "bluetooth:";
+const SEARCH: Duration = Duration::from_secs(8);
+
+type Properties = HashMap<String, OwnedVariant>;
+
+#[derive(Debug, PartialEq)]
+pub struct Device {
+    pub address: String,
+    pub name: String,
+    /// Connected here before, so that it may be recorded.
+    pub known: bool,
+}
+impl Device {
+    pub fn id(&self) -> String {
+        format!("{PREFIX}{}", self.address)
+    }
+}
+
+fn text(from: &Properties, key: &str) -> String {
+    let value = from.get(key).and_then(|v| <&str>::try_from(v).ok());
+    value.unwrap_or_default().to_owned()
+}
+fn yes(from: &Properties, key: &str) -> bool {
+    from.get(key).is_some_and(|v| bool::try_from(v) == Ok(true))
+}
+
+/// Everything the Bluetooth service knows at one moment.
+struct Objects(HashMap<OwnedObjectPath, HashMap<String, Properties>>);
+impl Objects {
+    fn all<'a>(
+        &'a self,
+        interface: &'a str,
+    ) -> impl Iterator<Item = (&'a OwnedObjectPath, &'a Properties)> {
+        self.0
+            .iter()
+            .filter_map(move |(path, all)| Some((path, all.get(interface)?)))
+    }
+    fn adapter(&self) -> Result<(&OwnedObjectPath, &Properties)> {
+        self.all(ADAPTER)
+            .min_by_key(|(path, a)| (!yes(a, "Powered"), path.as_str()))
+            .context("No Bluetooth adapter")
+    }
+    fn device(&self, address: &str) -> Option<(&OwnedObjectPath, &Properties)> {
+        self.all(DEVICE)
+            .find(|(_, d)| text(d, "Address") == address)
+    }
+    fn devices(&self) -> Vec<Device> {
+        let mut list: Vec<_> = self
+            .all(DEVICE)
+            .filter(|(_, d)| {
+                let ids = d.get("UUIDs").and_then(|v| v.try_clone().ok());
+                ids.and_then(|v| Vec::<String>::try_from(v).ok())
+                    .is_some_and(|ids| ids.iter().any(|id| id == SERVICE))
+            })
+            .map(|(_, d)| Device {
+                address: text(d, "Address"),
+                name: text(d, "Alias"),
+                known: yes(d, "Paired") || yes(d, "Trusted"),
+            })
+            .collect();
+        list.sort_by(|a, b| (!a.known, &a.name, &a.address).cmp(&(!b.known, &b.name, &b.address)));
+        list
+    }
+    /// Where the MIDI messages of a device come from. It exists after connecting.
+    fn source(&self, device: &OwnedObjectPath) -> Option<OwnedObjectPath> {
+        let inside = format!("{}/", device.as_str());
+        self.all(CHARACTERISTIC)
+            .find(|(path, c)| path.as_str().starts_with(&inside) && text(c, "UUID") == DATA)
+            .map(|(path, _)| path.clone())
+    }
+}
+
+/// Accepts the pairing that somebody asked for on the page. These devices have
+/// neither a keypad nor a display, so there is nothing to compare.
+struct Agent;
+#[zbus::interface(name = "org.bluez.Agent1")]
+impl Agent {
+    fn release(&self) {}
+    fn cancel(&self) {}
+    fn request_authorization(&self, _device: OwnedObjectPath) {}
+    fn authorize_service(&self, _device: OwnedObjectPath, _service: String) {}
+}
+
+struct Bus(Connection);
+impl Bus {
+    async fn open() -> Result<Self> {
+        #[cfg(not(test))]
+        let builder = zbus::connection::Builder::system();
+        #[cfg(test)]
+        let builder = zbus::connection::Builder::address(tests::bus());
+        let bus = builder
+            .method_timeout(Duration::from_secs(45))
+            .build()
+            .await?;
+        // A call would start the service, where somebody has switched it off.
+        let running: bool = bus
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "NameHasOwner",
+                &BLUEZ,
+            )
+            .await?
+            .body()
+            .deserialize()?;
+        ensure!(running, "Bluetooth is not running");
+        Ok(Self(bus))
+    }
+    async fn call(
+        &self,
+        path: &str,
+        interface: &str,
+        method: &str,
+        body: &(impl serde::Serialize + DynamicType),
+    ) -> zbus::Result<zbus::Message> {
+        self.0
+            .call_method(Some(BLUEZ), path, Some(interface), method, body)
+            .await
+    }
+    async fn set(&self, path: &str, interface: &str, name: &str, value: bool) -> zbus::Result<()> {
+        let body = (interface, name, Variant::from(value));
+        self.call(path, "org.freedesktop.DBus.Properties", "Set", &body)
+            .await
+            .map(drop)
+    }
+    async fn objects(&self) -> Result<Objects> {
+        let reply = self
+            .call(
+                "/",
+                "org.freedesktop.DBus.ObjectManager",
+                "GetManagedObjects",
+                &(),
+            )
+            .await?;
+        Ok(Objects(reply.body().deserialize()?))
+    }
+    /// Searches until the device is there, or as long as a search takes.
+    async fn search(&self, address: Option<&str>) -> Result<Objects> {
+        let objects = self.objects().await?;
+        let (adapter, state) = objects.adapter()?;
+        if !yes(state, "Powered") {
+            self.set(adapter.as_str(), ADAPTER, "Powered", true)
+                .await
+                .context("Cannot switch Bluetooth on")?;
+        }
+        let filter = HashMap::from([
+            ("UUIDs", Variant::from(vec![SERVICE])),
+            ("Transport", Variant::from("le")),
+        ]);
+        self.call(adapter.as_str(), ADAPTER, "SetDiscoveryFilter", &(filter,))
+            .await?;
+        self.call(adapter.as_str(), ADAPTER, "StartDiscovery", &())
+            .await
+            .context("Cannot search for Bluetooth devices")?;
+        let end = Instant::now() + SEARCH;
+        let mut found = self.objects().await?;
+        while Instant::now() < end && !address.is_some_and(|a| found.device(a).is_some()) {
+            sleep(Duration::from_millis(250)).await;
+            found = self.objects().await?;
+        }
+        let _ = self
+            .call(adapter.as_str(), ADAPTER, "StopDiscovery", &())
+            .await;
+        Ok(found)
+    }
+    /// Connects a device that the service knows and waits for its MIDI messages.
+    async fn connect(&self, address: &str) -> Result<OwnedObjectPath> {
+        let objects = self.objects().await?;
+        let (path, state) = objects.device(address).context("Device not found")?;
+        if !yes(state, "Connected") {
+            self.call(path.as_str(), DEVICE, "Connect", &())
+                .await
+                .context("Cannot connect the device")?;
+        }
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let objects = self.objects().await?;
+            if let Some(source) = objects.source(path) {
+                return Ok(source);
+            }
+            let (_, state) = objects.device(address).context("Device not found")?;
+            ensure!(yes(state, "Connected"), "The device disconnected");
+            if Instant::now() > end {
+                bail!("The device has no MIDI");
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+    async fn pair(&self, address: &str) -> Result<()> {
+        if self.objects().await?.device(address).is_none() {
+            self.search(Some(address)).await?;
+        }
+        self.0.object_server().at("/liverex/agent", Agent).await?;
+        let agent = OwnedObjectPath::try_from("/liverex/agent")?;
+        self.call(
+            "/org/bluez",
+            "org.bluez.AgentManager1",
+            "RegisterAgent",
+            &(agent, "NoInputNoOutput"),
+        )
+        .await?;
+        self.connect(address).await?;
+        let objects = self.objects().await?;
+        let (path, state) = objects.device(address).context("Device not found")?;
+        if !yes(state, "Paired")
+            && let Err(e) = self.call(path.as_str(), DEVICE, "Pair", &()).await
+        {
+            // Many devices work without a pairing and refuse one.
+            eprintln!("bluetooth {address} {e}");
+            self.connect(address).await?;
+        }
+        self.set(path.as_str(), DEVICE, "Trusted", true).await?;
+        Ok(())
+    }
+    async fn forget(&self, address: &str) -> Result<()> {
+        let objects = self.objects().await?;
+        if let Some((path, state)) = objects.device(address) {
+            let adapter = state.get("Adapter").context("No Bluetooth adapter")?;
+            let adapter = OwnedObjectPath::try_from(adapter.try_clone()?)?;
+            self.call(adapter.as_str(), ADAPTER, "RemoveDevice", &(path,))
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+fn run<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(work)
+}
+
+/// The devices known now, without a search. Fails without a Bluetooth adapter.
+pub fn devices() -> Result<Vec<Device>> {
+    run(async {
+        timeout(Duration::from_secs(1), async {
+            let objects = Bus::open().await?.objects().await?;
+            objects.adapter()?;
+            Ok(objects.devices())
+        })
+        .await?
+    })
+}
+pub fn search() -> Result<Vec<Device>> {
+    run(async { Ok(Bus::open().await?.search(None).await?.devices()) })
+}
+pub fn pair(address: &str) -> Result<()> {
+    run(async { Bus::open().await?.pair(address).await })
+}
+pub fn forget(address: &str) -> Result<()> {
+    run(async { Bus::open().await?.forget(address).await })
+}
+
+/// Receives the messages of one device until it is dropped.
+pub struct Input {
+    ready: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+}
+impl Input {
+    pub fn start(address: String, mut port: Port) -> Self {
+        let ready = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let input = Self {
+            ready: ready.clone(),
+            done: done.clone(),
+        };
+        thread::spawn(move || {
+            let mut reason = String::new();
+            while !done.load(Relaxed) {
+                if let Err(e) = receive(&address, &mut port, &ready, &done) {
+                    // A device that is away fails the same way again and again.
+                    let e = format!("{e:#}");
+                    if e != reason {
+                        eprintln!("bluetooth {address} {e}");
+                        reason = e;
+                    }
+                } else {
+                    reason.clear();
+                }
+                ready.store(false, Relaxed);
+                for _ in 0..10 {
+                    if !done.load(Relaxed) {
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            }
+        });
+        input
+    }
+    pub fn ready(&self) -> bool {
+        self.ready.load(Relaxed)
+    }
+}
+impl Drop for Input {
+    /// Does not wait: connecting may take long, and a recording has to end now.
+    fn drop(&mut self) {
+        self.done.store(true, Relaxed);
+    }
+}
+
+/// Returns when the device disconnects.
+fn receive(address: &str, port: &mut Port, ready: &AtomicBool, done: &AtomicBool) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    // The service stops sending when the bus closes, so it stays open.
+    let (_bus, socket) = runtime.block_on(async {
+        let bus = Bus::open().await?;
+        let source = bus.connect(address).await?;
+        ensure!(!done.load(Relaxed), "Not needed any more");
+        let options = HashMap::<&str, Variant>::new();
+        // The standard asks for one read. Some devices demand their key only then, and
+        // others send nothing before it.
+        let _ = bus
+            .call(source.as_str(), CHARACTERISTIC, "ReadValue", &(&options,))
+            .await;
+        let reply = bus
+            .call(
+                source.as_str(),
+                CHARACTERISTIC,
+                "AcquireNotify",
+                &(options,),
+            )
+            .await
+            .context("Cannot receive from the device")?;
+        let (socket, _size): (OwnedFd, u16) = reply.body().deserialize()?;
+        anyhow::Ok((bus, UnixDatagram::from(std::os::fd::OwnedFd::from(socket))))
+    })?;
+    // One read is one packet, and nothing means that the device is gone.
+    socket.set_nonblocking(false)?;
+    socket.set_read_timeout(Some(Duration::from_millis(250)))?;
+    ready.store(true, Relaxed);
+    let mut parser = packet::Parser::default();
+    let mut clock = packet::Clock::default();
+    let mut data = [0; 1024];
+    while !done.load(Relaxed) {
+        let n = match socket.recv(&mut data) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let arrival = port.now();
+        parser.read(&data[..n], |stamp, message| {
+            let time = stamp.map_or(arrival, |stamp| clock.played(arrival, stamp));
+            port.receive(time, message);
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::Shared;
+    use crate::midi::Inputs;
+    use std::io::BufRead;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{Mutex, OnceLock};
+
+    const ADDRESS: &str = "C0:11:22:33:44:55";
+    static BUS: OnceLock<String> = OnceLock::new();
+    pub fn bus() -> &'static str {
+        BUS.get().map_or("unix:path=/nonexistent", String::as_str)
+    }
+
+    /// What the pretended Bluetooth service has at the moment.
+    #[derive(Default)]
+    struct Radio {
+        powered: bool,
+        searching: bool,
+        found: bool,
+        connected: bool,
+        paired: bool,
+        trusted: bool,
+        connects: u32,
+        peer: Option<std::os::fd::OwnedFd>,
+    }
+    type State = Arc<Mutex<Radio>>;
+    type All = HashMap<OwnedObjectPath, HashMap<String, Properties>>;
+    const HCI: &str = "/org/bluez/hci0";
+    const KEYS: &str = "/org/bluez/hci0/dev_C0_11_22_33_44_55";
+    const CHAR: &str = "/org/bluez/hci0/dev_C0_11_22_33_44_55/service0010/char0011";
+
+    fn path(p: &str) -> OwnedObjectPath {
+        OwnedObjectPath::try_from(p).unwrap()
+    }
+    fn value(v: impl Into<Variant<'static>>) -> OwnedVariant {
+        OwnedVariant::try_from(v.into()).unwrap()
+    }
+    struct Root(State);
+    #[zbus::interface(name = "org.freedesktop.DBus.ObjectManager")]
+    impl Root {
+        fn get_managed_objects(&self) -> All {
+            let radio = self.0.lock().unwrap();
+            let one = |name: &str, p: Properties| HashMap::from([(name.to_owned(), p)]);
+            let mut all = All::from([(
+                path(HCI),
+                one(
+                    ADAPTER,
+                    HashMap::from([("Powered".into(), value(radio.powered))]),
+                ),
+            )]);
+            if radio.found {
+                let device = HashMap::from([
+                    ("Address".into(), value(ADDRESS)),
+                    ("Alias".into(), value("Keys")),
+                    (
+                        "Adapter".into(),
+                        value(zbus::ObjectPath::try_from(HCI).unwrap()),
+                    ),
+                    ("UUIDs".into(), value(vec![SERVICE.to_owned()])),
+                    ("Connected".into(), value(radio.connected)),
+                    ("Paired".into(), value(radio.paired)),
+                    ("Trusted".into(), value(radio.trusted)),
+                ]);
+                all.insert(path(KEYS), one(DEVICE, device));
+            }
+            if radio.connected {
+                let source = HashMap::from([("UUID".into(), value(DATA))]);
+                all.insert(path(CHAR), one(CHARACTERISTIC, source));
+            }
+            all
+        }
+    }
+    struct Manager;
+    #[zbus::interface(name = "org.bluez.AgentManager1")]
+    impl Manager {
+        fn register_agent(&self, _agent: OwnedObjectPath, capability: String) {
+            assert_eq!(capability, "NoInputNoOutput");
+        }
+    }
+    struct Adapter(State);
+    #[zbus::interface(name = "org.bluez.Adapter1")]
+    impl Adapter {
+        fn set_discovery_filter(&self, filter: Properties) {
+            assert_eq!(text(&filter, "Transport"), "le");
+        }
+        fn start_discovery(&self) {
+            let mut radio = self.0.lock().unwrap();
+            assert!(radio.powered);
+            radio.searching = true;
+            radio.found = true;
+        }
+        fn stop_discovery(&self) {
+            self.0.lock().unwrap().searching = false;
+        }
+        fn remove_device(&self, device: OwnedObjectPath) {
+            assert_eq!(device, path(KEYS));
+            *self.0.lock().unwrap() = Radio {
+                powered: true,
+                ..Radio::default()
+            };
+        }
+        #[zbus(property)]
+        fn powered(&self) -> bool {
+            self.0.lock().unwrap().powered
+        }
+        #[zbus(property)]
+        fn set_powered(&mut self, on: bool) {
+            self.0.lock().unwrap().powered = on;
+        }
+    }
+    struct Keys(State);
+    #[zbus::interface(name = "org.bluez.Device1")]
+    impl Keys {
+        fn connect(&self) {
+            let mut radio = self.0.lock().unwrap();
+            radio.connected = true;
+            radio.connects += 1;
+        }
+        fn pair(&self) {
+            self.0.lock().unwrap().paired = true;
+        }
+        #[zbus(property)]
+        fn trusted(&self) -> bool {
+            self.0.lock().unwrap().trusted
+        }
+        #[zbus(property)]
+        fn set_trusted(&mut self, on: bool) {
+            self.0.lock().unwrap().trusted = on;
+        }
+    }
+    struct Notes(State);
+    #[zbus::interface(name = "org.bluez.GattCharacteristic1")]
+    impl Notes {
+        fn read_value(&self, _options: Properties) -> Vec<u8> {
+            vec![]
+        }
+        fn acquire_notify(&self, _options: Properties) -> (OwnedFd, u16) {
+            use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
+            let (ours, theirs) = socketpair(
+                AddressFamily::UNIX,
+                SocketType::SEQPACKET,
+                SocketFlags::NONBLOCK,
+                None,
+            )
+            .unwrap();
+            self.0.lock().unwrap().peer = Some(ours);
+            (theirs.into(), 64)
+        }
+    }
+
+    struct Daemon(Child);
+    impl Drop for Daemon {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn a_device_is_found_paired_received_and_forgotten() -> Result<()> {
+        let started = Command::new("dbus-daemon")
+            .args(["--session", "--nofork", "--print-address=1"])
+            .stdout(Stdio::piped())
+            .spawn();
+        let Ok(started) = started else {
+            eprintln!("dbus-daemon is not installed");
+            return Ok(());
+        };
+        let mut daemon = Daemon(started);
+        let mut address = String::new();
+        std::io::BufReader::new(daemon.0.stdout.take().unwrap()).read_line(&mut address)?;
+        BUS.set(address.trim().to_owned()).unwrap();
+        assert!(devices().is_err(), "no service yet");
+
+        let state = State::default();
+        let service = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()?;
+        let _service = service.block_on(async {
+            zbus::connection::Builder::address(bus())
+                .serve_at("/", Root(state.clone()))
+                .serve_at("/org/bluez", Manager)
+                .serve_at(HCI, Adapter(state.clone()))
+                .serve_at(KEYS, Keys(state.clone()))
+                .serve_at(CHAR, Notes(state.clone()))
+                .name(BLUEZ)
+                .build()
+                .await
+        })?;
+        assert_eq!(devices()?, []);
+
+        // Pairing searches by itself when the service has lost the device again.
+        pair(ADDRESS)?;
+        {
+            let radio = state.lock().unwrap();
+            assert!(radio.powered && radio.paired && radio.trusted && !radio.searching);
+        }
+        let keys = Device {
+            address: ADDRESS.into(),
+            name: "Keys".into(),
+            known: true,
+        };
+        assert_eq!(devices()?, [keys]);
+
+        let shared = Shared::new(std::time::Instant::now(), 48000);
+        shared.rounds.store(1, Relaxed);
+        let id = format!("{PREFIX}{ADDRESS}");
+        let inputs = Inputs::start(vec![id.clone()], shared);
+        let wait = Duration::from_secs(8);
+        for key in [60, 61] {
+            // The device disconnects after the first round and comes back.
+            let end = std::time::Instant::now() + wait;
+            let peer = loop {
+                if let Some(peer) = state.lock().unwrap().peer.take() {
+                    break peer;
+                }
+                assert!(std::time::Instant::now() < end, "not received");
+                thread::sleep(Duration::from_millis(10));
+            };
+            let peer = UnixDatagram::from(peer);
+            peer.send(&[0x80, 0x80, 0x90, key, 100, 0x8a, 0x80, key, 0])?;
+            let (on, port, data) = inputs.next(wait)?;
+            assert_eq!((port, data), (id.clone(), vec![0x90, key, 100]));
+            let (off, _, data) = inputs.next(wait)?;
+            assert_eq!(data, [0x80, key, 0]);
+            assert!(off >= on);
+            state.lock().unwrap().connected = false;
+        }
+        assert!(state.lock().unwrap().connects >= 2);
+        drop(inputs);
+
+        forget(ADDRESS)?;
+        assert_eq!(devices()?, []);
+        assert_eq!(search()?.iter().filter(|d| !d.known).count(), 1);
+        Ok(())
+    }
+}

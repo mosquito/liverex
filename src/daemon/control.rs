@@ -9,6 +9,7 @@ use std::{
     thread,
     time::Instant,
 };
+mod bluetooth;
 mod settings;
 mod templates;
 struct Capture {
@@ -122,6 +123,7 @@ pub struct Recorder {
     idle_start: Instant,
     tick: Instant,
     job: Option<export::Job>,
+    bluetooth: Option<mpsc::Receiver<bluetooth::Report>>,
 }
 /// How the recorder process ended.
 fn ending(status: std::process::ExitStatus) -> String {
@@ -226,7 +228,7 @@ impl Recorder {
         let exports = PathBuf::from(env::var("EXPORTS").unwrap_or("exports".into()));
         let s = json!({
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
-            "midiPorts": [], "journal": [],
+            "midiPorts": [], "bluetooth": null, "journal": [],
             "stopLocked": false, "fault": "", "projectId": null, "offline": [],
             "periods": [], "takes": [], "markers": [], "resumes": [], "exports": [], "used": 0, "ms": 0, "dropouts": 0,
             "beatOrigin": 0, "bpm": 120, "click": false, "drives": [],
@@ -249,6 +251,7 @@ impl Recorder {
             idle_start: Instant::now(),
             tick: Instant::now(),
             job: None,
+            bluetooth: None,
         };
         r.load_templates()?;
         r.parts = r.default_layout()?;
@@ -312,6 +315,17 @@ impl Recorder {
         self.s["canPlay"] = play.into();
         Ok(())
     }
+    fn refresh_midi(&mut self) {
+        let mut midi = list("midi").unwrap_or_default();
+        for port in array(&self.s["midiPorts"]) {
+            if array(&self.s["recording"]["midi"]).contains(&port["id"])
+                && !midi.iter().any(|d| d["id"] == port["id"])
+            {
+                midi.push(port.clone())
+            }
+        }
+        self.s["midiPorts"] = json!(midi);
+    }
     fn refresh(&mut self) -> Result<()> {
         if self.s["click"] != true {
             self.refresh_outputs()?;
@@ -330,15 +344,8 @@ impl Recorder {
             array(&self.s["banks"]),
             preferred.as_deref(),
         )?;
-        let mut midi = list("midi").unwrap_or_default();
-        for port in array(&self.s["midiPorts"]) {
-            if array(&self.s["recording"]["midi"]).contains(&port["id"])
-                && !midi.iter().any(|d| d["id"] == port["id"])
-            {
-                midi.push(port.clone())
-            }
-        }
-        self.s["midiPorts"] = json!(midi);
+        self.refresh_midi();
+        self.look_for_bluetooth();
         if self.cap.is_none() {
             let previous = array(&self.s["banks"]);
             let mut banks: Vec<_> = previous
@@ -535,6 +542,7 @@ impl Recorder {
             self.s["fault"] = "CLICK_ERROR".into();
             changed = true;
         }
+        changed |= self.poll_bluetooth();
         if let Some(job) = &mut self.job {
             if let Some(progress) = job.progress(&mut self.s["job"]) {
                 notify(&self.bus, "export.progress", &progress)
@@ -890,6 +898,9 @@ impl Recorder {
                 return self.template(method, p);
             }
             "devices.list" => return self.refresh(),
+            "bluetooth.search" | "bluetooth.connect" | "bluetooth.forget" => {
+                return self.start_bluetooth(method, p);
+            }
             "clock.set" => return platform::set_time(string(&p["local"])?),
             "usb.list" | "usb.mkdir" | "usb.mount" | "usb.eject" => {
                 return platform::usb(&mut self.s, method, p, &self.root, &self.exports);

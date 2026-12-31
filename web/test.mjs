@@ -209,6 +209,40 @@ test('the demo keeps, sends and deletes a local export', { timeout: 15000 }, asy
   assert.equal((await until((s) => s.code)).code, -32602);
 });
 
+test('the demo finds, connects and forgets a Bluetooth device', { timeout: 15000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'liverex-'));
+  const child = spawn(process.execPath, ['mock.mjs'], {
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', LIVEREX_PASSWORD: '', MOCK_RECORDINGS: root },
+  });
+  t.after(async () => {
+    if (child.kill()) await once(child, 'exit');
+    rmSync(root, { recursive: true, force: true });
+  });
+  const origin = String((await once(child.stdout, 'data'))[0]).trim();
+  const socket = new WebSocket(origin.replace('http:', 'ws:') + '/ws', { origin });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  let state;
+  socket.on('message', (data, binary) => {
+    if (!binary) state = JSON.parse(data).result ?? JSON.parse(data).params ?? state;
+  });
+  const until = async (check) => {
+    while (!state?.bluetooth || !check(state)) await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  const send = (method, params) => socket.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }));
+  send('bluetooth.search');
+  await until((s) => s.bluetooth.busy === 'search');
+  await until((s) => !s.bluetooth.busy && s.bluetooth.devices.length);
+  const [{ id, known }] = state.bluetooth.devices;
+  assert.equal(known, false);
+  const port = (s) => s.midiPorts.some((p) => p.id === id);
+  assert.ok(!port(state));
+  send('bluetooth.connect', { id });
+  await until((s) => port(s) && s.bluetooth.devices[0].known);
+  send('bluetooth.forget', { id });
+  await until((s) => !port(s) && !s.bluetooth.devices.length);
+});
+
 test('control and meter frames share one connection', { timeout: 5000 }, async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'liverex-'));
   let server, socket, messages;

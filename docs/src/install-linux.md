@@ -18,6 +18,13 @@ On Arch Linux:
 sudo pacman -S alsa-lib ffmpeg
 ```
 
+For [Bluetooth MIDI](midi.md#bluetooth-midi), install `bluez` in the same way and
+start its service:
+
+```sh
+sudo systemctl enable --now bluetooth
+```
+
 ## 2. Download and unpack
 
 Set the kind of your computer first:

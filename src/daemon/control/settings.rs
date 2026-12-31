@@ -233,6 +233,17 @@ impl Recorder {
         let rec = &saved["recording"];
         if let Some(bits @ (16..=24 | 32)) = rec["bits"].as_u64() {
             self.s["recording"]["bits"] = bits.into();
+            // The Bluetooth service may start later than LiveRex.
+            for id in array(&rec["midi"]) {
+                let ports = self.s["midiPorts"].as_array_mut().unwrap();
+                if let Some(address) = id
+                    .as_str()
+                    .and_then(|id| id.strip_prefix(crate::bluetooth::PREFIX))
+                    && !ports.iter().any(|d| d["id"] == *id)
+                {
+                    ports.push(json!({"id": id, "name": address, "type": "Bluetooth"}));
+                }
+            }
             self.s["recording"]["midi"] = json!(
                 array(&rec["midi"])
                     .iter()

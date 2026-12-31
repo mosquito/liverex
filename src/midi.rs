@@ -1,4 +1,4 @@
-use crate::{capture::Shared, output};
+use crate::{bluetooth, capture::Shared, output};
 use liverex::project::Project;
 use midir::MidiInput;
 use std::sync::{
@@ -10,15 +10,28 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub fn list() {
+    let mut wireless = bluetooth::devices().unwrap_or_default();
+    wireless.retain(|d| d.known);
     if let Ok(input) = MidiInput::new("LiveRex") {
         for p in input.ports() {
-            if let Ok(name) = input.port_name(&p) {
+            if let Ok(name) = input.port_name(&p)
+                // Some systems make a port of their own for the same device.
+                && !wireless
+                    .iter()
+                    .any(|d| name.starts_with(&format!("{0}:{0} Bluetooth", d.name)))
+            {
                 report!(
                     "{}",
                     serde_json::json!({"id":p.id(),"name":name,"type":"MIDI"})
                 );
             }
         }
+    }
+    for d in wireless {
+        report!(
+            "{}",
+            serde_json::json!({"id":d.id(),"name":d.name,"type":"Bluetooth"})
+        );
     }
 }
 
@@ -47,14 +60,32 @@ impl Port {
         }
     }
 
+    pub fn now(&self) -> i64 {
+        self.clock.since()
+    }
+
     /// Takes a message delivered at `time`. A late delivery is a late message:
-    /// nothing here knows when the key was pressed.
+    /// nothing here knows when the key was pressed. Only Bluetooth tells the time.
     pub fn receive(&mut self, time: i64, data: &[u8]) {
         // The estimate of time may step back a little, a port may not.
         self.last = self.clock.playing_at(time).max(self.last);
         let message = (self.last, self.id.clone(), data.to_vec());
         if self.tx.try_send(message).is_err() {
             self.lost.store(true, Relaxed);
+        }
+    }
+}
+
+enum Connection {
+    /// Receives as long as it exists.
+    System(#[expect(dead_code)] midir::MidiInputConnection<()>),
+    Bluetooth(bluetooth::Input),
+}
+impl Connection {
+    fn ready(&self) -> bool {
+        match self {
+            Self::System(_) => true,
+            Self::Bluetooth(input) => input.ready(),
         }
     }
 }
@@ -89,6 +120,14 @@ impl Inputs {
                     continue;
                 }
                 for id in &ids {
+                    if let Some(address) = id.strip_prefix(bluetooth::PREFIX) {
+                        active.entry(id.clone()).or_insert_with(|| {
+                            let port =
+                                Port::new(id.clone(), clock.clone(), tx.clone(), lost.clone());
+                            Connection::Bluetooth(bluetooth::Input::start(address.into(), port))
+                        });
+                        continue;
+                    }
                     let Ok(input) = MidiInput::new("LiveRex") else {
                         continue;
                     };
@@ -102,21 +141,20 @@ impl Inputs {
                             &port,
                             "LiveRex",
                             move |_, data, _| {
-                                let time = port_in.clock.since();
+                                let time = port_in.now();
                                 port_in.receive(time, data);
                             },
                             (),
                         ) {
-                            active.insert(id.clone(), conn);
+                            active.insert(id.clone(), Connection::System(conn));
                         }
                     } else {
                         active.remove(id);
                     }
                 }
-                output::state(
-                    "PORTS",
-                    serde_json::json!(active.keys().collect::<Vec<_>>()).to_string(),
-                );
+                let ready: Vec<_> = active.iter().filter(|(_, c)| c.ready()).collect();
+                let ready: Vec<_> = ready.into_iter().map(|(id, _)| id).collect();
+                output::state("PORTS", serde_json::json!(ready).to_string());
                 thread::park_timeout(Duration::from_secs(1));
             }
         });
@@ -142,6 +180,11 @@ impl Inputs {
             overflow: Arc::default(),
         };
         (inputs, tx)
+    }
+
+    #[cfg(test)]
+    pub fn next(&self, wait: Duration) -> anyhow::Result<(u64, String, Vec<u8>)> {
+        Ok(self.rx.recv_timeout(wait)?)
     }
 
     pub fn select(&self, ids: Vec<String>) {

@@ -1000,6 +1000,32 @@ dialog::backdrop {
 #ports [aria-pressed='true']::before {
   content: '✓';
 }
+#bluetooth,
+#bluetooth > div {
+  display: grid;
+  gap: 8px;
+}
+#bluetooth[hidden] {
+  display: none;
+}
+#bluetooth > div > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#bluetooth span {
+  overflow-wrap: anywhere;
+}
+#bluetooth button {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+#bluetooth p {
+  margin: 0;
+  font-size: 13px;
+}
 #midiMonitor {
   contain: size;
   overflow: auto;
