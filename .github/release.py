@@ -9,6 +9,8 @@
 
 TAG is the tag that started the workflow if you leave it out.
 Linux and Windows builds run as root on Debian for amd64, macOS builds on a Mac.
+The programs for the container image are the alpine ones. They build as root on
+Alpine for amd64, and "package" puts them where the Dockerfile takes them from.
 """
 
 import argparse
@@ -49,6 +51,8 @@ class Target:
     # The name of the Debian architecture that has the ALSA library.
     debian: str = ""
     emulator: str = ""
+    # The name of the Alpine architecture.
+    alpine: str = ""
 
 
 TARGETS = {
@@ -64,9 +68,20 @@ TARGETS = {
     ),
     "windows-amd64": Target("x86_64-pc-windows-gnu", "x86_64-w64-mingw32", ("g++-mingw-w64-x86-64",)),
     "windows-arm64": Target("aarch64-pc-windows-gnullvm", "aarch64-w64-mingw32"),
+    "alpine-amd64": Target("x86_64-unknown-linux-musl", alpine="x86_64"),
+    "alpine-arm64": Target("aarch64-unknown-linux-musl", alpine="aarch64"),
+    "alpine-riscv64": Target("riscv64gc-unknown-linux-musl", alpine="riscv64"),
     "macos-arm64": Target("aarch64-apple-darwin"),
     "macos-amd64": Target("x86_64-apple-darwin"),
 }
+
+
+# The libraries of the target, when it is not the processor of this computer.
+SYSROOT = Path("/opt/sysroot")
+# Alpine links Rust programs statically at first. The ALSA library comes only as a
+# shared one, and bindgen has to load libclang. Cargo's own setting for this leaves
+# out bindgen when it compiles for another processor.
+SHARED = Path("/usr/local/bin/rustc-shared")
 
 
 def run(*command, **options):
@@ -94,7 +109,9 @@ def set_version(tag):
 
 def tools(name):
     target = TARGETS[name]
-    if not name.startswith("macos"):
+    if target.alpine:
+        alpine_tools(target.alpine)
+    elif not name.startswith("macos"):
         packages = ["g++", "cmake", "make", "pkg-config", "libclang-dev", *target.packages]
         if target.debian:
             run("dpkg", "--add-architecture", target.debian)
@@ -106,6 +123,19 @@ def tools(name):
     if name == "windows-arm64":
         install_llvm()
     run("rustup", "target", "add", target.rust)
+
+
+def alpine_tools(arch):
+    libraries = ["alsa-lib-dev", "g++"]
+    run("apk", "add", "--no-cache", "clang", "clang-libclang", "cmake", "lld", "make", "pkgconf", *libraries)
+    SHARED.write_text('#!/bin/sh\nexec "$@" -C target-feature=-crt-static\n')
+    SHARED.chmod(0o755)
+    if arch != os.uname().machine:
+        shutil.copytree("/etc/apk", SYSROOT / "etc/apk", ignore=shutil.ignore_patterns("world", "arch"))
+        shutil.copytree(f"/usr/share/apk/keys/{arch}", SYSROOT / "etc/apk/keys", dirs_exist_ok=True)
+        # The scripts of the packages are for the other processor.
+        root = ["--root", str(SYSROOT), "--arch", arch, "--initdb", "--no-scripts", "--no-cache"]
+        run("apk", "add", *root, *libraries)
 
 
 def install_llvm():
@@ -134,6 +164,25 @@ def build(name):
             "PKG_CONFIG_ALLOW_CROSS": "1",
             "PKG_CONFIG_LIBDIR": f"/usr/lib/{gnu}/pkgconfig:/usr/share/pkgconfig",
         }
+    if target.alpine:
+        env["RUSTC_WRAPPER"] = str(SHARED)
+        if target.alpine != os.uname().machine:
+            rust = target.rust.replace("-", "_")
+            flags = [f"--target={target.alpine}-alpine-linux-musl", f"--sysroot={SYSROOT}", "-fuse-ld=lld"]
+            link = " ".join(f"-C link-arg={flag}" for flag in flags)
+            env |= {
+                f"CARGO_TARGET_{rust.upper()}_LINKER": "clang",
+                f"CARGO_TARGET_{rust.upper()}_RUSTFLAGS": link,
+                f"CC_{rust}": "clang",
+                f"CXX_{rust}": "clang++",
+                f"AR_{rust}": "ar",
+                f"CFLAGS_{rust}": " ".join(flags),
+                f"CXXFLAGS_{rust}": " ".join(flags),
+                f"BINDGEN_EXTRA_CLANG_ARGS_{rust}": " ".join(flags),
+                "PKG_CONFIG_ALLOW_CROSS": "1",
+                "PKG_CONFIG_LIBDIR": f"{SYSROOT}/usr/lib/pkgconfig",
+                "PKG_CONFIG_SYSROOT_DIR": str(SYSROOT),
+            }
     if name == "windows-arm64":
         env["PATH"] = f"{LLVM / 'bin'}{os.pathsep}{env['PATH']}"
         env[f"BINDGEN_EXTRA_CLANG_ARGS_{rust}"] = f"--target=aarch64-w64-windows-gnu --sysroot={LLVM / gnu}"
@@ -144,6 +193,11 @@ def build(name):
 
 def package(name):
     """The file name has no version, so that a link to the latest release stays the same."""
+    if TARGETS[name].alpine:
+        folder = DIST / name.removeprefix("alpine-")
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "target" / TARGETS[name].rust / "release/liverex", folder)
+        return
     windows = name.startswith("windows")
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as work:

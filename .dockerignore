@@ -1,11 +1,4 @@
-# Only what the build reads.
+# Only what the image takes.
 *
-!.cargo
-!Cargo.lock
-!Cargo.toml
 !LICENSE
-!samples
-!src
-!web
-web/node_modules
-web/recordings
+!dist/*/liverex
