@@ -1,10 +1,7 @@
-//! Local exports: the list, the download as one tar file, and the removal.
-//!
-//! The archive never exists on the disk. Its length is known beforehand, so the
-//! browser can show how much is left.
+//! Downloads as ZIP files: finished projects and local exports. Also the list of
+//! the exports and their removal.
 use super::*;
-use axum::body::Body;
-use std::io::Read;
+use zip::{Entry, Source};
 
 /// Checks the name of an export folder: `<project>-<format>-<random>`. Anything
 /// else in the folder is not ours to list, send or delete.
@@ -17,15 +14,7 @@ fn parse(name: &str) -> Option<(&str, &str)> {
     known.then_some((id, format))
 }
 
-struct Entry {
-    path: PathBuf,
-    /// Relative to the export, with slashes.
-    name: String,
-    size: u64,
-    modified: u64,
-}
-
-/// Every regular file below `dir`. Links are left out: the folder can be shared,
+/// Every regular file below `dir`, by its path from there. Links are left out: the folder can be shared,
 /// and a link could lead anywhere.
 fn entries(dir: &Path) -> Result<Vec<Entry>> {
     let mut found = vec![];
@@ -39,12 +28,11 @@ fn entries(dir: &Path) -> Result<Vec<Entry>> {
                 folders.push((entry.path(), format!("{name}/")));
             } else if kind.is_file() {
                 let info = entry.metadata()?;
-                let modified = info.modified()?.duration_since(std::time::UNIX_EPOCH);
                 found.push(Entry {
-                    path: entry.path(),
+                    source: Source::File(entry.path()),
                     name,
                     size: info.len(),
-                    modified: modified.map_or(0, |t| t.as_secs()),
+                    modified: zip::modified(&info),
                 });
             }
         }
@@ -118,130 +106,95 @@ fn erase(folders: Vec<PathBuf>) {
     });
 }
 
-/// What stands before a file in the archive. Names that are long or not ASCII
-/// and sizes from 8 GiB need an extended header first.
-fn head(name: &str, size: u64, modified: u64) -> Vec<u8> {
-    const LIMIT: u64 = 1 << 33;
-    let mut out = vec![];
-    if name.len() > 100 || !name.is_ascii() || size >= LIMIT {
-        let mut extended = record("path", name);
-        if size >= LIMIT {
-            extended.extend(record("size", &size.to_string()));
-        }
-        out.extend(block("PaxHeader", extended.len() as u64, modified, b'x'));
-        out.extend(&extended);
-        out.resize(out.len().next_multiple_of(512), 0);
-    }
-    let plain: String = name
-        .chars()
-        .map(|c| if c.is_ascii() { c } else { '_' })
-        .take(100)
-        .collect();
-    out.extend(block(&plain, size.min(LIMIT - 1), modified, b'0'));
-    out
-}
-
-/// `length key=value`, where the length counts itself.
-fn record(key: &str, value: &str) -> Vec<u8> {
-    let rest = key.len() + value.len() + 3;
-    let mut length = rest;
-    while length != rest + length.to_string().len() {
-        length = rest + length.to_string().len();
-    }
-    format!("{length} {key}={value}\n").into_bytes()
-}
-
-fn block(name: &str, size: u64, modified: u64, kind: u8) -> [u8; 512] {
-    let mut b = [0; 512];
-    let mut put = |at: usize, text: &str| b[at..at + text.len()].copy_from_slice(text.as_bytes());
-    put(0, name);
-    put(100, "0000644\0");
-    put(108, "0000000\0");
-    put(116, "0000000\0");
-    put(124, &format!("{size:011o}\0"));
-    put(136, &format!("{:011o}\0", modified.min((1 << 33) - 1)));
-    put(148, "        ");
-    put(257, "ustar\x0000");
-    b[156] = kind;
-    let sum: u32 = b.iter().map(|&v| u32::from(v)).sum();
-    b[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
-    b
-}
-
-/// The length of the archive and its parts one after the other.
-fn archive_of(
-    exports: &Path,
-    name: &str,
-) -> Result<(u64, tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>)> {
+fn export(exports: &Path, name: &str) -> Result<Vec<Entry>> {
     ensure!(parse(name).is_some(), "Unknown export");
     let dir = exports.join(name);
     ensure!(dir.symlink_metadata()?.is_dir(), "Unknown export");
-    let mut files = vec![];
-    let mut length = 1024;
-    for f in entries(&dir)? {
-        let head = head(&format!("{name}/{}", f.name), f.size, f.modified);
-        length += head.len() as u64 + f.size.next_multiple_of(512);
-        files.push((f, head));
+    let mut files = entries(&dir)?;
+    for f in &mut files {
+        f.name = format!("{name}/{}", f.name);
     }
-    let (tx, rx) = tokio::sync::mpsc::channel(4);
-    std::thread::spawn(move || {
-        give_way();
-        let send = |data: Vec<u8>| tx.blocking_send(Ok(data.into())).is_ok();
-        let run = || -> std::io::Result<()> {
-            for (f, head) in files {
-                let mut file = fs::File::open(&f.path)?;
-                if !send(head) {
-                    return Ok(());
-                }
-                let mut left = f.size;
-                while left > 0 {
-                    let mut data = vec![0; left.min(256 * 1024) as usize];
-                    file.read_exact(&mut data)?;
-                    left -= data.len() as u64;
-                    if left == 0 {
-                        data.resize(data.len() + (f.size.wrapping_neg() % 512) as usize, 0);
-                    }
-                    if !send(data) {
-                        return Ok(());
-                    }
-                }
-            }
-            send(vec![0; 1024]);
-            Ok(())
-        };
-        if let Err(e) = run() {
-            // The browser reports a broken download instead of a short archive.
-            let _ = tx.blocking_send(Err(e));
-        }
-    });
-    Ok((length, rx))
+    Ok(files)
 }
 
-pub async fn send(
-    State(s): State<Arc<Server>>,
-    axum::extract::Path(file): axum::extract::Path<String>,
+/// The files of a project, or `None` while it is not finished.
+fn project(root: &Path, id: &str) -> Result<Option<Vec<Entry>>> {
+    ensure!(archive::valid(id), "Unknown project");
+    let dir = root.join(id);
+    let db = archive::db(&dir)?;
+    let status: String = db.query_row("SELECT status FROM project WHERE id=1", [], |r| r.get(0))?;
+    if status != "finished" {
+        return Ok(None);
+    }
+    // Somebody may resume the project before the download ends. The copy of the
+    // database stays as it is and knows only the files that are complete now.
+    let temp = tempfile::tempdir()?;
+    let copy = temp.path().join("project.sqlite3");
+    db.execute(
+        "VACUUM INTO ?",
+        [copy.to_str().context("Invalid temporary path")?],
+    )?;
+    let saved = rusqlite::Connection::open(&copy)?;
+    let status: String =
+        saved.query_row("SELECT status FROM project WHERE id=1", [], |r| r.get(0))?;
+    if status != "finished" {
+        return Ok(None);
+    }
+    let paths = saved
+        .prepare("SELECT path FROM segments ORDER BY id")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(saved);
+    let data = fs::read(&copy)?;
+    let mut files = vec![Entry {
+        name: format!("{id}/project.sqlite3"),
+        size: data.len() as u64,
+        modified: zip::modified(&dir.join("project.sqlite3").metadata()?),
+        source: Source::Memory(data),
+    }];
+    for path in paths {
+        let file = archive::media(&dir, &path)?;
+        let info = file.metadata().with_context(|| format!("Missing {path}"))?;
+        files.push(Entry {
+            name: format!("{id}/{path}"),
+            size: info.len(),
+            modified: zip::modified(&info),
+            source: Source::File(file),
+        });
+    }
+    Ok(Some(files))
+}
+
+/// Sends what `find` returns for the name before `.zip`.
+async fn send(
+    s: Arc<Server>,
     h: HeaderMap,
+    file: String,
+    find: fn(&Server, &str) -> Result<Option<Vec<Entry>>>,
 ) -> Response {
     if !s.authenticated(&h) {
         return Code::UNAUTHORIZED.into_response();
     }
-    let Some(name) = file.strip_suffix(".tar").map(str::to_owned) else {
+    let Some(name) = file.strip_suffix(".zip").map(str::to_owned) else {
         return Code::NOT_FOUND.into_response();
     };
-    let disposition = format!("attachment; filename=\"{file}\"");
-    let opened = tokio::task::spawn_blocking(move || archive_of(&s.exports, &name)).await;
-    let Ok(Ok((length, rx))) = opened else {
-        return Code::NOT_FOUND.into_response();
-    };
-    let parts = futures_util::stream::unfold(rx, |mut rx| async {
-        rx.recv().await.map(|part| (part, rx))
-    });
-    let headers = [
-        (header::CONTENT_TYPE, "application/x-tar".to_owned()),
-        (header::CONTENT_LENGTH, length.to_string()),
-        (header::CONTENT_DISPOSITION, disposition),
-    ];
-    (headers, Body::from_stream(parts)).into_response()
+    let opened = tokio::task::spawn_blocking(move || {
+        let parts = find(&s, &name)?.map(zip::pack).transpose()?;
+        anyhow::Ok((name, parts))
+    })
+    .await;
+    match opened {
+        Ok(Ok((name, Some(parts)))) => zip::response(&name, parts),
+        Ok(Ok((_, None))) => (Code::CONFLICT, "Finish the project first").into_response(),
+        _ => Code::NOT_FOUND.into_response(),
+    }
+}
+type Name = axum::extract::Path<String>;
+pub async fn send_export(State(s): State<Arc<Server>>, file: Name, h: HeaderMap) -> Response {
+    send(s, h, file.0, |s, name| export(&s.exports, name).map(Some)).await
+}
+pub async fn send_project(State(s): State<Arc<Server>>, file: Name, h: HeaderMap) -> Response {
+    send(s, h, file.0, |s, id| project(&s.recordings, id)).await
 }
 
 #[cfg(test)]
@@ -249,16 +202,6 @@ mod tests {
     use super::*;
 
     const NAME: &str = "2026-12-26_19-30-00-STEMS-aB3dEf";
-
-    fn collect(exports: &Path, name: &str) -> Result<Vec<u8>> {
-        let (length, mut rx) = archive_of(exports, name)?;
-        let mut data = vec![];
-        while let Some(part) = rx.blocking_recv() {
-            data.extend(part?);
-        }
-        assert_eq!(data.len() as u64, length);
-        Ok(data)
-    }
 
     #[test]
     fn lists_sends_and_deletes_only_exports() -> Result<()> {
@@ -286,7 +229,7 @@ mod tests {
             "2026-12-26_19-30-00-STEMS-../x",
             "2026-12-26_19-30-00-STEMS-none",
         ] {
-            assert!(archive_of(root.path(), bad).is_err(), "{bad}");
+            assert!(export(root.path(), bad).is_err(), "{bad}");
             assert!(delete(root.path(), bad).is_err(), "{bad}");
         }
         delete(root.path(), NAME)?;
@@ -305,8 +248,24 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn unpack(files: Vec<Entry>) -> Result<tempfile::TempDir> {
+        let out = tempfile::tempdir()?;
+        let file = out.path().join("x.zip");
+        fs::write(&file, zip::collect(zip::pack(files)?)?)?;
+        // Any warning about the structure is an error here.
+        let done = Command::new("unzip")
+            .arg("-q")
+            .arg(&file)
+            .arg("-d")
+            .arg(out.path())
+            .output()?;
+        assert!(done.status.success() && done.stderr.is_empty(), "{done:?}");
+        Ok(out)
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn tar_unpacks_to_the_same_files() -> Result<()> {
+    fn an_export_unpacks_to_the_same_files() -> Result<()> {
         let root = tempfile::tempdir()?;
         let dir = root.path().join(NAME);
         let deep = format!("media/{}", "long ".repeat(30));
@@ -324,16 +283,7 @@ mod tests {
             expected.push((name, data));
         }
         std::os::unix::fs::symlink("/etc/hostname", dir.join("link"))?;
-        let out = tempfile::tempdir()?;
-        let file = out.path().join("x.tar");
-        fs::write(&file, collect(root.path(), NAME)?)?;
-        let done = Command::new("tar")
-            .arg("-xf")
-            .arg(&file)
-            .arg("-C")
-            .arg(out.path())
-            .output()?;
-        assert!(done.status.success() && done.stderr.is_empty(), "{done:?}");
+        let out = unpack(export(root.path(), NAME)?)?;
         for (name, data) in expected {
             assert!(
                 fs::read(out.path().join(NAME).join(&name))? == data,
@@ -344,17 +294,47 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
-    fn sizes_beyond_the_old_limit_have_an_extended_header() {
-        let size = 9_u64 << 30;
-        let head = head("a.wav", size, 0);
-        assert_eq!(head.len(), 3 * 512);
-        let text = String::from_utf8_lossy(&head[512..1024]);
-        assert!(
-            text.starts_with("14 path=a.wav\n19 size=9663676416\n"),
-            "{text}"
-        );
-        assert_eq!(record("path", &"x".repeat(89)).len(), 98);
-        assert!(record("path", &"x".repeat(92)).starts_with(b"102 "));
+    fn a_finished_project_unpacks_with_its_recordings() -> Result<()> {
+        const ID: &str = "2026-12-26_19-30-00";
+        const FILE: &str = "media/XR18/multitrack-2026-12-26_19-30-00.wv";
+        let root = tempfile::tempdir()?;
+        let base = root.path().canonicalize()?;
+        let dir = base.join(ID);
+        fs::create_dir_all(dir.join("media/XR18"))?;
+        fs::write(dir.join(FILE), vec![5; 300_000])?;
+        fs::write(dir.join("media/XR18/unknown.wv"), "not in the project")?;
+        let db = rusqlite::Connection::open(dir.join("project.sqlite3"))?;
+        db.execute_batch(&format!(
+            "CREATE TABLE project(id INTEGER, status TEXT);
+             INSERT INTO project VALUES(1,'active');
+             CREATE TABLE segments(id INTEGER, path TEXT);
+             INSERT INTO segments VALUES(1,'{FILE}');"
+        ))?;
+        assert!(project(&base, ID)?.is_none());
+        db.execute("UPDATE project SET status='finished'", [])?;
+        let files = project(&base, ID)?.unwrap();
+        // The project goes on before the download has started.
+        db.execute("UPDATE project SET status='active'", [])?;
+        let out = unpack(files)?;
+        let copy = out.path().join(ID);
+        assert!(fs::read(copy.join(FILE))? == vec![5; 300_000]);
+        assert!(!copy.join("media/XR18/unknown.wv").exists());
+        let status: String = rusqlite::Connection::open(copy.join("project.sqlite3"))?.query_row(
+            "SELECT status FROM project",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(status, "finished");
+        db.execute("UPDATE project SET status='finished'", [])?;
+        for path in ["../secret", "media/XR18/../../secret.wv"] {
+            db.execute("UPDATE segments SET path=?", [path])?;
+            assert!(project(&base, ID).is_err(), "{path}");
+        }
+        for bad in ["", "..", "2026-12-26_19-30-01", "2026-12-26_19-30-0/"] {
+            assert!(project(&base, bad).is_err(), "{bad}");
+        }
+        Ok(())
     }
 }

@@ -504,6 +504,9 @@ impl Recorder {
         let rate = num(&self.s["recording"]["rate"]).max(1);
         (f * 1000 + rate / 2) / rate
     }
+    pub fn recordings(&self) -> &Path {
+        &self.root
+    }
     pub fn exports(&self) -> &Path {
         &self.exports
     }

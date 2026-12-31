@@ -3,6 +3,7 @@ mod control;
 mod download;
 mod export;
 mod platform;
+mod zip;
 use anyhow::{Context, Result, bail, ensure};
 use axum::{
     Router,
@@ -41,6 +42,7 @@ struct Server {
     origin: Option<String>,
     events: Events,
     exports: PathBuf,
+    recordings: PathBuf,
     control: Mutex<control::Recorder>,
 }
 fn now() -> i64 {
@@ -294,12 +296,14 @@ pub async fn run() -> Result<()> {
         origin,
         events,
         exports: control.exports().to_owned(),
+        recordings: control.recordings().to_owned(),
         control: Mutex::new(control),
     });
     let app = Router::new()
         .route("/session", get(session).post(login))
         .route("/ws", get(upgrade))
-        .route("/exports/{file}", get(download::send))
+        .route("/exports/{file}", get(download::send_export))
+        .route("/projects/{file}", get(download::send_project))
         .fallback(get(files))
         .layer(DefaultBodyLimit::max(1024))
         .layer(axum::middleware::map_response(

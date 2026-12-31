@@ -1055,7 +1055,7 @@ function drawExports() {
     row.innerHTML = `<span><strong>${escapeText(title)}</strong><small>${escapeText(kind)} · ${sizeLabel(item.size)} · Exported ${escapeText(projectLabel(item.timestamp))}</small></span>
       <a download>Download</a><button class="hold">Hold to delete</button>`;
     const link = row.querySelector('a');
-    link.href = '/exports/' + encodeURIComponent(item.name) + '.tar';
+    link.href = '/exports/' + encodeURIComponent(item.name) + '.zip';
     link.setAttribute('aria-label', 'Download ' + kind + ' of ' + title);
     const remove = row.querySelector('button');
     remove.setAttribute('aria-label', 'Hold to delete ' + kind + ' of ' + title);
@@ -1067,6 +1067,9 @@ function drawExports() {
     box.append(row);
   }
 }
+// The recording itself, packed while it is sent. It needs no export first.
+const downloadLink = (project) =>
+  project.incomplete ? '' : `<a download href="/projects/${project.id}.zip">Download</a>`;
 function drawProjects() {
   const { projectId, archive, recording, job } = state;
   const project = archive.find((p) => p.id === selectedProject);
@@ -1160,7 +1163,7 @@ function drawProjects() {
     <h2>${projectLabel(project.id)}</h2>
     <p>${escapeText(project.inputs.join(' + '))} · ${project.rate / 1000} kHz · ${project.bits} bit · ${time(project.duration)} · ${sizeLabel(project.size)}</p>
     <button id="resumeProject"></button><p id="resumeHint"></p>
-    <div class="projectActions"><button id="exportProject">Export</button><button id="exportUsb">Export to USB</button></div>
+    <div class="projectActions"><button id="exportProject">Export</button><button id="exportUsb">Export to USB</button>${downloadLink(project)}</div>
     ${project.share ? `<details class="period"><summary>SMB</summary><code>${escapeText(project.share)}</code></details>` : ''}
     <p>${escapeText(project.reason ?? '')}</p>
     ${project.incomplete ? '<button id="recover">Recover complete audio blocks</button>' : ''}
@@ -1190,7 +1193,7 @@ function drawProjects() {
     ${project.incomplete ? '<button id="recover">Recover project · Demo</button>' : ''}
     <button id="resumeProject"></button>
     <p id="resumeHint"></p>
-    <div class="projectActions"><button id="exportProject">Export</button><button id="exportUsb">Export to USB</button></div>
+    <div class="projectActions"><button id="exportProject">Export</button><button id="exportUsb">Export to USB</button>${downloadLink(project)}</div>
     <h3>Recording periods · ${project.periods.length}</h3>
     ${project.periods
       .map(

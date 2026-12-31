@@ -59,20 +59,21 @@ function session(req, res) {
   });
 }
 
-// Archives of the demo exports by name.
+// Archives of the demo exports by name, and the way to pack a demo project.
 export const archives = new Map();
+export const projects = { pack: () => undefined };
 export const server = createServer((req, res) => {
   if (req.url === '/session') return session(req, res);
   res.setHeader('Cache-Control', 'no-store');
-  const file = req.url.match(/^\/exports\/([\w-]+\.tar)$/)?.[1];
+  const [, kind, file] = req.url.match(/^\/(exports|projects)\/([\w-]+)\.zip$/) ?? [];
   if (file) {
     if (!signedIn(req)) return res.writeHead(401).end();
-    const archive = archives.get(file);
+    const archive = kind === 'exports' ? archives.get(file) : projects.pack(file);
     if (!archive) return res.writeHead(404).end();
     res.writeHead(200, {
-      'Content-Type': 'application/x-tar',
+      'Content-Type': 'application/zip',
       'Content-Length': archive.length,
-      'Content-Disposition': `attachment; filename="${file}"`,
+      'Content-Disposition': `attachment; filename="${file}.zip"`,
     });
     return res.end(archive);
   }

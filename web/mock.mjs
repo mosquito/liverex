@@ -4,7 +4,7 @@ import { usbError, usbFiles, exportPlan, gigabytesPerHour } from './projects.mjs
 import { metroSettings, outputs, clickControls, devices, midiPorts } from './recording.mjs';
 import { defaults, restoreGates, updateChannels } from './channels.mjs';
 import { WebSocket } from 'ws';
-import { archives, server, ws } from './server.mjs';
+import { archives, projects, server, ws } from './server.mjs';
 let started = performance.now();
 const elapsed = () => Math.floor(performance.now() - started);
 const names = [
@@ -194,23 +194,43 @@ function snapshot() {
   };
 }
 // The demo has no sound, so its archives contain the right names and empty files.
-function emptyTar(folder, files) {
-  const heads = files.map((file) => {
-    const head = Buffer.alloc(512);
-    head.write(folder + '/' + file.path, 0, 100);
-    head.write('0000644\0' + '0000000\0'.repeat(2) + '0'.repeat(11) + '\0' + '0'.repeat(11) + '\0        0', 100);
-    head.write('ustar\x0000', 257);
-    head.write(head.reduce((a, b) => a + b, 0).toString(8).padStart(6, '0') + '\0 ', 148);
-    return head;
-  });
-  return Buffer.concat([...heads, Buffer.alloc(1024)]);
+function emptyZip(folder, files) {
+  const heads = [];
+  const directory = [];
+  let offset = 0;
+  for (const file of files) {
+    const name = Buffer.from(folder + '/' + file.path);
+    // Version, flags for UTF-8, method, time, date, checksum, sizes, lengths.
+    const common = Buffer.alloc(26);
+    common.writeUInt16LE(20, 0);
+    common.writeUInt16LE(1 << 11, 2);
+    common.writeUInt16LE((1 << 5) | 1, 8);
+    common.writeUInt16LE(name.length, 22);
+    const head = Buffer.concat([Buffer.from('PK\x03\x04'), common, name]);
+    const rest = Buffer.alloc(14);
+    rest.writeUInt32LE(offset, 10);
+    directory.push(Buffer.from('PK\x01\x02\x14\0'), common, rest, name);
+    heads.push(head);
+    offset += head.length;
+  }
+  const list = Buffer.concat(directory);
+  const end = Buffer.alloc(18);
+  end.writeUInt16LE(files.length, 4);
+  end.writeUInt16LE(files.length, 6);
+  end.writeUInt32LE(list.length, 8);
+  end.writeUInt32LE(offset, 12);
+  return Buffer.concat([...heads, list, Buffer.from('PK\x05\x06'), end]);
 }
+projects.pack = (id) => {
+  const project = archive.find((p) => p.id === id && !p.incomplete);
+  return project && emptyZip(id, usbFiles(project, { format: 'Copy', size: project.size }));
+};
 function keepExport() {
   const name = `${job.id}-${job.format}-${randomBytes(3).toString('hex')}`;
   const files = usbFiles(archive.find((a) => a.id === job.id), job);
   const media = { ALAC: 'M4A', AAC: 'M4A', Vorbis: 'OGG', WavPack: 'WV' };
   const codec = job.codec ?? job.media ?? 'WavPack';
-  archives.set(name + '.tar', emptyTar(name, files));
+  archives.set(name, emptyZip(name, files));
   exportList.unshift({
     name,
     id: job.id,
@@ -505,7 +525,7 @@ function command(method, p) {
       if (index < 0) throw invalid;
       account();
       const [gone] = exportList.splice(index, 1);
-      archives.delete(gone.name + '.tar');
+      archives.delete(gone.name);
       storage.disk += gone.size;
       break;
     }

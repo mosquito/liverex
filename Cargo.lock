@@ -956,6 +956,7 @@ dependencies = [
  "axum",
  "chrono",
  "cpal",
+ "crc32fast",
  "fs2",
  "futures-util",
  "getrandom 0.3.4",

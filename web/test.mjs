@@ -141,10 +141,13 @@ test('require a signed cookie and matching origin on ' + (live ? 'Rust' : 'demo'
   assert.equal((await fetch(origin + '/session', { headers: options.headers })).status, 204);
   const forged = options.headers.Cookie.replace(/=./, '=9');
   assert.equal((await fetch(origin + '/session', { headers: { Cookie: forged } })).status, 401);
-  const link = `${origin}/exports/${name}.tar`;
+  const link = `${origin}/exports/${name}.zip`;
   assert.equal((await fetch(link)).status, 401);
   assert.equal((await fetch(link, { headers: options.headers })).status, live ? 200 : 404);
-  assert.equal((await fetch(`${origin}/exports/..%2f${name}.tar`, { headers: options.headers })).status, 404);
+  assert.equal((await fetch(`${origin}/exports/..%2f${name}.zip`, { headers: options.headers })).status, 404);
+  const project = `${origin}/projects/2000-01-01_00-00-00.zip`;
+  assert.equal((await fetch(project)).status, 401);
+  assert.equal((await fetch(project, { headers: options.headers })).status, 404);
   const socket = new WebSocket(url, options);
   t.after(() => socket.terminate());
   await once(socket, 'open');
@@ -185,14 +188,23 @@ test('the demo keeps, sends and deletes a local export', { timeout: 15000 }, asy
   const [item] = (await until((s) => s.exports?.length)).exports;
   assert.equal(item.id, id);
   assert.equal(item.media, 'FLAC');
-  const response = await fetch(`${origin}/exports/${item.name}.tar`);
+  const response = await fetch(`${origin}/exports/${item.name}.zip`);
   assert.equal(response.status, 200);
-  const list = execFileSync('tar', ['-tf', '-'], { input: Buffer.from(await response.arrayBuffer()) });
-  assert.match(String(list), new RegExp(`^${item.name}/session.rpp\n${item.name}/media/Input 01.flac\n`));
+  const names = async (response) => {
+    const file = join(root, 'x.zip');
+    writeFileSync(file, Buffer.from(await response.arrayBuffer()));
+    execFileSync('unzip', ['-tq', file]);
+    return String(execFileSync('unzip', ['-Z1', file]));
+  };
+  assert.match(await names(response), new RegExp(`^${item.name}/session.rpp\n${item.name}/media/Input 01.flac\n`));
+  const project = await fetch(`${origin}/projects/${id}.zip`);
+  assert.equal(project.status, 200);
+  assert.match(await names(project), new RegExp(`^${id}/project.sqlite3\n${id}/media/`));
+  assert.equal((await fetch(`${origin}/projects/2000-01-01_00-00-00.zip`)).status, 404);
   states.length = 0;
   send(3, 'export.delete', { name: item.name });
   assert.deepEqual((await until((s) => s.exports)).exports, []);
-  assert.equal((await fetch(`${origin}/exports/${item.name}.tar`)).status, 404);
+  assert.equal((await fetch(`${origin}/exports/${item.name}.zip`)).status, 404);
   send(4, 'export.delete', { name: item.name });
   assert.equal((await until((s) => s.code)).code, -32602);
 });
@@ -874,13 +886,14 @@ test(
     const { exports } = (await request(c, 'state.get')).result;
     assert.deepEqual(exports.map((e) => e.format).sort(), ['RPP', 'STEMS']);
     for (const { name } of exports) {
-      const link = `${origin}/exports/${name}.tar`;
+      const link = `${origin}/exports/${name}.zip`;
       const response = await fetch(link);
       assert.equal(response.status, 200);
       const data = Buffer.from(await response.arrayBuffer());
       assert.equal(data.length, Number(response.headers.get('content-length')));
-      const out = mkdtempSync(join(tmpdir(), 'liverex-tar-'));
-      execFileSync('tar', ['-xf', '-', '-C', out], { input: data });
+      const out = mkdtempSync(join(tmpdir(), 'liverex-zip-'));
+      writeFileSync(join(out, 'x.zip'), data);
+      execFileSync('unzip', ['-q', join(out, 'x.zip'), '-d', out]);
       const folder = (await request(c, 'state.get')).result.job.path.replace(/[^/\\]+$/, name);
       const files = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
       assert.ok(files.length);
@@ -893,6 +906,20 @@ test(
       assert.equal((await fetch(link)).status, 404);
     }
     assert.deepEqual((await request(c, 'state.get')).result.exports, []);
+    // The project itself comes without an export.
+    {
+      const response = await fetch(`${origin}/projects/${project.id}.zip`);
+      assert.equal(response.status, 200);
+      const out = mkdtempSync(join(tmpdir(), 'liverex-zip-'));
+      writeFileSync(join(out, 'x.zip'), Buffer.from(await response.arrayBuffer()));
+      execFileSync('unzip', ['-q', join(out, 'x.zip'), '-d', out]);
+      const media = readdirSync(join(root, project.id, 'media'), { recursive: true, withFileTypes: true });
+      for (const f of media.filter((f) => f.isFile())) {
+        const path = join(f.parentPath, f.name);
+        assert.ok(readFileSync(path).equals(readFileSync(join(out, path.slice(root.length)))), path);
+      }
+      rmSync(out, { recursive: true });
+    }
     assert.ok((await request(c, 'export.delete', { name: '../' + project.id })).error);
     assert.ok(readdirSync(join(root, project.id)).includes('project.sqlite3'));
     // Project names have one-second resolution.

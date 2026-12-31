@@ -9,7 +9,7 @@ can export the same project as often as you like.
 | --- | --- | --- |
 | **RPP** | A project for [REAPER](https://www.reaper.fm) with named tracks, pictures, takes, markers, MIDI and a [tempo map](metronome.md#the-tempo-goes-into-the-project) | You mix in REAPER |
 | **STEMS** | One file for each channel and the MIDI files | You use any other program, or send the tracks to somebody |
-| **LiveRex** | A complete copy of the project (USB only) | You want a backup |
+| **LiveRex** | A complete copy of the project (USB or [download](#download-the-whole-project)) | You want a backup |
 
 > [!IMPORTANT]
 > **RPP** and **LiveRex** contain the whole evening, with the talk between the
@@ -46,14 +46,28 @@ Finished exports stand under the list of projects, the newest first.
 ![The list of local exports](images/exports.png)
 
 - **Download** saves an **RPP** or **STEMS** export on the device where the page
-  is open, as one `.tar` file. macOS and Linux open it with a double click, and
-  so does Windows 11. On older Windows use [7-Zip](https://www.7-zip.org). The
-  recorder packs the file while it sends it, so it needs no extra space.
+  is open, as one `.zip` file. The recorder packs the file while it sends it, so
+  it needs no extra space.
 - **Hold to delete** removes the export and frees its space. The recording stays,
   so you can export it again.
 
 You can download while a recording runs. Over Wi-Fi a long evening takes a while,
 so a small format such as Opus helps.
+
+## Download the whole project
+
+Open a finished project and press **Download**. You get the recording as it is:
+the database and the WavPack files, in one `.zip` file. It is the same as
+**LiveRex** on a USB drive. There is nothing to wait for and no space is needed
+on the recorder. To open the music in another program, export it instead.
+
+A program or a script can fetch it as well, from `/projects/<name>.zip`, for
+example `/projects/2026-12-26_19-30-00.zip`. With a password it needs the cookie
+that the page gets when you sign in.
+
+> [!NOTE]
+> The old Linux command `unzip` may refuse a file over 4 GB with the words
+> "overlapped components". The file is fine. Use `7z x` or `bsdtar -xf` instead.
 
 ## Audio format
 
