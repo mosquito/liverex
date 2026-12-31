@@ -432,6 +432,7 @@ impl Input {
             device.build_input_stream(
                 buffered(config),
                 move |data: &[T], info| {
+                    crate::backend::urgent();
                     let ts = info.timestamp();
                     let age = ts.callback.duration_since(ts.capture).as_nanos() as i64;
                     self.accept(data, self.shared.since() - age);

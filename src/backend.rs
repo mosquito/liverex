@@ -230,6 +230,33 @@ impl Filter {
     }
 }
 
+/// Called on the thread of a stream, from its callback. A busy computer must not
+/// push this thread aside. The number is the one PipeWire gives to its clients,
+/// below its own server. Threads that write files or encode stay as they are.
+#[cfg(target_os = "linux")]
+pub fn urgent() {
+    use std::{cell::Cell, sync::Once};
+    const PRIORITY: i32 = 83;
+    static WARNED: Once = Once::new();
+    thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
+    if DONE.replace(true) || !shared() {
+        return;
+    }
+    let param = libc::sched_param {
+        sched_priority: PRIORITY,
+    };
+    let policy = libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK;
+    // SAFETY: it reads `param` and changes only the calling thread.
+    if unsafe { libc::sched_setscheduler(0, policy, &param) } != 0 {
+        let e = std::io::Error::last_os_error();
+        WARNED.call_once(|| {
+            eprintln!("No realtime priority for the sound, a busy computer can interrupt it: {e}")
+        });
+    }
+}
+#[cfg(not(target_os = "linux"))]
+pub fn urgent() {}
+
 /// Whether other programs share the devices with LiveRex.
 pub fn shared() -> bool {
     #[cfg(target_os = "linux")]
