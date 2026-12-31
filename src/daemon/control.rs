@@ -10,6 +10,7 @@ use std::{
     thread,
     time::Instant,
 };
+mod audio;
 mod bluetooth;
 mod events;
 mod routing;
@@ -131,6 +132,7 @@ pub struct Recorder {
     tick: Instant,
     job: Option<export::Job>,
     router: crate::routes::Router,
+    patchbay: Option<audio::Patchbay>,
     bluetooth: Option<mpsc::Receiver<bluetooth::Report>>,
     log: events::Log,
 }
@@ -269,7 +271,7 @@ impl Recorder {
         let exports = PathBuf::from(env::var("EXPORTS").unwrap_or("exports".into()));
         let s = json!({
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
-            "midiPorts": [], "midiOutputs": [], "routes": [], "bluetooth": null, "journal": [], "problems": [],
+            "midiPorts": [], "midiOutputs": [], "routes": [], "audioInputs": [], "audioOutputs": [], "audioRoutes": [], "bluetooth": null, "journal": [], "problems": [],
             "sound": {"system": crate::backend::name(), "fallback": crate::backend::fallback()},
             "stopLocked": false, "fault": "", "projectId": null, "offline": [],
             "periods": [], "takes": [], "markers": [], "resumes": [], "exports": [], "used": 0, "ms": 0, "dropouts": 0,
@@ -294,6 +296,7 @@ impl Recorder {
             tick: Instant::now(),
             job: None,
             router: crate::routes::Router::start(),
+            patchbay: audio::start(),
             bluetooth: None,
             log: Default::default(),
         };
@@ -356,6 +359,7 @@ impl Recorder {
         }
         let play = !outputs.is_empty();
         self.outputs = outputs;
+        self.list_audio_outputs();
         self.s["outputs"] = destinations;
         self.s["canPlay"] = play.into();
         Ok(())
@@ -370,6 +374,7 @@ impl Recorder {
             self.refresh_outputs()?;
         }
         self.inputs = list("inputs")?;
+        self.list_audio_inputs();
         let preferred = env::var("LIVEREX_INPUT").ok().map(|id| {
             let device = found(&json!(id), &self.inputs).and_then(|d| d["id"].as_str());
             device.map(String::from).unwrap_or(id)
@@ -550,6 +555,7 @@ impl Recorder {
         }
         changed |= self.poll_bluetooth();
         changed |= self.poll_router();
+        changed |= self.poll_patchbay();
         if let Some(job) = &mut self.job {
             if let Some(progress) = job.progress(&mut self.s["job"]) {
                 notify(&self.bus, "export.progress", &progress)
@@ -943,6 +949,7 @@ impl Recorder {
                 return self.start_bluetooth(method, p);
             }
             "route.set" | "route.delete" => return self.set_route(method, p),
+            "audio.route.set" | "audio.route.delete" => return self.set_audio_route(method, p),
             "clock.set" => return platform::set_time(string(&p["local"])?),
             "usb.list" | "usb.mkdir" | "usb.mount" | "usb.eject" => {
                 return platform::usb(&mut self.s, method, p, &self.root, &self.exports);

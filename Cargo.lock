@@ -1074,6 +1074,7 @@ dependencies = [
  "iana-time-zone",
  "libc",
  "midir",
+ "pipewire",
  "resvg",
  "rtrb",
  "rubato",

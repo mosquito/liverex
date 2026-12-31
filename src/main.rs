@@ -14,6 +14,8 @@ mod click;
 mod daemon;
 mod midi;
 mod output;
+#[cfg(target_os = "linux")]
+mod patchbay;
 mod routes;
 
 use anyhow::{Result, bail, ensure};

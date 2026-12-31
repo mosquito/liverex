@@ -254,6 +254,7 @@ impl Recorder {
             }
         }
         self.restore_routes(&saved["routes"]);
+        self.restore_audio_routes(&saved["audioRoutes"]);
         let rec = &saved["recording"];
         if let Some(bits @ (16..=24 | 32)) = rec["bits"].as_u64() {
             self.s["recording"]["bits"] = bits.into();
