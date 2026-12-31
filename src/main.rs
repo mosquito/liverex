@@ -26,7 +26,19 @@ use liverex::{
 };
 use std::path::Path;
 
+/// The kernel joins the memory of a program into huge pages every ten seconds. The
+/// thread that does it has the lowest priority and locks the memory meanwhile, so
+/// on a busy computer the sound waits for it for 100 ms and more. The processes
+/// that start from here inherit this.
+#[cfg(target_os = "linux")]
+fn keep_small_pages() {
+    // SAFETY: it only sets a flag of this process. Without it everything works.
+    unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0) };
+}
+
 fn main() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    keep_small_pages();
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     backend::select(&mut args)?;
     if args == ["serve"] {

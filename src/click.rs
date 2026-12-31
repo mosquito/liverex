@@ -227,6 +227,7 @@ pub fn start(
                 d.build_output_stream(
                     crate::capture::buffered(&cfg),
                     move |out: &mut [$sample], _| {
+                        crate::backend::urgent();
                         if let Ok(current) = mix.try_lock() {
                             player.period = step_frames(rate, current.bpm, unit, division);
                             player.origin = current.origin * rate as f64;
