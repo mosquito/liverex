@@ -273,7 +273,8 @@ impl Recorder {
         fs::create_dir_all(&root)?;
         let root = root.canonicalize()?;
         let exports = PathBuf::from(env::var("EXPORTS").unwrap_or("exports".into()));
-        let trash = trash::Trash::new(&root);
+        let mut trash = trash::Trash::new(&root);
+        trash.start([&root, &exports])?;
         let s = json!({
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
             "midiPorts": [], "midiOutputs": [], "routes": [], "audioInputs": [], "audioOutputs": [], "audioRoutes": [], "bluetooth": null, "journal": [], "problems": [],
@@ -492,6 +493,25 @@ impl Recorder {
         self.log(format!("{id} moved to the trash"));
         Ok(())
     }
+    fn poll_trash(&mut self) -> bool {
+        let erased: Vec<_> = self
+            .trash
+            .erased
+            .iter()
+            .flat_map(|e| e.try_iter())
+            .collect();
+        for trash::Erased { names, reason } in &erased {
+            let count = names.len();
+            let mut list = names[..count.min(5)].join(", ");
+            if count > 5 {
+                list += &format!(" and {} more", count - 5);
+            }
+            self.write(
+                json!({"message": format!("Erased from the trash: {list}"), "reason": reason}),
+            );
+        }
+        !erased.is_empty()
+    }
     fn storage(&mut self) -> Result<()> {
         let mut storage = json!({"disk":fs2::available_space(&self.root)? as f64/1e9,"total":fs2::total_space(&self.root)? as f64/1e9});
         if let Some(cap) = &self.cap {
@@ -583,6 +603,7 @@ impl Recorder {
         changed |= self.poll_bluetooth();
         changed |= self.poll_router();
         changed |= self.poll_patchbay();
+        changed |= self.poll_trash();
         if let Some(job) = &mut self.job {
             if let Some(progress) = job.progress(&mut self.s["job"]) {
                 notify(&self.bus, "export.progress", &progress)

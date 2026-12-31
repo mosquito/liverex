@@ -38,9 +38,10 @@ For a new evening, a new project is usually easier to find later.
 
 ## Free some space
 
-LiveRex never deletes a recording by itself. To make space:
+LiveRex never deletes a recording by itself, except from the trash. To make space:
 
 1. [Copy the project](export.md) to another disk.
 2. Open the copy and listen to it.
 3. Open the old project on the page and hold **Hold to delete**. It moves to
-   [the trash](files.md#the-trash).
+   [the trash](files.md#the-trash), and the space becomes free when LiveRex erases
+   it there: after 30 days, or earlier when the disk becomes full.
