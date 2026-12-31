@@ -231,7 +231,7 @@ impl Recorder {
             "periods": [], "takes": [], "markers": [], "resumes": [], "exports": [], "used": 0, "ms": 0, "dropouts": 0,
             "beatOrigin": 0, "bpm": 120, "click": false, "drives": [],
             "recording": {"midi": [], "inputs": [], "bits": 18, "count": 0},
-            "clock": {"zone": iana_time_zone::get_timezone().unwrap_or("UTC".into()), "ntp": null}
+            "clock": {"zone": platform::zone(), "ntp": null}
         });
         let mut r = Self {
             parts: json!({}),
@@ -516,10 +516,12 @@ impl Recorder {
     pub fn capturing(&self) -> bool {
         self.cap.is_some()
     }
-    pub fn set_ntp(&mut self, ntp: Option<bool>) {
-        let value = json!(ntp);
-        if self.s["clock"]["ntp"] != value {
-            self.s["clock"]["ntp"] = value;
+    pub fn set_clock(&mut self, zone: String, ntp: Option<bool>) {
+        let (zone, ntp) = (json!(zone), json!(ntp));
+        let clock = &mut self.s["clock"];
+        if clock["zone"] != zone || clock["ntp"] != ntp {
+            clock["zone"] = zone;
+            clock["ntp"] = ntp;
             self.update_time();
             notify(&self.bus, "state.changed", &self.s);
         }

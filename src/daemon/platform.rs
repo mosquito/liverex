@@ -32,6 +32,9 @@ fn any_active(states: &str) -> Option<bool> {
     states.peek()?;
     Some(states.any(|s| matches!(s, "active" | "activating" | "reloading")))
 }
+pub fn zone() -> String {
+    iana_time_zone::get_timezone().unwrap_or("UTC".into())
+}
 /// Must not disturb the system: it runs again and again.
 pub fn ntp() -> Option<bool> {
     let value = match env::consts::OS {

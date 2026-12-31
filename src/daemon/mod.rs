@@ -320,10 +320,12 @@ pub async fn run() -> Result<()> {
         loop {
             // The answer is not worth any risk to a recording.
             if !clock.control.lock().unwrap().capturing() {
-                let Ok(ntp) = tokio::task::spawn_blocking(platform::ntp).await else {
+                // The recorder may be carried to another time zone.
+                let look = || (platform::zone(), platform::ntp());
+                let Ok((zone, ntp)) = tokio::task::spawn_blocking(look).await else {
                     break;
                 };
-                clock.control.lock().unwrap().set_ntp(ntp);
+                clock.control.lock().unwrap().set_clock(zone, ntp);
             }
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
