@@ -63,3 +63,15 @@ cargo build --locked --release --bin liverex
 
 The program is `target/release/liverex`, or `target\release\liverex.exe` on
 Windows.
+
+## Build the container image
+
+With Docker or Podman you need none of the programs above, only the source code:
+
+```sh
+docker build -t liverex .
+```
+
+The image has LiveRex, FFmpeg and the tools for USB drives. GitHub builds it for
+`amd64`, `arm64` and `riscv64`: `ghcr.io/mosquito/liverex:edge` from the newest
+source code, and `ghcr.io/mosquito/liverex:latest` from the newest release.
