@@ -1930,6 +1930,10 @@ progress {
 .recorder .badge {
   color: var(--mint);
 }
+#soundHint {
+  color: var(--soft);
+  line-height: 1.5;
+}
 .recorder #inputHint {
   color: var(--soft);
   line-height: 1.5;

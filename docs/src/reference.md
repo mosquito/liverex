@@ -15,6 +15,29 @@
 `new` and `resume` read commands from the keyboard, one on each line: `rec`,
 `stop` and `finish`. `BITS` is 16 to 24, or 32 for float. The default is 18.
 
+## PipeWire or ALSA
+
+On Linux, LiveRex can reach your interfaces in two ways:
+
+| `--backend` | Meaning |
+| --- | --- |
+| `pipewire` | The default. Other programs can use the interface at the same time |
+| `alsa` | LiveRex opens the interface directly and has it for itself |
+
+The option works with every command, for example `liverex serve --backend=alsa`.
+For a service, set `LIVEREX_BACKEND` instead. If both are there, the option counts.
+
+If PipeWire is not running when LiveRex starts, LiveRex uses ALSA. The top of the
+screen then shows **No PipeWire**, and the settings explain what to do. LiveRex does
+not change over while it runs: start PipeWire, then restart LiveRex.
+
+PipeWire runs for one user. LiveRex finds it only if it runs as the same user.
+
+> [!NOTE]
+> On a desktop, the ALSA list can also contain entries such as **PipeWire Sound
+> Server** or **Default**. They lead back to PipeWire. Choose the entry with the name
+> of the interface.
+
 ## Environment variables
 
 Set these before you start `liverex serve`.
@@ -23,6 +46,7 @@ Set these before you start `liverex serve`.
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Address to listen on. Anything but the local address requires a password |
 | `PORT` | `8790` | Port of the web page |
+| `LIVEREX_BACKEND` | `pipewire` | Linux only: `pipewire` or `alsa`, like the option `--backend` |
 | `LIVEREX_PASSWORD` | none | Password for the page |
 | `LIVEREX_ORIGIN` | none | The exact HTTPS address, if a proxy adds encryption |
 | `RECORDINGS` | `recordings` | Folder for projects |
@@ -38,7 +62,7 @@ chosen for reliability. Change them only to solve a known problem.
 | --- | --- | --- |
 | `LIVEREX_DEPTH` | `10` | Seconds of sound that memory can hold for each interface |
 | `LIVEREX_RINGS` | `512` | Limit for this memory in MiB, for all interfaces together. If it is too small for an interface, LiveRex refuses that interface |
-| `LIVEREX_PERIOD` | `4096` | Size of the blocks that LiveRex asks the driver for. `0` leaves the choice to the driver |
+| `LIVEREX_PERIOD` | `4096` | Size of the blocks that LiveRex asks for. `0` leaves the choice to the driver. PipeWire has a limit of its own, often `2048` |
 | `LIVEREX_WARMUP` | `32` | Blocks used to measure the start time of an interface |
 
 ## An encrypted connection

@@ -1,5 +1,6 @@
+use crate::backend::Stream;
 use anyhow::{Context, Result, ensure};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::DeviceTrait;
 use cpal::{FromSample, SampleFormat, SizedSample};
 use rubato::{
     Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
@@ -11,7 +12,7 @@ use std::sync::{
 };
 
 pub fn list() -> Result<()> {
-    for d in cpal::default_host().output_devices()? {
+    for d in crate::backend::outputs()? {
         if let (Ok(id), Ok(name), Ok(config)) = (d.id(), d.description(), d.default_output_config())
             && matches!(
                 config.sample_format(),
@@ -171,13 +172,12 @@ pub fn start(
     cache: &mut Samples,
     data: &str,
     capture: Option<(Arc<AtomicU64>, u32, u64)>,
-) -> Result<Option<cpal::Stream>> {
+) -> Result<Option<Stream>> {
     let v: Value = serde_json::from_str(data)?;
     if v["click"] != true || v["device"].is_null() {
         return Ok(None);
     }
-    let d = cpal::default_host()
-        .device_by_id(&v["device"].as_str().context("Missing output")?.parse()?)
+    let d = crate::backend::device(v["device"].as_str().context("Missing output")?)?
         .context("Output unavailable")?;
     let cfg = d.default_output_config()?;
     let rate = cfg.sample_rate();
@@ -223,39 +223,35 @@ pub fn start(
     failed.store(false, Relaxed);
     macro_rules! output {
         ($sample:ty) => {
-            d.build_output_stream(
-                {
-                    let mut c = cfg.config();
-                    if let n @ 1.. = crate::capture::period() {
-                        c.buffer_size = cpal::BufferSize::Fixed(n);
-                    }
-                    c
-                },
-                move |out: &mut [$sample], _| {
-                    if let Ok(current) = mix.try_lock() {
-                        player.period = step_frames(rate, current.bpm, unit, division);
-                        player.origin = current.origin * rate as f64;
-                        player.gains = current.gains;
-                        player.pattern.copy_from_slice(&current.pattern);
-                    }
-                    let target = if let Some((clock, clock_rate, origin)) = &capture {
-                        let frames = clock.load(Relaxed).saturating_sub(*origin);
-                        (frames as f64 * rate as f64 / *clock_rate as f64).round() as usize
-                    } else {
-                        player.pos
-                    };
-                    player.render(out, n, target, rate);
-                },
-                move |e| {
-                    crate::output::note(format!("Click output failed: {e}"));
-                    if idle {
-                        failed.store(true, Relaxed);
-                    } else {
-                        crate::output::event("CLICK_ERROR");
-                    }
-                },
-                None,
-            )?
+            Stream::new(|filter| {
+                d.build_output_stream(
+                    crate::capture::buffered(&cfg),
+                    move |out: &mut [$sample], _| {
+                        if let Ok(current) = mix.try_lock() {
+                            player.period = step_frames(rate, current.bpm, unit, division);
+                            player.origin = current.origin * rate as f64;
+                            player.gains = current.gains;
+                            player.pattern.copy_from_slice(&current.pattern);
+                        }
+                        let target = if let Some((clock, clock_rate, origin)) = &capture {
+                            let frames = clock.load(Relaxed).saturating_sub(*origin);
+                            (frames as f64 * rate as f64 / *clock_rate as f64).round() as usize
+                        } else {
+                            player.pos
+                        };
+                        player.render(out, n, target, rate);
+                    },
+                    filter.errors(move |e| {
+                        crate::output::note(format!("Click output failed: {e}"));
+                        if idle {
+                            failed.store(true, Relaxed);
+                        } else {
+                            crate::output::event("CLICK_ERROR");
+                        }
+                    }),
+                    None,
+                )
+            })?
         };
     }
     let stream = match cfg.sample_format() {

@@ -28,6 +28,7 @@ Now you can export it like any other project.
 
 | Reason | What to do |
 | --- | --- |
+| No PipeWire | The recorder still works. See [PipeWire or ALSA](reference.md#pipewire-or-alsa) |
 | Input lost | The Clock Source was disconnected or sent no sound data for five seconds. Check its cable, its power and the USB hub |
 | Low disk space | Copy projects to another disk and [free some space](projects.md#free-some-space) |
 | Recorder killed, or Recorder exited | The system ended the program, or it failed. Give the report to the technical person |

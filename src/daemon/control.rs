@@ -122,7 +122,7 @@ pub struct Recorder {
     outputs: Vec<V>,
     bus: Events,
     cap: Option<Capture>,
-    idle_output: Option<cpal::Stream>,
+    idle_output: Option<crate::backend::Stream>,
     clicks: crate::click::Samples,
     preview_owner: Option<SocketAddr>,
     idle_start: Instant,
@@ -235,6 +235,7 @@ impl Recorder {
         let s = json!({
             "live": true, "archive": [], "channels": [], "devices": [], "banks": [],
             "midiPorts": [], "midiOutputs": [], "routes": [], "bluetooth": null, "journal": [],
+            "sound": {"system": crate::backend::name(), "fallback": crate::backend::fallback()},
             "stopLocked": false, "fault": "", "projectId": null, "offline": [],
             "periods": [], "takes": [], "markers": [], "resumes": [], "exports": [], "used": 0, "ms": 0, "dropouts": 0,
             "beatOrigin": 0, "bpm": 120, "click": false, "drives": [],
@@ -267,8 +268,8 @@ impl Recorder {
             .outputs
             .iter()
             .find(|d| {
-                endpoint(d["id"].as_str().unwrap_or_default())
-                    == endpoint(r.s["banks"][0]["id"].as_str().unwrap_or_default())
+                let card = |id: &V| endpoint(crate::backend::card(id.as_str().unwrap_or_default()));
+                card(&d["id"]) == card(&r.s["banks"][0]["id"])
             })
             .or(r.outputs.first());
         let n = out.map(|d| num(&d["count"])).unwrap_or(2);

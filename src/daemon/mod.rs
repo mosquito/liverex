@@ -288,6 +288,8 @@ pub async fn run() -> Result<()> {
     );
     let mut key = [0; 32];
     getrandom::fill(&mut key).map_err(|e| anyhow::anyhow!("{e}"))?;
+    // Every process that starts from here uses what is found now.
+    eprintln!("Sound: {}", crate::backend::name());
     let events = broadcast::channel(128).0;
     let control = control::Recorder::new(events.clone())?;
     let server = Arc::new(Server {
@@ -378,6 +380,7 @@ fn give_way() {
 fn command(bin: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(bin);
     cmd.env_remove("LIVEREX_PASSWORD");
+    crate::backend::pass_on(&mut cmd);
     cmd
 }
 fn array(v: &V) -> &[V] {

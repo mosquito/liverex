@@ -48,7 +48,7 @@ class Target:
     # The prefix of the GNU tools, empty when the compiler of the system fits.
     gnu: str = ""
     packages: tuple = ()
-    # The name of the Debian architecture that has the ALSA library.
+    # The name of the Debian architecture that has the sound libraries.
     debian: str = ""
     emulator: str = ""
     # The name of the Alpine architecture.
@@ -78,8 +78,8 @@ TARGETS = {
 
 # The libraries of the target, when it is not the processor of this computer.
 SYSROOT = Path("/opt/sysroot")
-# Alpine links Rust programs statically at first. The ALSA library comes only as a
-# shared one, and bindgen has to load libclang. Cargo's own setting for this leaves
+# Alpine links Rust programs statically at first. The sound libraries come only as
+# shared ones, and bindgen has to load libclang. Cargo's own setting for this leaves
 # out bindgen when it compiles for another processor.
 SHARED = Path("/usr/local/bin/rustc-shared")
 
@@ -115,7 +115,7 @@ def tools(name):
         packages = ["g++", "cmake", "make", "pkg-config", "libclang-dev", *target.packages]
         if target.debian:
             run("dpkg", "--add-architecture", target.debian)
-            packages.append(f"libasound2-dev:{target.debian}")
+            packages += [f"libasound2-dev:{target.debian}", f"libpipewire-0.3-dev:{target.debian}"]
         if target.emulator:
             packages.append("qemu-user")
         run("apt-get", "update", "-qq")
@@ -126,7 +126,7 @@ def tools(name):
 
 
 def alpine_tools(arch):
-    libraries = ["alsa-lib-dev", "g++"]
+    libraries = ["alsa-lib-dev", "g++", "pipewire-dev"]
     run("apk", "add", "--no-cache", "clang", "clang-libclang", "cmake", "lld", "make", "pkgconf", *libraries)
     SHARED.write_text('#!/bin/sh\nexec "$@" -C target-feature=-crt-static\n')
     SHARED.chmod(0o755)

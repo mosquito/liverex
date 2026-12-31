@@ -55,7 +55,7 @@ Copy these lines one block at a time.
 
 ```sh
 sudo apt update
-sudo apt install -y alsa-utils ffmpeg udisks2 curl avahi-daemon
+sudo apt install -y alsa-utils ffmpeg libpipewire-0.3-0 udisks2 curl avahi-daemon
 ```
 
 For a Raspberry Pi, change `amd64` in the first line to `arm64`.
@@ -82,6 +82,13 @@ Choose a password for the page and write it here instead of `my-password`:
 ```sh
 sudo install -m 600 /dev/null /etc/liverex.env
 echo 'LIVEREX_PASSWORD=my-password' | sudo tee /etc/liverex.env
+```
+
+No other program on this computer uses the interface, so LiveRex can have it
+[for itself](reference.md#pipewire-or-alsa):
+
+```sh
+echo 'LIVEREX_BACKEND=alsa' | sudo tee -a /etc/liverex.env
 ```
 
 Start it. From now on it starts by itself.

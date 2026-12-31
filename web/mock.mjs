@@ -78,6 +78,7 @@ const state = {
   ],
   routes: [],
   bluetooth: { busy: null, devices: [], error: '' },
+  sound: { system: 'pipewire', fallback: process.env.MOCK_ALSA === '1' },
 };
 const ntp = process.env.MOCK_NTP === '1';
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;

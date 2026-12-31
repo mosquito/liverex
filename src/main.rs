@@ -5,6 +5,7 @@ macro_rules! report {
     }};
 }
 
+mod backend;
 #[cfg_attr(not(target_os = "linux"), path = "bluetooth/none.rs")]
 mod bluetooth;
 mod capture;
@@ -15,7 +16,7 @@ mod output;
 mod routes;
 
 use anyhow::{Result, bail, ensure};
-use cpal::traits::{DeviceTrait, HostTrait};
+use cpal::traits::DeviceTrait;
 use liverex::{
     audio::Format,
     project::{self, Project, Settings},
@@ -23,7 +24,8 @@ use liverex::{
 use std::path::Path;
 
 fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    backend::select(&mut args)?;
     if args == ["serve"] {
         return daemon::run();
     }
@@ -31,7 +33,6 @@ fn main() -> Result<()> {
         println!("liverex {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let host = cpal::default_host();
     let (path, id, bits, saved) = match args.as_slice() {
         [cmd, path] if cmd == "recover" => return liverex::recovery::recover(Path::new(path)),
         [cmd] if cmd == "outputs" => return click::list(),
@@ -44,7 +45,7 @@ fn main() -> Result<()> {
             return Ok(());
         }
         [cmd] if cmd == "inputs" => {
-            for device in host.input_devices()? {
+            for device in backend::inputs()? {
                 if let (Ok(id), Ok(name), Ok(input)) = (
                     device.id(),
                     device.description(),
@@ -65,7 +66,7 @@ fn main() -> Result<()> {
             return Ok(());
         }
         [cmd] if cmd == "list" => {
-            for device in host.input_devices()? {
+            for device in backend::inputs()? {
                 match (device.id(), device.description()) {
                     (Ok(id), Ok(desc)) => report!("{id}\t{}", desc.name()),
                     _ => {
@@ -88,9 +89,7 @@ fn main() -> Result<()> {
         }
         _ => bail!("Use list, new ROOT INPUT_ID [BITS], or resume PROJECT"),
     };
-    let device = host
-        .device_by_id(&id.parse()?)
-        .ok_or_else(|| anyhow::anyhow!("Input unavailable"))?;
+    let device = backend::device(&id)?.ok_or_else(|| anyhow::anyhow!("Input unavailable"))?;
     let input = device.default_input_config()?;
     let format = Format {
         channels: input.channels(),

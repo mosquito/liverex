@@ -410,9 +410,8 @@ impl Worker {
     }
 
     fn connect(&self) -> Result<Link> {
-        let device = cpal::default_host()
-            .device_by_id(&self.id.parse()?)
-            .ok_or_else(|| anyhow::anyhow!("Input offline"))?;
+        let device =
+            crate::backend::device(&self.id)?.ok_or_else(|| anyhow::anyhow!("Input offline"))?;
         let config = device.default_input_config()?;
         ensure!(
             config.channels() == self.format.channels,
