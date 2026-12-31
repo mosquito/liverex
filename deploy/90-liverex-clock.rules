@@ -1,0 +1,2 @@
+# A time set by hand has to outlive a restart, so the recorder writes the hardware clock.
+ACTION=="add|change", SUBSYSTEM=="rtc", GROUP="liverex", MODE="0660"

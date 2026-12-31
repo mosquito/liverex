@@ -372,7 +372,6 @@ function command(method, p) {
     case 'state.get':
       return;
     case 'clock.set': {
-      if (ntp) throw { code: -32003, message: 'NTP controls the recorder clock.' };
       if (typeof p.local !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(p.local))
         throw invalid;
       const date = new Date(p.local);

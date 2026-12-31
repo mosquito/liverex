@@ -157,8 +157,13 @@ With FLAC, ALAC, Opus or Vorbis it writes one file for each track to `media/`.
 Set `EXPORTS` to change the local export directory. Allow space for the
 full source files, including audio between takes. USB operations require access to the selected volume.
 
-Settings shows the recorder time. Manual changes require the system
-permission to set time and confirmation that network time is off.
+Settings shows the recorder time. It can be set by hand while a network time
+service runs; that service corrects it once it is online. On Linux this takes
+`CAP_SYS_TIME`, which `deploy/liverex.service` gives, and write access to
+`/dev/rtc0` for the time to outlive a restart, which `deploy/90-liverex-clock.rules`
+gives. `hwclock` writes it; Debian has that in `util-linux-extra`.
+Without the capability LiveRex asks `timedatectl`, which needs a polkit rule and
+network time off.
 The recording timeline uses frames. A clock change affects new file names.
 
 Open Settings to scan for audio and MIDI inputs. During capture, use

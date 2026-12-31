@@ -1474,7 +1474,6 @@ function drawClock() {
     state.clock.zone +
     ' · ' +
     (state.clock.ntp == null ? 'NTP status unknown' : state.clock.ntp ? 'NTP on' : 'NTP off');
-  $('editClock').disabled = state.clock.ntp !== false;
 }
 function editClock() {
   show(
@@ -1485,7 +1484,7 @@ function editClock() {
       <label>Date <input id="systemDate" type="date" required></label>
       <label>Time <input id="systemTime" type="time" step="1" required></label>
       <button type="button" id="browserTime">Use this device’s time</button>
-      <p>${state.live ? 'This changes the recorder clock.' : 'Demo only.'} New projects use this time. A running recording goes on and only corrects its start time.</p>
+      <p>${state.live ? 'This changes the recorder clock.' : 'Demo only.'} New projects use this time. A running recording goes on and only corrects its start time.${state.clock.ntp ? ' Once it is online, network time corrects the clock again.' : ''}</p>
       <button id="setTime">Set date and time</button>
     </form>`,
   );

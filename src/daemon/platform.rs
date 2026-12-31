@@ -61,19 +61,41 @@ pub fn ntp() -> Option<bool> {
         _ => None,
     }
 }
+fn local_time(local: &str) -> Result<chrono::NaiveDateTime> {
+    const FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+    chrono::NaiveDateTime::parse_from_str(local, FORMAT)
+        .ok()
+        .filter(|date| local.starts_with("20") && date.format(FORMAT).to_string() == local)
+        .context("Check the date")
+}
+/// Goes past a running time service. timedatectl refuses while there is one, and
+/// systemd-timesyncd, once stopped, does not start again with an earlier time than it
+/// has seen. While it runs it takes the new time over, or corrects it if it is online.
+fn force_time(local: &str) -> Result<String> {
+    let done = run("date", &["--set", local])?;
+    // Nobody else writes the hardware clock before the network has confirmed the time.
+    if Path::new("/dev/rtc0").exists() {
+        let zone = match fs::read_to_string("/etc/adjtime") {
+            Ok(text) if text.lines().nth(2) == Some("LOCAL") => "--localtime",
+            _ => "--utc",
+        };
+        if let Err(e) = run("hwclock", &["--systohc", "--noadjfile", zone]) {
+            eprintln!("The time is set, but will be lost with a restart: {e}");
+        }
+    }
+    Ok(done)
+}
+/// The operator is right about the time, whatever a time service says.
 pub fn set_time(local: &str) -> Result<()> {
-    let date = chrono::NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M:%S")?;
-    ensure!(
-        local.starts_with("20")
-            && date.format("%Y-%m-%dT%H:%M:%S").to_string() == local
-            && ntp() == Some(false),
-        "Check the date and disable network time"
-    );
+    let date = local_time(local)?;
     match env::consts::OS {
-        "linux" => run(
-            "timedatectl",
-            &["--no-ask-password", "set-time", &local.replace('T', " ")],
-        ),
+        // Without CAP_SYS_TIME there may still be a polkit rule.
+        "linux" => force_time(local).or_else(|_| {
+            run(
+                "timedatectl",
+                &["--no-ask-password", "set-time", &local.replace('T', " ")],
+            )
+        }),
         "macos" => run("/bin/date", &[&date.format("%m%d%H%M%Y.%S").to_string()]),
         "windows" => ps(&format!(
             "Set-Date -Date ([DateTime]::ParseExact('{local}','yyyy-MM-ddTHH:mm:ss',[cultureinfo]::InvariantCulture))"
@@ -357,5 +379,20 @@ mod tests {
         assert_eq!(any_active("inactive\nactivating\n"), Some(true));
         assert_eq!(any_active("inactive\nfailed\n"), Some(false));
         assert_eq!(any_active(""), None);
+    }
+
+    #[test]
+    fn only_dates_that_exist_reach_the_clock() {
+        assert!(local_time("2028-02-29T14:35:12").is_ok());
+        for wrong in [
+            "2027-02-29T14:35:12",
+            "2027-02-28T25:00:00",
+            "1999-12-31T23:59:59",
+            "2027-2-3T4:05:06",
+            "2027-02-03T04:05:06;x",
+            "--help",
+        ] {
+            assert!(local_time(wrong).is_err(), "{wrong}");
+        }
     }
 }

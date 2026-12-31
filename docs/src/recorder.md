@@ -73,7 +73,7 @@ sudo install -D -m 755 liverex /opt/liverex/liverex
 sudo install -m 644 deploy/liverex.service /etc/systemd/system/
 sudo install -d -m 755 /media
 sudo install -m 644 deploy/49-liverex-usb.rules /etc/polkit-1/rules.d/
-sudo install -m 644 deploy/90-liverex-usb.rules /etc/udev/rules.d/
+sudo install -m 644 deploy/90-liverex-usb.rules deploy/90-liverex-clock.rules /etc/udev/rules.d/
 sudo install -m 644 deploy/liverex-usb@.service /etc/systemd/system/
 ```
 
@@ -89,6 +89,7 @@ Start it. From now on it starts by itself.
 ```sh
 sudo systemctl daemon-reload
 sudo udevadm control --reload
+sudo udevadm trigger --action=change --subsystem-match=rtc
 sudo systemctl enable --now liverex
 ```
 

@@ -45,7 +45,8 @@ Tap the keyboards, pads and other MIDI devices that you want to record. See
 
 Projects are named after the date and time, so check the clock at the bottom of
 the page. If the computer is not online and the clock is wrong, use **Set
-manually**. The button works only when automatic network time is off.
+manually**. It works with automatic network time on, too: once the computer is online,
+network time corrects the clock again.
 
 ## Apply
 
