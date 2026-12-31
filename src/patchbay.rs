@@ -7,7 +7,7 @@ use pipewire as pw;
 use pw::spa::{sys as spa, utils::dict::DictRef};
 use pw::sys;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CString, c_void};
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
@@ -389,6 +389,42 @@ impl Drop for Node {
             drop(Box::from_raw(self.channels));
         }
     }
+}
+
+/// Names of the nodes that belong to programs that play or record. A program that
+/// records is an input for cpal, as if one could record from it.
+pub fn programs() -> Result<HashSet<String>, pw::Error> {
+    // Not pw::init(), as below.
+    unsafe { sys::pw_init(ptr::null_mut(), ptr::null_mut()) };
+    let main = pw::main_loop::MainLoopRc::new(None)?;
+    let context = pw::context::ContextRc::new(&main, None)?;
+    let core = context.connect_rc(None)?;
+    let found = Rc::<RefCell<HashSet<String>>>::default();
+    let names = found.clone();
+    let registry = core.get_registry_rc()?;
+    let _globals = registry
+        .add_listener_local()
+        .global(move |object| {
+            if let Some(props) = object.props
+                && (props.get("media.class")).is_some_and(|class| class.starts_with("Stream/"))
+                && let Some(name) = props.get("node.name")
+            {
+                names.borrow_mut().insert(name.into());
+            }
+        })
+        .register();
+    let complete = Rc::new(Cell::new(false));
+    let done = complete.clone();
+    let _done = core
+        .add_listener_local()
+        .done(move |_, _| done.set(true))
+        .register();
+    core.sync(0)?;
+    let end = Instant::now() + RETRY;
+    while !complete.get() && Instant::now() < end {
+        main.loop_().iterate(pw::loop_::Timeout::Finite(TICK));
+    }
+    Ok(found.take())
 }
 
 /// Works until there are no routes or PipeWire is gone.

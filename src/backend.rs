@@ -7,6 +7,7 @@ use crate::cards;
 use anyhow::{Context, Result, bail};
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, Host, HostId};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
@@ -156,9 +157,24 @@ pub fn input(id: &str) -> Result<Option<Device>> {
 
 pub fn inputs() -> Result<Vec<Device>> {
     let devices = host()?.input_devices()?;
+    let programs = programs();
+    let program = |d: &Device| d.id().is_ok_and(|id| programs.contains(id.id()));
     Ok(devices
-        .filter(|d| offered(d) && !(shared() && d.supports_output()))
+        .filter(|d| offered(d) && !(shared() && d.supports_output()) && !program(d))
         .collect())
+}
+
+/// Programs that record look like inputs.
+#[cfg(target_os = "linux")]
+fn programs() -> HashSet<String> {
+    match shared() {
+        true => crate::patchbay::programs().unwrap_or_default(),
+        false => HashSet::new(),
+    }
+}
+#[cfg(not(target_os = "linux"))]
+fn programs() -> HashSet<String> {
+    HashSet::new()
 }
 
 pub fn outputs() -> Result<Vec<Device>> {
