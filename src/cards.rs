@@ -26,24 +26,46 @@ pub enum Match {
     Ambiguous,
 }
 
+/// Containers usually hide `/proc/asound`, so most of this comes from `/sys`.
 pub fn cards() -> Vec<Card> {
-    // Each card has two lines, such as " 0 [X18XR18        ]: USB-Audio - X18/XR18".
-    let list = fs::read_to_string("/proc/asound/cards").unwrap_or_default();
-    list.lines()
-        .filter_map(|line| {
-            let (index, rest) = line.split_once('[')?;
-            let (id, rest) = rest.split_once("]:")?;
-            let index = index.trim().parse().ok()?;
+    let names = fs::read_to_string("/proc/asound/cards").unwrap_or_default();
+    let list = fs::read_dir("/sys/class/sound").into_iter().flatten();
+    list.flatten()
+        .filter_map(|entry| {
+            let index = entry
+                .file_name()
+                .to_str()?
+                .strip_prefix("card")?
+                .parse()
+                .ok()?;
+            let read = |name| {
+                let text = fs::read_to_string(entry.path().join(name)).ok()?;
+                Some(text.trim().to_owned())
+            };
+            // The parent of the sound interface is the USB device.
+            let vendor = read("device/../idVendor");
+            let product = read("device/../idProduct");
             let udev = fs::read_to_string(format!("/run/udev/data/+sound:card{index}"));
             Some(Card {
                 index,
-                id: id.trim().into(),
-                name: rest.split_once(" - ")?.1.trim().into(),
+                id: read("id")?,
+                name: name(index, &names)
+                    .or_else(|| read("device/../product"))
+                    .unwrap_or_default(),
                 bus: udev.ok().and_then(|data| bus(&data)),
-                product: fs::read_to_string(format!("/proc/asound/card{index}/usbid")).ok(),
+                product: vendor.zip(product).map(|(v, p)| format!("{v}:{p}")),
             })
         })
         .collect()
+}
+
+/// The list has lines such as " 0 [X18XR18        ]: USB-Audio - X18/XR18".
+fn name(index: u32, list: &str) -> Option<String> {
+    list.lines().find_map(|line| {
+        let (number, rest) = line.split_once('[')?;
+        let (_, name) = rest.split_once("]:")?.1.split_once(" - ")?;
+        (number.trim().parse() == Ok(index)).then(|| name.trim().into())
+    })
 }
 
 /// WirePlumber takes the ID of the device, or its path if there is none, and
@@ -217,6 +239,18 @@ mod tests {
         let internal = "E:ID_PATH_TAG=wrong\nE:ID_PATH=pci-0000:c6:00.6\n";
         assert_eq!(bus(internal).as_deref(), Some("pci-0000_c6_00.6"));
         assert_eq!(bus("V:1\n"), None);
+    }
+
+    #[test]
+    fn the_kernel_lists_the_names() {
+        let list = " 0 [X18XR18        ]: USB-Audio - X18/XR18
+                      BEHRINGER X18/XR18 at usb-0000:04:00.3-2, high speed
+ 1 [Generic        ]: HDA-Intel - HD-Audio Generic
+                      HD-Audio Generic at 0xfccc8000 irq 83
+";
+        assert_eq!(name(0, list).as_deref(), Some("X18/XR18"));
+        assert_eq!(name(1, list).as_deref(), Some("HD-Audio Generic"));
+        assert_eq!(name(2, list), None);
     }
 
     #[test]

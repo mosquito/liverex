@@ -38,6 +38,9 @@ same model, LiveRex may not know which one you mean. It then shows the input as 
 until you choose.
 
 PipeWire runs for one user. LiveRex finds it only if it runs as the same user.
+LiveRex does not start PipeWire. In a container, it needs the socket `pipewire-0` of the
+computer, `XDG_RUNTIME_DIR` set to the folder with it, and the folder `/run/udev` to
+recognize the interfaces.
 
 > [!NOTE]
 > On a desktop, the ALSA list can also contain entries such as **PipeWire Sound
