@@ -43,15 +43,16 @@ a Bluetooth keyboard to a synthesizer on USB.
 1. Open **Settings** and find **Routes**. If there is a **Type**, choose
    **MIDI**.
 2. Choose the input under **From** and the output under **To**.
-3. Leave **Channel** at **As played**, or choose the channel to which the
+3. Leave the **Channel** below **From** at **All**, or choose the only one to take.
+4. Leave the **Channel** below **To** at **As played**, or choose the channel to which the
    synthesizer listens. Then everything goes to this one channel, also drums.
-4. Press **Add route**.
+5. Press **Add route**.
 
 Routes work at once and all the time, with or without a recording. An input can
-go to several outputs, and several inputs to one. A route can also take
-only one channel of the input, and each input channel can have its own route. LiveRex remembers the routes
-and continues them when a device comes back. The recording stays as you played
-it, whatever channel you choose.
+go to several outputs, and several inputs to one. Each channel of an input can have
+its own route. To choose another input channel, remove the route and add a new one.
+LiveRex remembers the routes and continues them when a device comes back. The
+recording stays as you played it, whatever channel you choose.
 
 > [!NOTE]
 > On Windows, some drivers let only one program use a MIDI device. Such an input

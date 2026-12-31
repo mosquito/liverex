@@ -1578,18 +1578,19 @@ function drawRoutes() {
   const { audioRoutes = [], sound } = state;
   const key = JSON.stringify([routes, midiOutputs, inputs, audioRoutes, audioInputs, audioOutputs, sound]);
   if (!box || key === shownRoutes) return;
-  const fields = ['routeType', 'routeFrom', 'routeTo', 'routeChannel'];
+  const fields = ['routeType', 'routeFrom', 'routeFromChannel', 'routeTo', 'routeChannel'];
   const chosen = fields.map((id) => $(id)?.value);
   shownRoutes = key;
   box.innerHTML = `<strong>Routes</strong><div></div>
     <form><label ${audioInputs ? '' : 'hidden'}>Type <select id="routeType">
       <option value="midi">MIDI</option><option value="audio">Audio</option></select></label>
     <label>From <select id="routeFrom"></select></label>
+    <label>Channel <select id="routeFromChannel" aria-label="From channel"></select></label>
     <label>To <select id="routeTo"></select></label>
-    <label>Channel <select id="routeChannel"></select></label>
+    <label>Channel <select id="routeChannel" aria-label="To channel"></select></label>
     <button>Add route</button></form><p></p>`;
-  const channels = (select, value) => {
-    select.add(new Option('As played', ''));
+  const channels = (select, value, any = 'As played') => {
+    select.add(new Option(any, ''));
     for (let n = 1; n <= 16; n++) select.add(new Option(n, n));
     select.value = value ?? '';
   };
@@ -1604,19 +1605,21 @@ function drawRoutes() {
     box.querySelector('div').append(row);
     return button;
   };
-  for (const { from, to, channel, fromName, toName, state: now } of routes) {
-    const name = fromName + ' → ' + toName;
-    const button = addRow(name, now, from + '\n' + to, () => rpc('route.delete', { from, to, channel }));
+  for (const { from, to, fromChannel = null, channel, fromName, toName, state: now } of routes) {
+    const name = fromName + (fromChannel ? ' · channel ' + fromChannel : '') + ' → ' + toName;
+    const route = { from, to, fromChannel };
+    const button = addRow(name, now, JSON.stringify(route), () => rpc('route.delete', { ...route, channel }));
     const select = document.createElement('select');
     button.before(select);
     channels(select, channel);
     select.setAttribute('aria-label', 'Channel of ' + name);
-    select.onchange = () => rpc('route.set', { from, to, channel: number(select) });
+    select.onchange = () => rpc('route.set', { ...route, channel: number(select) });
   }
   for (const { id, from, to, fromChannel, toChannel, pair, fromName, toName, state: now } of audioRoutes) {
     const name = channelsLabel(fromName, fromChannel, pair) + ' → ' + channelsLabel(toName, toChannel, pair);
     addRow(name, now, id, () => rpc('audio.route.delete', { id }));
   }
+  channels($('routeFromChannel'), null, 'All');
   channels($('routeChannel'));
   const choose = (i) => {
     const select = $(fields[i]);
@@ -1652,7 +1655,7 @@ function drawRoutes() {
       const other = lists[1].find(({ value }) => JSON.parse(value)[0] !== ends()[0][0]);
       if (other) $('routeTo').value = other.value;
     }
-    $('routeChannel').parentElement.hidden = audio;
+    for (const id of ['routeFromChannel', 'routeChannel']) $(id).parentElement.hidden = audio;
     const ready = lists.every((list) => list.length);
     form.hidden = !ready && !audioInputs;
     box.querySelector('p').textContent = ready
@@ -1668,7 +1671,7 @@ function drawRoutes() {
   }
   choose(0);
   fill();
-  for (const i of [1, 2, 3]) choose(i);
+  for (const i of [1, 2, 3, 4]) choose(i);
   check();
   $('routeType').onchange = fill;
   $('routeFrom').onchange = $('routeTo').onchange = check;
@@ -1678,7 +1681,12 @@ function drawRoutes() {
       const [[from, fromChannel, wide], [to, toChannel, both]] = ends();
       rpc('audio.route.set', { from, to, fromChannel, toChannel, pair: wide && both });
     } else
-      rpc('route.set', { from: $('routeFrom').value, to: $('routeTo').value, channel: number($('routeChannel')) });
+      rpc('route.set', {
+        from: $('routeFrom').value,
+        to: $('routeTo').value,
+        fromChannel: number($('routeFromChannel')),
+        channel: number($('routeChannel')),
+      });
   };
 }
 function recordingSettings() {
