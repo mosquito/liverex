@@ -242,13 +242,15 @@ pub fn urgent() {
     if DONE.replace(true) || !shared() {
         return;
     }
-    let param = libc::sched_param {
-        sched_priority: PRIORITY,
-    };
+    // SAFETY: all of it are numbers. Some systems have more of them than the priority.
+    let mut param: libc::sched_param = unsafe { std::mem::zeroed() };
+    param.sched_priority = PRIORITY;
     let policy = libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK;
+    // Not sched_setscheduler, which always fails with the C library of Alpine.
     // SAFETY: it reads `param` and changes only the calling thread.
-    if unsafe { libc::sched_setscheduler(0, policy, &param) } != 0 {
-        let e = std::io::Error::last_os_error();
+    let failed = unsafe { libc::pthread_setschedparam(libc::pthread_self(), policy, &param) };
+    if failed != 0 {
+        let e = std::io::Error::from_raw_os_error(failed);
         WARNED.call_once(|| {
             eprintln!("No realtime priority for the sound, a busy computer can interrupt it: {e}")
         });
