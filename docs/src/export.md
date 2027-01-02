@@ -1,4 +1,4 @@
-# Export your music
+# Export your recording
 
 Export makes files for other programs. It never changes the recording, so you
 can export the same project as often as you like.
@@ -12,9 +12,9 @@ can export the same project as often as you like.
 | **LiveRex** | A complete copy of the project (USB or [download](#download-the-whole-project)) | You want a backup |
 
 > [!IMPORTANT]
-> **RPP** and **LiveRex** contain the whole evening, with the talk between the
-> songs. So does **STEMS** with **RAW Export** switched on. To give away only the
-> songs, use **STEMS** and switch **RAW Export** off.
+> **RPP** and **LiveRex** contain the whole session, with the talk between the
+> takes. So does **STEMS** with **RAW Export** switched on. To give away only the
+> takes, use **STEMS** and switch **RAW Export** off.
 
 ## Export to a USB drive
 
@@ -51,7 +51,7 @@ Finished exports stand under the list of projects, the newest first.
 - **Hold to delete** moves the export to [the trash](files.md#the-trash). The
   recording stays, so you can export it again.
 
-You can download while a recording runs. Over Wi-Fi a long evening takes a while,
+You can download while a recording runs. Over Wi-Fi a long session takes a while,
 so a small format such as Opus helps.
 
 ## Download the whole project
@@ -80,7 +80,7 @@ that the page gets when you sign in.
 | **AAC** | Loses a little | About 1 GB at 128 kbit/s | STEMS |
 
 WAV works everywhere. ALAC and AAC open in Logic and on an iPhone. Take Opus,
-Vorbis or AAC to listen, to rehearse and to send, and an exact format to mix.
+Vorbis or AAC to listen and to send, and an exact format to mix.
 A 32-bit float recording cannot become FLAC or ALAC. LiveRex needs FFmpeg for
 everything except WavPack.
 
@@ -92,7 +92,7 @@ each channel, so a stereo file gets twice as much. Opus files always have 48 kHz
 
 With WavPack, a REAPER project uses the recorded files, with all channels of an
 interface in one file. With any other format you get one file for each track,
-mono or stereo as you linked the channels, from the beginning of the evening to
+mono or stereo as you linked the channels, from the beginning of the session to
 the end. So you can still pull an item longer in REAPER.
 
 > [!NOTE]
@@ -103,7 +103,7 @@ the end. So you can still pull an item longer in REAPER.
 
 ![Export as separate files](images/export-stems.png)
 
-- **RAW Export** on: the whole evening, from beginning to end.
+- **RAW Export** on: the whole session, from beginning to end.
 - **RAW Export** off: only the takes, one directly after the other. Channels
   that you switched off are silent.
 - **Metronome** adds `metronome.mid` with every change of the tempo and the time

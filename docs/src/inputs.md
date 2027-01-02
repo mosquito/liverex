@@ -7,7 +7,7 @@ Connect and switch on your interfaces and MIDI devices first. Then open
 
 ## Audio interfaces
 
-Tap every interface that you want to record. Selected ones are green. LiveRex
+Tap every microphone and interface that you want to record. Selected ones are green. LiveRex
 records all inputs of each interface, so you cannot forget one.
 
 ## Clock Source
@@ -15,7 +15,7 @@ records all inputs of each interface, so you cannot forget one.
 If you selected more than one interface, choose the **Clock Source**. All other
 devices follow its clock.
 
-Choose **the interface that you trust most**: the main mixer, with a good cable
+Choose **the device that you trust most**: the best interface or the mixer, with a good cable
 and its own power supply. A phone cannot be the Clock Source. The choice matters when a
 cable comes loose:
 
@@ -35,7 +35,7 @@ a good balance between quality and size.
   space. You can export it in every format except FLAC.
 
 No format can repair sound that was already too loud at the interface. Leave
-some room when you set the gain on the mixer.
+some room when you set the gain.
 
 ## MIDI input ports
 

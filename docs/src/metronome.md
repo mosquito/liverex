@@ -1,13 +1,13 @@
 # Use the metronome
 
 The metronome does two things. It plays a click for the band, and it **writes the
-tempo of the whole evening into your project**.
+tempo of the whole session into your project**.
 
 At home, the grid of your music program then fits what you played. You can cut on
 the bar, copy a chorus, add drums or correct MIDI notes, and everything falls into
 place.
 
-You do not need the metronome. Recording works without it.
+The metronome is for music. Recording works without it, and a podcast does not need it.
 
 ## Start and stop
 

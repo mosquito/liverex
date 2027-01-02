@@ -3,7 +3,7 @@
 A keyboard can send two things: its **sound** through an audio cable, and
 **MIDI** through USB. MIDI is not sound. It is the list of keys that you
 pressed, how hard, and when. With it you can change a wrong note or choose a
-different piano sound after the concert.
+different piano sound later.
 
 Record both if you can.
 

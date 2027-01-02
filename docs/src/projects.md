@@ -34,7 +34,7 @@ LiveRex sets a marker where the recording goes on. It is called **Resumed** and
 shows the date and time, on the page and in the export. It does not change the
 numbers of your own markers.
 
-For a new evening, a new project is usually easier to find later.
+For a new session, a new project is usually easier to find later.
 
 ## Free some space
 

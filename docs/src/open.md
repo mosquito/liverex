@@ -2,7 +2,7 @@
 
 ## Start LiveRex
 
-**The box at the mixer** starts by itself. Open <http://liverex.local/> on your
+**A recorder of its own** starts by itself. Open <http://liverex.local/> on your
 phone, or the address that you were given, and go on with
 [the first screen](#the-first-screen).
 
@@ -34,7 +34,7 @@ The screen has three parts that are always in the same place.
 
 ### Buttons that you hold
 
-Important buttons do not react to a short tap, so that nobody stops a concert by
+Important buttons do not react to a short tap, so that nobody stops a recording by
 accident. **Hold them for about a second**, until the red colour has gone all
 the way around the button. If you change your mind, let go early.
 

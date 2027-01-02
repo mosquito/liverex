@@ -38,5 +38,5 @@ projects**.
 ![Save the template](images/template-save.png)
 
 A template stores names, pictures, stereo pairs, gates and the metronome. You
-can have several: "Rehearsal room", "Club", "Duo". Choose the one for the next
+can have several: "Podcast", "Rehearsal room", "Club". Choose the one for the next
 project in **Projects**, under **Default template**.

@@ -4,11 +4,11 @@
 
 # Get ready
 
-- [A recorder at the mixer](recorder.md)
-- [Or try it on your own computer](install.md)
+- [Use your own computer](install.md)
   - [Linux](install-linux.md)
   - [macOS](install-macos.md)
   - [Windows](install-windows.md)
+- [Or build a recorder of its own](recorder.md)
 - [Open the recorder](open.md)
 - [Projects, takes and markers](how-it-works.md)
 
@@ -25,13 +25,13 @@
 # After the session
 
 - [Finish and find your projects](projects.md)
-- [Export your music](export.md)
+- [Export your recording](export.md)
 
 # If something goes wrong
 
 - [What is protected, and what is not](safety.md)
 - [Solve a problem](problems.md)
-- [Checklist for the night](checklist.md)
+- [Checklist](checklist.md)
 
 # For the technical person
 

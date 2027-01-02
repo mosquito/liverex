@@ -1,8 +1,8 @@
 # Projects, takes and markers
 
 Think of a tape machine that starts when you arrive and runs until you go home.
-While it runs, you put notes on the tape: "song starts here", "song ends here",
-"great solo". That is how LiveRex records.
+While it runs, you put notes on the tape: "interview starts here", "song ends here",
+"great answer". That is how LiveRex records.
 
 The phone is only the remote control. If its battery dies, nothing happens to the
 recording.
@@ -13,8 +13,8 @@ These three words are on almost every screen.
 
 | Word | What it is | Example |
 | --- | --- | --- |
-| **Project** | One evening. It has all the sound from New project to Finish. | Tuesday rehearsal |
-| **Take** | A part of the project between REC and Stop. | One song |
+| **Project** | One session. It has all the sound from New project to Finish. | Episode 12, or Tuesday rehearsal |
+| **Take** | A part of the project between REC and Stop. | One interview, or one song |
 | **Marker** | A single point in time. | "Listen to this again" |
 
 ```text
@@ -24,10 +24,10 @@ Markers              ^                                    ^
 ```
 
 The gaps between takes are recorded as well. So if you press REC too late, the
-beginning of the song is still in the project.
+beginning is still in the project.
 
 > [!IMPORTANT]
-> This also means that talk between songs is recorded. Tell the people in the
+> This also means that talk in the breaks is recorded. Tell the people in the
 > room. Before you give a project to somebody, read
 > [what each export contains](export.md#what-to-choose).
 

@@ -4,8 +4,8 @@
 : The way in which an iPhone, an iPad or a Mac plays to a speaker in the network.
 
 **Audio interface**
-: The box or mixer that connects microphones and instruments to the computer,
-  usually over USB.
+: What connects microphones and instruments to the computer, usually over USB: a box, a
+  mixer, or a USB microphone that has it built in.
 
 **Channel**, **input**
 : One microphone or instrument. An interface has several.
@@ -52,7 +52,7 @@
 : One recording from New project to Finish.
 
 **RAW Export**
-: An export of the whole evening, not only of the takes.
+: An export of the whole session, not only of the takes.
 
 **REAPER**
 : A music program in which you can mix the tracks.
@@ -67,7 +67,7 @@
 : Separate files, one for each channel.
 
 **Take**
-: A part of a project between REC and Stop, usually one song.
+: A part of a project between REC and Stop, for example one interview or one song.
 
 **Template**
 : Saved names, pictures, stereo pairs, gates and metronome settings.

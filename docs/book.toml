@@ -1,6 +1,6 @@
 [book]
 title = "LiveRex"
-description = "Record a live session without losing it"
+description = "A digital sound recorder that you control from your phone"
 language = "en"
 src = "src"
 

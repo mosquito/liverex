@@ -7,11 +7,11 @@
 Open **Audio** during a recording. Each channel has a meter. Zero is at the top
 and is the loudest possible level.
 
-- **The bar moves** when somebody plays: the channel works.
-- **The bar stays empty**: check the cable, the microphone and the mixer.
+- **The bar moves** when somebody speaks or plays: the channel works.
+- **The bar stays empty**: check the cable and the microphone.
 - **The bar reaches 0**: the sound is too loud and distorts. Turn down the
-  **gain on the mixer or interface**. LiveRex cannot repair it later. Peaks
-  between −18 and −6 leave enough room for a loud chorus.
+  **gain on the microphone, interface or mixer**. LiveRex cannot repair it later. Peaks
+  between −18 and −6 leave enough room for a laugh or a loud chorus.
 
 The arrows at the top show more channels. The list at the top left changes to
 another interface.
@@ -40,12 +40,12 @@ Tap **Input Gate** below a channel.
 
 The easiest way is to let LiveRex listen:
 
-1. Ask everybody to **stop playing**, but leave the microphones on.
+1. Ask everybody to be **quiet**, but leave the microphones on.
 2. Hold **Hold for Auto · 5 s**, or **Hold for Auto Gate · All channels · 8 s**
    to set all channels together.
 3. Wait in silence until it is done.
-4. Play the quietest part of a song. If the start or the end of a note is
-   missing, move the threshold down.
+4. Speak softly, or play the quietest part of a song. If the start or the end of a word
+   or a note is missing, move the threshold down.
 
 To change several gates before a project, use **All gates** on the **Audio**
 page.

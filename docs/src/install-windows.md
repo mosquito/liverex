@@ -23,8 +23,8 @@ If you want WAV, FLAC, Opus or AAC files later, open PowerShell and run
 1. Install the driver from the maker of your interface, if there is one.
 2. Open **Settings → Privacy & security → Microphone**. Switch on **Let desktop
    apps access your microphone**.
-3. Connect the interface. Right-click an empty place in the LiveRex folder,
-   choose **Open in Terminal** and run `.\liverex.exe list`. Your interface must
+3. Connect the microphone or interface. Right-click an empty place in the LiveRex folder,
+   choose **Open in Terminal** and run `.\liverex.exe list`. It must
    be in the list.
 
 > [!TIP]

@@ -1,17 +1,17 @@
 # LiveRex
 
-**LiveRex turns any small computer into a recorder for your mixer.**
+**LiveRex is a digital sound recorder. It runs on your computer, and you control it from your phone.**
 
-Put a mini PC or an old laptop next to the mixer, connect one USB cable, and press record on your phone.
-Every microphone and instrument gets its own track. Nobody has to sit at a screen.
-At home you open a ready REAPER project, or separate WAV and FLAC files, and mix every track.
+A small USB microphone, a laptop and a phone are enough for a podcast, an interview or a lecture.
+Connect a digital mixer, and every microphone and instrument of a band gets its own track.
+Later you open a ready REAPER project, or separate WAV and FLAC files, and mix every track.
 
-![A USB mixer, a USB recorder and USB MIDI connect to a small computer with LiveRex, one or all at once. A phone controls it.](docs/src/images/setup.svg)
+![A USB microphone, a USB mixer or audio interface, and USB MIDI connect to a small computer with LiveRex, one or all at once. A phone controls it.](docs/src/images/setup.svg)
 
-- Records all channels of several USB interfaces at once and keeps them in time. MIDI too, over USB or Bluetooth.
+- Records one microphone, or all channels of several USB devices at once, and keeps them in time. MIDI too, over USB or Bluetooth.
 - Saves every change of the metronome's tempo and time signature. The REAPER project gets a tempo map, the stems a MIDI file.
-- Never pauses: start it when you arrive, and it records until you go home. REC and Stop only mark the songs.
-- Sends MIDI from one device to another, and music from a phone to the mixer.
+- Never pauses: start it when you arrive, and it records until you finish. REC and Stop only mark the parts that you want.
+- Sends MIDI from one device to another, and music from a phone to your speakers or mixer.
 - Runs in any browser. There is no app to install.
 - Runs on Linux, Windows and macOS: a mini PC, an old laptop, a Raspberry Pi.
 

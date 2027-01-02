@@ -49,15 +49,15 @@ tar xf liverex-linux-$KIND.tar.gz
 cd liverex-linux-$KIND
 ```
 
-## 3. Check that it sees your interface
+## 3. Check that it sees your microphone
 
-Connect the interface and switch it on. Then run:
+Connect the microphone or interface and switch it on. Then run:
 
 ```sh
 ./liverex list
 ```
 
-Your interface must be in the list. If it is not, your user may not have access
+It must be in the list. If it is not, your user may not have access
 to sound devices. On many systems this command helps. Log out and in again
 after it.
 
@@ -67,4 +67,4 @@ sudo usermod -aG audio "$USER"
 
 Now [open the recorder](open.md). To make a computer that records by itself after
 it is switched on, follow
-[A recorder at the mixer](recorder.md) from step 3.
+[A recorder of its own](recorder.md) from step 3.

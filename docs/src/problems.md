@@ -29,12 +29,12 @@ The orange text gives the reason.
 
 ![A project that did not finish](images/incomplete.png)
 
-**During a show, record first and repair later:**
+**If people are waiting, record first and repair later:**
 
 1. Check the cable and the power of the interface.
 2. Press **New project**. You are recording again, in a new project.
 
-The old project is safe. After the show, open it. It is marked **Incomplete**.
+The old project is safe. Later, open it. It is marked **Incomplete**.
 
 1. Press **Recover complete audio blocks**.
 2. LiveRex checks the files and keeps all sound that is whole. It tells you
@@ -90,7 +90,7 @@ A single short dropout can happen. If you see them often:
 - Connect the interface directly, without a USB hub, and try another cable.
 - Record to a fast internal disk or SSD, not to an SD card or a USB stick.
 
-## My interface is not in the list
+## My microphone or interface is not in the list
 
 - Is it on, and is the cable in? Open **Settings** again to repeat the search.
 - Is another program using it? Close music programs and video calls.
@@ -101,7 +101,8 @@ A single short dropout can happen. If you see them often:
 
 ## A channel is silent
 
-- Does the meter on the mixer move? If not, the problem is before LiveRex.
+- Is the microphone switched on? Does the meter on the mixer or interface move? If not,
+  the problem is before LiveRex.
 - Is the bar gray? Then the gate is closed. Move the threshold down.
 - Are **all** channels silent on macOS? Allow the microphone for Terminal and
   start LiveRex again.
@@ -117,7 +118,7 @@ A single short dropout can happen. If you see them often:
 
 - Is LiveRex running? Look at its window.
 - Is the address right? It begins with `http://`. On your own computer it ends with
-  `:8790`, and the box at the mixer needs no number.
+  `:8790`, and a recorder of its own needs no number.
 - Is the phone in the same network, and did you
   [set a password](open.md#use-a-phone-or-a-tablet)?
 

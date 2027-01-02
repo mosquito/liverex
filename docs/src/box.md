@@ -1,6 +1,6 @@
 # Care for the box
 
-[A recorder at the mixer](recorder.md) shows how to build the box. This
+[A recorder of its own](recorder.md) shows how to build the box. This
 chapter has the rest: updates, the network, the clock and the log. The same setup has run on
 an x86 mini PC and on a Raspberry Pi 4 with 64-bit Debian. Run the commands as
 root.

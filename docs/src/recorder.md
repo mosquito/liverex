@@ -1,4 +1,4 @@
-# A recorder at the mixer
+# A recorder of its own
 
 In this chapter you turn a small computer into a recorder. It starts with the
 power, is ready to record, and needs no screen and no keyboard.
@@ -16,8 +16,9 @@ never installed Linux, ask a friend to sit next to you. You do it once.
   | Old laptop | Its battery protects the recording if the power fails |
   | Raspberry Pi 4 or later | The smallest. Records to an SD card or an SSD |
 
-- **Free disk space.** One hour of an XR18 needs up to 9 GB.
-- **The USB cable** for your mixer.
+- **Free disk space.** One hour of one microphone needs up to 0.5 GB, and one hour of a
+  mixer with 18 channels up to 9 GB.
+- **Your microphone, interface or mixer** with its USB cable.
 
 > [!WARNING]
 > Step 1 deletes everything on that computer. Save what you need first.
@@ -112,9 +113,9 @@ printf '[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\n' 
 sudo systemctl restart systemd-logind
 ```
 
-## 4. Connect the mixer
+## 4. Connect the microphone or mixer
 
-Connect the mixer to the recorder with the USB cable and switch it on. On
+Connect it to the recorder with the USB cable and switch it on. On
 your phone, in the same Wi-Fi, open
 
 **<http://liverex.local/>**
@@ -134,6 +135,6 @@ The recorder can also make its own Wi-Fi. See
 [A Wi-Fi of its own](box.md#a-wi-fi-of-its-own).
 
 > [!TIP]
-> Make a test recording at home before the first real evening. On a Raspberry Pi,
+> Make a test recording at home before the first important one. On a Raspberry Pi,
 > an SD card is fine to start with. For regular use, take an SSD: it is faster and
 > lives longer.

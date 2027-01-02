@@ -22,7 +22,7 @@ recorder from time to time, or keep the page open on a tablet.
 have not tested real power cuts. A disk, and especially an SD card, can lose
 more when the power goes. Use a laptop with a battery or a small UPS.
 
-**One disk is one copy.** Copy the project to a second disk on the same evening.
+**One disk is one copy.** Copy the project to a second disk on the same day.
 
 **Very short losses can stay hidden.** If the driver of the interface reports a
 loss, LiveRex marks it. If it says nothing, LiveRex finds losses of about 10 ms

@@ -35,7 +35,7 @@ write Vorbis: take Opus instead.
 macOS treats every audio input as a microphone. Without permission, a recording
 contains only silence.
 
-1. Connect the interface and run `./liverex list`. Your interface must be in the
+1. Connect the microphone or interface and run `./liverex list`. It must be in the
    list.
 2. When macOS asks whether Terminal may use the microphone, choose **Allow**.
 3. If it does not ask, open **System Settings → Privacy & Security →
