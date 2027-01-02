@@ -7,7 +7,7 @@ A small USB microphone on your collar, a laptop and your phone are enough. Plug 
 the microphone, open a page on the phone and press record. LiveRex records a podcast, an
 interview, a lecture, a rehearsal or a whole concert in the same way.
 
-![A USB microphone, a USB mixer or audio interface, and USB MIDI connect to a small computer with LiveRex, one or all at once. A phone controls it.](images/setup.svg)
+![A USB microphone, a USB mixer or audio interface, a MIDI keyboard over USB or Bluetooth, and music from a phone over Bluetooth or AirPlay connect to a small computer with LiveRex, one or all at once. A phone controls it.](images/setup.svg)
 
 It grows with you. Connect a second microphone, an audio interface, a mixer with 18
 channels or a keyboard. LiveRex records them all together, in one project, and every

@@ -6,7 +6,7 @@ A small USB microphone, a laptop and a phone are enough for a podcast, an interv
 Connect a digital mixer, and every microphone and instrument of a band gets its own track.
 Later you open a ready REAPER project, or separate WAV and FLAC files, and mix every track.
 
-![A USB microphone, a USB mixer or audio interface, and USB MIDI connect to a small computer with LiveRex, one or all at once. A phone controls it.](docs/src/images/setup.svg)
+![A USB microphone, a USB mixer or audio interface, a MIDI keyboard over USB or Bluetooth, and music from a phone over Bluetooth or AirPlay connect to a small computer with LiveRex, one or all at once. A phone controls it.](docs/src/images/setup.svg)
 
 - Records one microphone, or all channels of several USB devices at once, and keeps them in time. MIDI too, over USB or Bluetooth.
 - Saves every change of the metronome's tempo and time signature. The REAPER project gets a tempo map, the stems a MIDI file.
