@@ -1,9 +1,11 @@
 """Stands in for the Bluetooth service, with a keyboard and a phone that were here before."""
 
+# The annotations are D-Bus types, not names.
+# ruff: noqa: F821
+
 import asyncio
 import sys
 
-from dbus_fast import Variant
 from dbus_fast.aio import MessageBus
 from dbus_fast.constants import PropertyAccess
 from dbus_fast.errors import DBusError
