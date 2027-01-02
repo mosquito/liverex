@@ -2,8 +2,8 @@
 
 import os
 import signal
-import tarfile
 import time
+import zipfile
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -100,6 +100,30 @@ def walk(url, out, only):
         shot("settings")
         page.click("#saveSettings")
         page.wait_for_timeout(500)
+
+        # Bluetooth and routes.
+        def scroll(selector):
+            page.evaluate("s => document.querySelector(s).scrollIntoView()", selector)
+
+        def option(field, text):
+            page.select_option(field, page.locator(f"{field} option", has_text=text).first.get_attribute("value"))
+
+        view("settings")
+        page.wait_for_selector("#phones button")
+        scroll("#bluetooth")
+        shot("bluetooth")
+        option("#routeFrom", "Keyboard")
+        option("#routeTo", "Synthesizer")
+        page.click("#routes form button")
+        for source in ("AirPlay", "Anna"):
+            page.wait_for_timeout(500)
+            page.select_option("#routeType", "audio")
+            option("#routeFrom", source)
+            option("#routeTo", "XR18 · 17–18")
+            page.click("#routes form button")
+        page.wait_for_timeout(1000)
+        scroll("#routes")
+        shot("routes")
 
         # Names and pairs, in the template editor.
         state = rpc("state.get")
@@ -225,8 +249,8 @@ def walk(url, out, only):
         shot("exports")
         with page.expect_download() as download:
             page.click("#exportList > div:has-text('RPP') a")
-        with tarfile.open(download.value.path()) as archive:
-            assert any(name.endswith("/session.rpp") for name in archive.getnames())
+        with zipfile.ZipFile(download.value.path()) as archive:
+            assert any(name.endswith("/session.rpp") for name in archive.namelist())
         # The next pictures show the page without exports.
         for left in (1, 0):
             hold("#exportList button")

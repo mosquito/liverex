@@ -1,5 +1,8 @@
 # Words used in this book
 
+**AirPlay**
+: The way in which an iPhone, an iPad or a Mac plays to a speaker in the network.
+
 **Audio interface**
 : The box or mixer that connects microphones and instruments to the computer,
   usually over USB.
@@ -20,6 +23,9 @@
 **Dropout**
 : A place where sound was lost. LiveRex fills it with silence and reports it.
 
+**Event**
+: A note that LiveRex makes when something starts, stops or goes wrong.
+
 **Export**
 : To make files for other programs from a recording.
 
@@ -38,6 +44,10 @@
 **Opus**, **Vorbis**, **AAC**
 : Formats that make sound files much smaller by leaving out what you hardly hear.
 
+**PipeWire**, **ALSA**
+: The two ways to the sound on Linux. With PipeWire, several programs can use one
+  interface.
+
 **Project**
 : One recording from New project to Finish.
 
@@ -50,6 +60,9 @@
 **Recorder**
 : The computer that runs LiveRex.
 
+**Route**
+: A connection from an input to an output. What comes in there sounds here.
+
 **Stems**
 : Separate files, one for each channel.
 
@@ -58,3 +71,6 @@
 
 **Template**
 : Saved names, pictures, stereo pairs, gates and metronome settings.
+
+**Trash**
+: The folder where deleted projects and exports wait for 30 days.

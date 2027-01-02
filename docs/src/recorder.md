@@ -55,7 +55,7 @@ Copy these lines one block at a time.
 
 ```sh
 sudo apt update
-sudo apt install -y alsa-utils ffmpeg libpipewire-0.3-0 udisks2 curl avahi-daemon
+sudo apt install -y alsa-utils ffmpeg libpipewire-0.3-0 udisks2 polkitd util-linux-extra bluez curl avahi-daemon
 ```
 
 For a Raspberry Pi, change `amd64` in the first line to `arm64`.
@@ -73,7 +73,7 @@ sudo install -D -m 755 liverex /opt/liverex/liverex
 sudo install -m 644 deploy/liverex.service /etc/systemd/system/
 sudo install -d -m 755 /media
 sudo install -m 644 deploy/49-liverex-usb.rules /etc/polkit-1/rules.d/
-sudo install -m 644 deploy/90-liverex-usb.rules deploy/90-liverex-clock.rules /etc/udev/rules.d/
+sudo install -m 644 deploy/90-liverex-usb.rules deploy/90-liverex-audio.rules deploy/90-liverex-clock.rules /etc/udev/rules.d/
 sudo install -m 644 deploy/liverex-usb@.service /etc/systemd/system/
 ```
 
@@ -91,12 +91,15 @@ No other program on this computer uses the interface, so LiveRex can have it
 echo 'LIVEREX_BACKEND=alsa' | sudo tee -a /etc/liverex.env
 ```
 
+Audio routes and [music from a phone](music.md) do not work this way. They need
+PipeWire, and you can [change to it later](reference.md#pipewire-or-alsa).
+
 Start it. From now on it starts by itself.
 
 ```sh
 sudo systemctl daemon-reload
 sudo udevadm control --reload
-sudo udevadm trigger --action=change --subsystem-match=rtc
+sudo udevadm trigger --action=change --subsystem-match=rtc --subsystem-match=usb
 sudo systemctl enable --now liverex
 ```
 

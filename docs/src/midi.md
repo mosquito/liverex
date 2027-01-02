@@ -24,8 +24,11 @@ itself. You need no other program.
 3. Press **Connect** next to the name of the device.
 4. Tap the device under **MIDI input ports** and press **Apply**.
 
+![Bluetooth devices in the settings](images/bluetooth.png)
+
 LiveRex remembers the device. When it was out of range or switched off, it
-connects again by itself, also during a recording. **Hold to forget** removes it.
+connects again by itself, also during a recording. **Rename** gives it a name of your
+own, and **Hold to forget** removes it.
 
 If you do not see **Bluetooth MIDI**, the computer has no Bluetooth, or its
 [Bluetooth service](install-linux.md#1-install-the-helper-programs) is missing.
@@ -48,15 +51,21 @@ a Bluetooth keyboard to a synthesizer on USB.
    synthesizer listens. Then everything goes to this one channel, also drums.
 5. Press **Add route**.
 
+![Routes for MIDI and for sound](images/routes.png)
+
 Routes work at once and all the time, with or without a recording. An input can
 go to several outputs, and several inputs to one. Each channel of an input can have
 its own route. To choose another input channel, remove the route and add a new one.
-LiveRex remembers the routes and continues them when a device comes back. The
+LiveRex remembers the routes and continues them when a device comes back. **Hold to
+remove** ends a route. The
 recording stays as you played it, whatever channel or volume you choose.
 
 **Volume** makes the notes of one route softer or louder. At the mark, 127, they stay as
 you play them, and 255 makes them twice as hard. The instrument thinks that you play
 harder, so its sound can change a little too. No note gets harder than 127.
+
+If a route says **Stopped: the notes came back in a loop**, the synthesizer sends back
+what it receives. Switch that off on the synthesizer, or remove the route.
 
 > [!NOTE]
 > On Windows, some drivers let only one program use a MIDI device. Such an input

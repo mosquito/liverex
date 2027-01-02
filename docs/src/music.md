@@ -14,9 +14,11 @@ A **route** sends an audio input to an audio output.
    channels.
 4. Press **Add route**.
 
+![A song from AirPlay and a phone go to the mixer](images/routes.png)
+
 A route works at once and all the time, with or without a recording. LiveRex remembers
-it and continues it when a device comes back. A recording stays as it is, because it
-comes from the inputs and not from the routes.
+it and continues it when a device comes back. **Hold to remove** ends it. A
+recording stays as it is, because it comes from the inputs and not from the routes.
 
 **Volume** makes one route quieter or up to 20 dB louder, so you can balance several
 sources that play on the same outputs. At the mark, 0 dB, the sound stays as it
@@ -32,9 +34,8 @@ sound from USB, and many mixers let you choose the USB channels for it.
 ## From an iPhone, iPad or Mac: AirPlay
 
 LiveRex does not receive AirPlay by itself. A program beside it does, such as
-[Shairport Sync](https://github.com/mikebrady/shairport-sync). The
-[playbook for a recorder](https://github.com/mosquito/liverex-deploy) sets it up
-on Arch Linux.
+[Shairport Sync](https://github.com/mikebrady/shairport-sync). Somebody technical sets
+it up once: see [An input for AirPlay](reference.md#an-input-for-airplay).
 
 1. Connect the phone to the same network, or to the Wi-Fi of the recorder.
 2. Play a song, press the AirPlay button and choose the recorder.
@@ -45,7 +46,8 @@ The volume of the phone also sets the volume here.
 ## From any phone: Bluetooth
 
 The phone plays to the recorder like to a Bluetooth speaker. PipeWire takes the sound,
-and LiveRex lets the phone in.
+and LiveRex lets the phone in. PipeWire needs
+[a few settings](reference.md#phones-over-bluetooth) for it, once.
 
 1. Open **Settings** and press **Connect a phone** under **Music from a phone**.
 2. Open the Bluetooth settings of the phone and choose the recorder. It can be seen for
@@ -62,10 +64,10 @@ A phone can be connected and still play to nobody, for example after an update o
 recorder. LiveRex sees that and gets the sound back within half a minute.
 
 A known phone connects without the button. **Hold to forget** removes it. At all other
-times the recorder accepts no new phone.
+times the recorder accepts no new phone. For a second phone, press the button again.
 
 If you do not see **Music from a phone**, PipeWire does not take sound from Bluetooth.
-The playbook sets this up too.
+Check [its settings](reference.md#phones-over-bluetooth).
 
 ## Record the music
 

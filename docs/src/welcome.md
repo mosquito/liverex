@@ -48,7 +48,11 @@ A project with one track for each channel, already named: *Kick*, *Bass*,
 
 - Record **several USB interfaces at once** and keep them in time with each
   other.
-- Record **MIDI** from keyboards and pads together with the sound.
+- Record **MIDI** from keyboards and pads together with the sound, over USB or
+  [Bluetooth](midi.md#bluetooth-midi).
+- Play one MIDI device from another: a **route** sends the notes of a keyboard to a
+  synthesizer.
+- Play [music from a phone](music.md) through the mixer for a rehearsal (on Linux).
 - Play a **metronome** into the headphones of the band and save **every change of
   tempo and time signature**. They go into the REAPER project, and with separate
   files you get them as a MIDI file for any other music program.
@@ -57,6 +61,7 @@ A project with one track for each channel, already named: *Kick*, *Bass*,
 - Compress the sound **without loss** to save space.
 - **Show you when sound was lost**, for how long and where, and keep the rest in
   time.
+- Keep a deleted project in a **trash** for 30 days.
 
 ## What do I need?
 
@@ -81,9 +86,10 @@ still does that. LiveRex only listens and records.
 | Build the box for my mixer | [A recorder at the mixer](recorder.md) |
 | Try it on my computer | [Use your own computer](install.md) |
 | Record. The box is ready. | [Open the recorder](open.md) |
+| Play a song from my phone through the mixer | [Play music through the recorder](music.md) |
 | Know what the words mean | [Projects, takes and markers](how-it-works.md) |
 | Get help now | [Solve a problem](problems.md) |
 
 > [!NOTE]
 > The pictures in this book show the real program with a pretend band on two
-> interfaces, an XR18 and a Zoom R16.
+> interfaces, an XR18 and a Zoom R16, and with a pretend phone.

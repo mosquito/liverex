@@ -42,10 +42,99 @@ LiveRex does not start PipeWire. In a container, it needs the socket `pipewire-0
 computer, `XDG_RUNTIME_DIR` set to the folder with it, and the folder `/run/udev` to
 recognize the interfaces.
 
+On a recorder that LiveRex has for itself, this takes four steps: install `pipewire` and
+`wireplumber`, let them start for the user `liverex` without a login
+(`loginctl enable-linger liverex`), set `XDG_RUNTIME_DIR` for the service to
+`/run/user/` with the number of this user, and remove `LIVEREX_BACKEND=alsa` from
+`/etc/liverex.env`.
+
+WirePlumber should use the profile **Pro Audio** for the interface. Then LiveRex gets all
+channels in their own order.
+
 > [!NOTE]
 > On a desktop, the ALSA list can also contain entries such as **PipeWire Sound
 > Server** or **Default**. They lead back to PipeWire. Choose the entry with the name
 > of the interface.
+
+## Phones over Bluetooth
+
+[Music from a phone](music.md#from-any-phone-bluetooth) needs BlueZ, PipeWire with its
+Bluetooth part (on Debian the package `libspa-0.2-bluetooth`) and WirePlumber 0.5 or
+later. Without more settings, WirePlumber sends a phone to the first output at once. This
+file makes the phone an input for LiveRex instead. Save it as
+`/etc/wireplumber/wireplumber.conf.d/90-liverex.conf` and restart WirePlumber.
+
+```text
+wireplumber.profiles = {
+  main = {
+    # Bluetooth works without somebody at the screen.
+    monitor.bluez.seat-monitoring = disabled
+    # LiveRex talks to Bluetooth MIDI devices itself.
+    monitor.bluez-midi = disabled
+  }
+}
+monitor.bluez.properties = {
+  bluez5.roles = [ a2dp_sink ]
+}
+monitor.bluez.rules = [
+  {
+    matches = [ { node.name = "~bluez_input.*" } ]
+    actions = { update-props = {
+      bluez5.media-source-role = "input"
+      # 300 ms, because the packets of a phone come late now and then.
+      bluez5.decode-buffer.latency = 13230
+      node.async = true
+    } }
+  }
+]
+```
+
+The role `a2dp_sink` makes the computer a loudspeaker and nothing else. On a computer
+with Bluetooth headphones, leave `monitor.bluez.properties` out.
+
+## An input for AirPlay
+
+A receiver such as Shairport Sync plays like any program, and LiveRex records inputs, not
+programs. So give PipeWire an input with a place for the receiver to play in. Save this as
+`/etc/pipewire/pipewire.conf.d/90-liverex.conf` and restart PipeWire.
+
+```text
+context.modules = [
+  {
+    name = libpipewire-module-loopback
+    args = {
+      node.description = "AirPlay"
+      audio.position = [ FL FR ]
+      capture.props = {
+        node.name = "liverex-in.airplay"
+        media.class = Audio/Sink
+        priority.session = 0
+      }
+      playback.props = {
+        node.name = "airplay"
+        media.class = Audio/Source
+        priority.session = 0
+      }
+    }
+  }
+]
+```
+
+Keep both names. LiveRex hides an output whose name begins with `liverex-in.`, and it
+begins `airplay` as a stereo pair. Then send the receiver there, in the settings of
+Shairport Sync:
+
+```text
+general = {
+  name = "LiveRex";
+  output_backend = "pipewire";
+};
+pipewire = {
+  sink_target = "liverex-in.airplay";
+};
+```
+
+Shairport Sync must be built with PipeWire, and it must run as the same user as PipeWire.
 
 ## Environment variables
 

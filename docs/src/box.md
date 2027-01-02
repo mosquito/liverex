@@ -1,7 +1,7 @@
 # Care for the box
 
 [A recorder at the mixer](recorder.md) shows how to build the box. This
-chapter has the rest: updates, the network and the log. The same setup has run on
+chapter has the rest: updates, the network, the clock and the log. The same setup has run on
 an x86 mini PC and on a Raspberry Pi 4 with 64-bit Debian. Run the commands as
 root.
 
@@ -51,8 +51,20 @@ nmcli device wifi hotspot ssid LiveRex password 'choose-a-password'
 nmcli connection modify Hotspot connection.autoconnect yes
 ```
 
-Try this at home first. A Raspberry Pi has no clock that runs without
-power, so without internet its time can be wrong. Check the date in **Settings**.
+Try this at home first.
+
+## Date, time and time zone
+
+The names of projects have the time of the place that you set here:
+
+```sh
+timedatectl set-timezone Europe/Berlin
+systemctl restart liverex
+```
+
+`timedatectl list-timezones` shows all names. A Raspberry Pi has no clock that runs
+without power, so without internet its time can be wrong. Check the date in
+**Settings** and use **Set manually**.
 
 You can correct the time while you record. The sound does not change. LiveRex
 only corrects when this recording started, or when you resumed it. The name of

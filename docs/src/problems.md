@@ -11,7 +11,7 @@ Each event has a level:
 
 | Level | Example |
 | --- | --- |
-| Notice, grey | A project started. A phone stopped to play |
+| Notice, grey | A project started. A phone stopped playing |
 | Warning, orange | A device is offline. Sound was lost. Low disk space |
 | Error, red | The recording stopped. An export failed |
 
@@ -94,6 +94,8 @@ A single short dropout can happen. If you see them often:
 
 - Is it on, and is the cable in? Open **Settings** again to repeat the search.
 - Is another program using it? Close music programs and video calls.
+- Does the top of the screen say **No PipeWire**? See
+  [PipeWire or ALSA](reference.md#pipewire-or-alsa).
 - Can the system see it? Check its sound settings.
 - On macOS and Windows, check the permission for the microphone.
 
@@ -104,10 +106,18 @@ A single short dropout can happen. If you see them often:
 - Are **all** channels silent on macOS? Allow the microphone for Terminal and
   start LiveRex again.
 
+## A route makes no sound
+
+- **Not connected**: one of the two devices is off or unplugged.
+- **Waiting for music**: the phone is connected, but it does not play.
+- No message: the sound arrives at the output. Look at the volume of the route, and at
+  the mixer: does a channel listen to these USB channels?
+
 ## The page does not open
 
 - Is LiveRex running? Look at its window.
-- Is the address right, with `http://` and `:8790` at the end?
+- Is the address right? It begins with `http://`. On your own computer it ends with
+  `:8790`, and the box at the mixer needs no number.
 - Is the phone in the same network, and did you
   [set a password](open.md#use-a-phone-or-a-tablet)?
 

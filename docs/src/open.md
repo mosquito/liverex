@@ -25,8 +25,9 @@ Now open a browser on the same computer and go to
 The screen has three parts that are always in the same place.
 
 - **At the top**: the four pages **Projects**, **Audio**, **MIDI** and
-  **Settings**, the free disk space, and the state of the recorder. *Idle* means
-  that nothing is being recorded. *Capturing* means that it is.
+  **Settings**, the free disk space, **Events** and the state of the recorder. *Idle*
+  means that nothing is being recorded. *Capturing* means that it is. **Events** lists
+  [what happened and what went wrong](problems.md).
 - **On the right**: the metronome and your markers.
 - **At the bottom**: the clock and the big buttons **REC**, **Stop**, the lock
   and **Marker**.

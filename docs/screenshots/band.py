@@ -77,30 +77,22 @@ XR18 = [
 R16 = [room, room * 0.9, back * 0.7, vocal * 0.2, bass * 0.4, guitar * 0.5, 0 * kick, 0 * kick]
 
 
-def play(node, tracks):
+def play(node, name, tracks):
+    """A player that pretends to be an input."""
     data = np.stack([t + rng.normal(0, 0.0004, LOOP) for t in tracks], axis=1)
     block = (np.clip(data, -1, 1) * 32767).astype("<i2").tobytes()
-    ports = [f"AUX{i}" for i in range(len(tracks))]
-    name = f"band-{node}"
+    ports = ",".join(f"AUX{i}" for i in range(len(tracks))) if len(tracks) > 2 else "FL,FR"
+    about = f'{{ node.name = "{node}" node.description = "{name}" media.class = Audio/Source audio.channels = {len(tracks)} }}'
     pipe = subprocess.Popen(
         ["pw-cat", "--playback", "--raw", "--target", "0", "--rate", str(RATE), "--format", "s16"]
-        + ["--channels", str(len(tracks)), "--channel-map", ",".join(ports)]
-        + ["--properties", f'{{ "node.name": "{name}" }}', "-"],
+        + ["--channels", str(len(tracks)), "--channel-map", ports, "--properties", about, "-"],
         stdin=subprocess.PIPE,
     )
-    threading.Thread(target=link, args=(name, node, ports), daemon=True).start()
     try:
         while True:
             pipe.stdin.write(block)
     except BrokenPipeError:
         pass
-
-
-def link(name, node, ports):
-    """The session manager does not connect a player to a source, so do it here."""
-    for port in ports:
-        while subprocess.run(["pw-link", f"{name}:output_{port}", f"{node}:input_{port}"], check=False).returncode:
-            time.sleep(0.2)
 
 
 def midi():
@@ -110,6 +102,8 @@ def midi():
         port.open_virtual_port("MIDI 1")
         ports.append(port)
     keyboard, pads = ports
+    synthesizer = rtmidi.MidiIn(name="Synthesizer")
+    synthesizer.open_virtual_port("MIDI 1")
     chords = [(60, 64, 67), (64, 67, 71), (65, 69, 72), (62, 65, 69)]
     beat = 0
     while True:
@@ -124,7 +118,14 @@ def midi():
         beat += 1
 
 
-for args in ((play, ("xr18", XR18)), (play, ("r16", R16)), (midi, ())):
+song = [vocal + bass, guitar + bass]
+for args in (
+    (play, ("xr18", "XR18", XR18)),
+    (play, ("r16", "Zoom R16", R16)),
+    (play, ("airplay", "AirPlay", song)),
+    (play, ("bluez_input.A0_00_00_00_00_01.1", "Anna's phone", song)),
+    (midi, ()),
+):
     threading.Thread(target=args[0], args=args[1], daemon=True).start()
 print("playing", flush=True)
 threading.Event().wait()

@@ -16,7 +16,8 @@ If you selected more than one interface, choose the **Clock Source**. All other
 devices follow its clock.
 
 Choose **the interface that you trust most**: the main mixer, with a good cable
-and its own power supply. The choice matters when a cable comes loose:
+and its own power supply. A phone cannot be the Clock Source. The choice matters when a
+cable comes loose:
 
 | What is disconnected | What happens |
 | --- | --- |
@@ -41,11 +42,20 @@ some room when you set the gain on the mixer.
 Tap the keyboards, pads and other MIDI devices that you want to record. See
 [Record MIDI](midi.md).
 
+## Bluetooth and routes
+
+Below the MIDI ports you connect [Bluetooth MIDI devices](midi.md#bluetooth-midi) and
+[phones that play music](music.md#from-any-phone-bluetooth), and you set up **routes**
+from [one MIDI device to another](midi.md#play-one-device-from-another) or from
+[an audio input to an output](music.md). All this works at once. You do not press
+**Apply** for it.
+
 ## Date and time
 
 Projects are named after the date and time, so check the clock at the bottom of
-the page. If the computer is not online and the clock is wrong, use **Set
-manually**. It works with automatic network time on, too: once the computer is online,
+the page. The name next to it is the time zone. To change it, see
+[Date, time and time zone](box.md#date-time-and-time-zone). If the computer is not online
+and the clock is wrong, use **Set manually**. It works with automatic network time on, too: once the computer is online,
 network time corrects the clock again.
 
 ## Apply

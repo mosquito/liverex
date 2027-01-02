@@ -8,9 +8,10 @@ At home you open a ready REAPER project, or separate WAV and FLAC files, and mix
 
 ![A USB mixer, a USB recorder and USB MIDI connect to a small computer with LiveRex, one or all at once. A phone controls it.](docs/src/images/setup.svg)
 
-- Records all channels of several USB interfaces at once and keeps them in time. MIDI too.
+- Records all channels of several USB interfaces at once and keeps them in time. MIDI too, over USB or Bluetooth.
 - Saves every change of the metronome's tempo and time signature. The REAPER project gets a tempo map, the stems a MIDI file.
 - Never pauses: start it when you arrive, and it records until you go home. REC and Stop only mark the songs.
+- Sends MIDI from one device to another, and music from a phone to the mixer.
 - Runs in any browser. There is no app to install.
 - Runs on Linux, Windows and macOS: a mini PC, an old laptop, a Raspberry Pi.
 
@@ -154,6 +155,9 @@ RAW, the export joins takes and inserts silence for disabled channels.
 By default RPP copies the original WavPack files to `media/<device>/`. Each
 item uses the local input channels and the start offset in its source file.
 With FLAC, ALAC, Opus or Vorbis it writes one file for each track to `media/`.
+**Markers** and **Events** choose whether an RPP or STEMS export has them.
+**Download** sends a project or a local export to the browser as one ZIP file.
+Deleted projects and exports move to `.trash` in the recordings directory.
 Set `EXPORTS` to change the local export directory. Allow space for the
 full source files, including audio between takes. USB operations require access to the selected volume.
 
@@ -200,8 +204,8 @@ a state snapshot or an error. Other clients receive `state.changed`.
 The server sends disk and time updates as `storage.changed`.
 
 `problems` in the state holds what is wrong now, and `journal` the last 100 events,
-newest first, also from before a restart. An event has `at` and `message`, and
-sometimes `reason`, `project` and `warn`. A problem also has `until`: `null` while it
+newest first, also from before a restart. An event has `at`, `message` and `level`
+(`notice`, `warning` or `error`), and sometimes `reason` and `project`. A problem also has `until`: `null` while it
 lasts, 0 when LiveRex was restarted before the end.
 
 | Method | Parameters |
@@ -209,7 +213,19 @@ lasts, 0 when LiveRex was restarted before the end.
 | `state.get`, `project.start`, `take.start`, `take.stop` | None |
 | `recording.set` | `device` (clock ID), `secondary` (IDs), `midi` (IDs), `bits` |
 | `project.finish`, `project.resume` | `id` (project directory name) |
+| `project.delete`, `project.recover` | `id` |
 | `stop.lock` | `locked` (boolean) |
+| `marker.add`, `devices.list` | None |
+| `tempo.set` | `bpm`, `click` (boolean) |
+| `route.set` | `from`, `to` (port IDs), `fromChannel`, `channel` (1 to 16 or `null`), `velocity` (1 to 255, 127 is unchanged) |
+| `route.delete` | `from`, `to`, `fromChannel` |
+| `audio.route.set` | `from`, `to` (device keys), `fromChannel`, `toChannel`, `pair` (boolean), or `id` and `level` (−60 to 20 dB) |
+| `audio.route.delete` | `id` |
+| `bluetooth.search` | None |
+| `bluetooth.connect`, `bluetooth.forget` | `id` |
+| `bluetooth.rename` | `id`, `name` |
+| `bluetooth.phone` | `on` (boolean): let a new phone in for two minutes |
+| `clock.set` | `local` (`YYYY-MM-DDTHH:MM:SS`) |
 
 Each binary message contains one peak byte per channel in input order.
 Zero means silence. Values 1 through 255 map to −100 through 0 dBFS.
@@ -308,14 +324,14 @@ If there is no `ws` event, set `LIVEREX_TRACE_TCP=1` in the service
 environment to log each TCP connection. Restart only when capture
 and exports are idle. Remove the setting after the test.
 
-### Automatic USB mounts on Arch Linux
+### USB on Linux
 
 Install `udisks2`. Run these commands as root from the repository root.
 
 ```sh
 install -d -m 755 /media
 install -m 644 deploy/49-liverex-usb.rules /etc/polkit-1/rules.d/
-install -m 644 deploy/90-liverex-usb.rules /etc/udev/rules.d/
+install -m 644 deploy/90-liverex-usb.rules deploy/90-liverex-audio.rules /etc/udev/rules.d/
 install -m 644 deploy/liverex-usb@.service /etc/systemd/system/
 systemctl daemon-reload
 udevadm control --reload
@@ -323,7 +339,8 @@ udevadm control --reload
 
 Connect a USB drive. Check the mount path with `lsblk -o NAME,TRAN,FSTYPE,MOUNTPOINT`.
 The USB service mounts volumes under `/media/` as the recorder user.
-The udev rule sets a 16 MiB writeback limit for each USB disk on kernels
+`90-liverex-audio.rules` keeps USB interfaces and hubs from going to sleep.
+`90-liverex-usb.rules` sets a 16 MiB writeback limit for each USB disk on kernels
 that support `bdi/max_bytes` and `bdi/strict_limit`.
 File systems with Unix permissions must allow this user to write to the
 destination. Eject each volume in LiveRex before you remove the drive.

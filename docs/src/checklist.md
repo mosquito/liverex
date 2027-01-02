@@ -8,7 +8,9 @@ Print this page and keep it with the recorder.
 - [ ] All interfaces and MIDI devices are connected and on.
 - [ ] **Projects** names the right interfaces and Clock Source.
 - [ ] The disk has enough time for the whole evening.
+- [ ] **Events** says under **Now** that nothing is wrong.
 - [ ] The metronome goes only to the headphones.
+- [ ] If a phone plays songs: its route works, and the volume is right.
 - [ ] A test recording of one minute, exported and **listened to**.
 
 ## Start

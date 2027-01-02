@@ -1,12 +1,12 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["numpy", "playwright", "python-rtmidi"]
+# dependencies = ["dbus-fast", "numpy", "playwright", "python-rtmidi"]
 # ///
 """Takes the pictures of the manual from the real program, not from the demo.
 
 Only the hardware is pretend: a private PipeWire offers two audio interfaces, and
-bubblewrap hides the real ones. Needs Linux, PipeWire with its ALSA plugin,
-WirePlumber, bubblewrap and Chromium. Build the program first, then run
+bubblewrap hides the real ones. A private D-Bus has a pretend Bluetooth service.
+Needs Linux, PipeWire, WirePlumber, D-Bus, bubblewrap and Chromium. Build the program first, then run
 
     uv run docs/screenshots/take.py [NAME...]
 """
@@ -38,12 +38,10 @@ def main():
     env = os.environ | {
         "PIPEWIRE_RUNTIME_DIR": f"{work}/run",
         "DBUS_SESSION_BUS_ADDRESS": "",
-        "ALSA_CONFIG_PATH": f"{HERE}/asound.conf",
         "XDG_CONFIG_HOME": f"{work}/home",
         "XDG_STATE_HOME": f"{work}/home",
-        # Keep all 18 channels apart instead of mixing them to stereo.
-        "PIPEWIRE_ALSA": "{ stream.dont-remix = true }",
     }
+    bluetooth = f"unix:path={work}/run/bluetooth"
     running = []
 
     def start(name, *command, **extra):
@@ -55,6 +53,9 @@ def main():
         time.sleep(1)
         start("wireplumber", "wireplumber")
         time.sleep(2)
+        start("dbus", "dbus-daemon", "--session", "--nofork", f"--address={bluetooth}")
+        time.sleep(0.5)
+        start("radio", sys.executable, HERE / "radio.py", bluetooth)
         start("band", sys.executable, HERE / "band.py")
         time.sleep(3)
         sandbox = ["bwrap", "--die-with-parent", "--dev-bind", "/", "/"]
@@ -64,7 +65,8 @@ def main():
             sandbox += ["--bind", work / name, place]
         start(
             "server", *sandbox, PROGRAM, "serve",
-            PATH=f"{work}/bin:{env['PATH']}", HOST="127.0.0.1", PORT=str(PORT), LIVEREX_INPUT="alsa:xr18",
+            PATH=f"{work}/bin:{env['PATH']}", HOST="127.0.0.1", PORT=str(PORT), LIVEREX_INPUT="pipewire:xr18",
+            DBUS_SYSTEM_BUS_ADDRESS=bluetooth,
             RECORDINGS="/srv/recordings", EXPORTS="/srv/exports",
             # A short buffer, so that a dropout can be shown without a long wait.
             LIVEREX_DEPTH="2",
